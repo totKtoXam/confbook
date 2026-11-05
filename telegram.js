@@ -167,7 +167,14 @@ function createBot(token, { isPending, onConfirm, onAction, onText, webAppUrl = 
   return {
     get username() { return username; },
     async start() {
-      username = (await call('getMe')).username;
+      // сеть при старте сервера бывает недоступна — повторяем; ответ Telegram с ошибкой (неверный токен) не повторяем
+      for (let wait = 5000; ; wait = Math.min(wait * 2, 60000)) {
+        try { username = (await call('getMe')).username; break; } catch (e) {
+          if (stopped || e.code) throw e;
+          console.error(`Telegram: getMe — ${e.message}, повтор через ${wait / 1000} с`);
+          await sleep(wait);
+        }
+      }
       await call('deleteWebhook').catch(() => {});
       // кнопка слева от поля ввода открывает Mini App; без адреса — обычное меню команд
       await call('setChatMenuButton', {

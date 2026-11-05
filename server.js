@@ -734,7 +734,7 @@ const server = http.createServer(async (req, res) => {
   await db.migrate();
   settings = await db.getSettings();
   botToken = settings.bot_token || BOT_TOKEN;
-  if (botToken) await startBot(botToken);
+  if (botToken) startBot(botToken); // сервер не ждёт бота: при недоступной сети тот подключится позже сам
   else console.warn('BOT_TOKEN не задан: вход выключен, API открыт всем');
   if (botToken && !WEBAPP_URL) console.warn('PUBLIC_URL не https: Mini App и кнопки «Открыть» в боте выключены');
   server.listen(PORT, HOST, () => console.log(`Переговорка: http://localhost:${PORT}`));
