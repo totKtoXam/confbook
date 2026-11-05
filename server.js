@@ -211,6 +211,7 @@ async function touchUser(from) {
 
 let bot = null;
 // блокировка из бота: администратор нажал «Заблокировать» и должен прислать @username
+const groupSeen = new Map(); // id писавшего в группе -> до какого времени его не перепроверять
 const pendingBlock = new Map(); // id администратора -> { userId, exp }
 
 const botHandlers = {
@@ -244,6 +245,7 @@ const botHandlers = {
     if (!isGroupChat(cm.chat)) return;
     const id = cm.new_chat_member.user.id, ok = isMemberStatus(cm.new_chat_member);
     members.set(id, { ok, exp: Date.now() + 10 * 60000 });
+    if (!ok) groupSeen.delete(id);
     // вступившего запоминаем в справочнике: его можно звать на встречи, даже если он ещё не входил
     if (!cm.new_chat_member.user.is_bot) {
       await db.markGroupMember(cm.new_chat_member.user, ok);
@@ -253,6 +255,20 @@ const botHandlers = {
     if (ok && sweepOn()) {
       const u = await db.getUser(id);
       if (u?.status === 'blocked' && u.byGroup) await reopenAccess(id, 'join', u.name);
+    }
+  },
+  // Кто пишет в группе — скорее всего, её участник: запоминаем его в участниках вместе с Telegram id, дальше его ведёт сверка.
+  // Писать могут и не участники (обсуждение канала), поэтому членство всё равно спрашиваем у Telegram.
+  // Заблокированного проверкой разблокируем сразу. Одного человека — не чаще раза в сутки, а не на каждое сообщение.
+  async onGroupMessage(msg) {
+    const u = msg.from;
+    if (!u || u.is_bot || !isGroupChat(msg.chat) || (groupSeen.get(u.id) || 0) > Date.now()) return;
+    groupSeen.set(u.id, Date.now() + 24 * 3600000);
+    if (await groupMember(u.id) !== true) { groupSeen.delete(u.id); return; }
+    if (await db.markGroupMember(u, true)) broadcast({ type: 'directory' });
+    if (sweepOn()) {
+      const me = await db.getUser(u.id);
+      if (me?.status === 'blocked' && me.byGroup) await reopenAccess(u.id, 'message', me.name);
     }
   },
   async onText(msg) {
@@ -731,7 +747,8 @@ async function runSweep(manual, by) {
 }
 
 // Снимает блокировку, которую поставила проверка группы. kind — почему не дождались сверки:
-// join — Telegram сообщил о вступлении, login — человек зашёл, и бот проверил его сам; такое тоже пишем в журнал
+// join — Telegram сообщил о вступлении, login — человек зашёл, и бот проверил его сам, message — написал в группе;
+// такое тоже пишем в журнал
 // Возвращает новый статус ('approved' или снова 'pending') или null, если блокировки уже нет.
 async function reopenAccess(userId, kind, name) {
   const status = await db.reopenGroupBlock(userId, !gateOn());

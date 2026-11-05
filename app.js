@@ -3,7 +3,6 @@
 
   // ============ Настройки ============
   const ROOM_NAME = 'Конференц-зал';
-  const STORE_KEY = 'confbook.events.v1';
   const PREFS_KEY = 'confbook.prefs.v1';
   const STEP = 15; // шаг выбора времени, мин
 
@@ -183,21 +182,12 @@
     const label = personLabel(p) || '?';
     return `<span class="avatar" aria-hidden="true" style="--a:${AV_COLORS[hash(label.toLowerCase()) % AV_COLORS.length]};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px">${esc(initials(label))}</span>`;
   }
-  // С сервером справочники участников и команд приходят готовыми (отдельные таблицы в БД),
-  // в локальном режиме собираются из сохранённых броней.
+  // справочники участников и команд приходят с сервера готовыми (отдельные таблицы в БД)
   function knownPeople() {
-    if (store.remote) return state.people;
-    const out = [];
-    const add = p => { if (p && personLabel(p) && !out.some(x => samePerson(x, p))) out.push({ name: p.name || '', email: p.email || '' }); };
-    add(me());
-    state.events.forEach(e => { add(e.author); e.participants.forEach(add); });
-    return out;
+    return state.people;
   }
   function knownTeams() {
-    if (store.remote) return state.teams;
-    const out = [];
-    state.events.forEach(e => { if (e.team && !out.some(t => t.toLowerCase() === e.team.toLowerCase())) out.push(e.team); });
-    return out;
+    return state.teams;
   }
   // «@ив» находит и @ivan, и Ивана
   const matches = (p, s) => p.name.toLowerCase().includes(s.replace(/^@/, '')) || p.email.toLowerCase().includes(s);
@@ -266,9 +256,9 @@
     color: COLORS.some(c => c.id === e.color) ? e.color : DEFAULT_COLOR,
   });
 
-  // С сервером (node server.js) брони общие и приходят вживую.
-  // Если API нет (открыто как статика), всё хранится в localStorage этого браузера.
-  const store = { remote: false };
+  // Брони общие и живут на сервере (node server.js), сюда приходят вживую.
+  // Без сервера страница не работает: показываем «Нет связи» и переподключаемся сами.
+  try { localStorage.removeItem('confbook.events.v1'); } catch { /* брони старого локального режима */ }
 
   async function api(method, url, body) {
     const headers = {};
@@ -297,19 +287,15 @@
   }
   // при пересечении на сервере бросает ошибку со status 409 и data.conflict
   async function putEvent(ev) {
-    if (store.remote) ev = normalizeEvent((await api('PUT', 'api/events/' + encodeURIComponent(ev.id), ev)).event);
+    ev = normalizeEvent((await api('PUT', 'api/events/' + encodeURIComponent(ev.id), ev)).event);
     upsertLocal(ev);
-    if (!store.remote) saveEvents();
     return ev;
   }
   // Отмена брони: сервер просит ввести тему (confirm) и сохраняет причину; бронь остаётся в базе с отметкой
   async function removeEvent(id, { confirm, reason } = {}) {
-    if (store.remote) {
-      await api('DELETE', 'api/events/' + encodeURIComponent(id), { confirm, reason })
-        .catch(e => { if (e.status !== 404 && e.status !== 410) throw e; });
-    }
+    await api('DELETE', 'api/events/' + encodeURIComponent(id), { confirm, reason })
+      .catch(e => { if (e.status !== 404 && e.status !== 410) throw e; });
     state.events = state.events.filter(e => e.id !== id);
-    if (!store.remote) saveEvents();
   }
 
   // пока открыт попап или редактор, сетку не перерисовываем — иначе пропадёт черновик
@@ -320,6 +306,32 @@
     if (notifView) notifView.draw();
   }
 
+  // Сервер не отвечает: экран «Нет связи», повтор каждые 10 с, сразу — по кнопке, при появлении сети
+  // и возврате на вкладку. Ответил — продолжаем обычный вход.
+  const offline = { timer: 0, busy: false };
+  function showOffline(e) {
+    $('#offline').hidden = false;
+    app.hidden = true;
+    $('#offlineText').textContent = e.status >= 500 || e.status === 404
+      ? `Сервер не отвечает (${e.status}). Страница подключится сама, как только он заработает.`
+      : 'Переговорка сейчас недоступна. Проверьте интернет — страница подключится сама, как только сервер ответит.';
+    clearTimeout(offline.timer);
+    offline.timer = setTimeout(retryConnect, 10000);
+  }
+  async function retryConnect() {
+    if ($('#offline').hidden || offline.busy) return;
+    offline.busy = true;
+    clearTimeout(offline.timer);
+    setBusy($('#offlineRetry'), true);
+    try { await connect(); } finally {
+      offline.busy = false;
+      setBusy($('#offlineRetry'), false);
+    }
+  }
+  $('#offlineRetry').addEventListener('click', retryConnect);
+  addEventListener('online', retryConnect);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) retryConnect(); });
+
   async function connect() {
     try {
       const r = await api('GET', 'api/me');
@@ -327,12 +339,8 @@
       state.pendingUsers = r.pendingUsers || 0;
     } catch (e) {
       if (e.data && e.data.blocked) return;
-      if (e.status !== 401 || !e.data.auth) {
-        state.events = loadEvents(); // сервера нет — работаем локально
-        app.hidden = false;
-        render();
-        return;
-      }
+      if (e.status !== 401 || !e.data.auth) { showOffline(e); return; }
+      $('#offline').hidden = true;
       // внутри Telegram входим по подписанным данным Mini App, в браузере — через бота
       if (!inTg) { showLogin(); return; }
       try { state.me = (await api('POST', 'api/auth/webapp', { initData: tg.initData })).user; }
@@ -353,6 +361,7 @@
   function showBlocked(reason) {
     if (blocked) return;
     blocked = true;
+    $('#offline').hidden = true;
     layers.slice().reverse().forEach(L => { L.locked = false; closeLayer(L); });
     hideLogin();
     app.hidden = true;
@@ -365,7 +374,7 @@
   }
 
   async function startRemote() {
-    store.remote = true;
+    $('#offline').hidden = true;
     hideLogin();
     try {
       await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory()]);
@@ -588,56 +597,6 @@
     refresh();
   }
   let dirTimer = 0;
-
-  function loadEvents() {
-    let raw = null;
-    try { raw = localStorage.getItem(STORE_KEY); } catch { /* storage недоступен */ }
-    if (raw === null) {
-      const seed = seedEvents();
-      saveEvents(seed);
-      return seed;
-    }
-    try {
-      const arr = JSON.parse(raw);
-      return Array.isArray(arr) ? arr.filter(validEvent).map(normalizeEvent) : [];
-    } catch { return []; }
-  }
-  function saveEvents(list = state.events) {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(list)); } catch { /* storage недоступен */ }
-  }
-
-  function seedEvents() {
-    const ws = startOfWeek(today());
-    const P = (name, email) => ({ name, email });
-    const at = (day, from, to, rest) => ({
-      id: uid(), date: ymd(addDays(ws, day)), start: from, end: to,
-      description: '', links: [], participants: [], color: DEFAULT_COLOR, createdAt: Date.now(), ...rest,
-    });
-    return [
-      at(0, 600, 630, {
-        title: 'Планёрка HR-команды', color: 'peacock',
-        participants: [P('Анна Смирнова', 'a.smirnova@company.ru'), P('Дмитрий Ковалёв', 'd.kovalev@company.ru'), P('Мария Ли', 'm.li@company.ru')],
-        description: 'Статус по открытым вакансиям и приоритеты на неделю.',
-      }),
-      at(1, 660, 750, {
-        title: 'Собеседование: Senior .NET разработчик', color: 'grape',
-        links: ['https://meet.google.com/abc-defg-hij'],
-        participants: [P('Анна Смирнова', 'a.smirnova@company.ru'), P('Игорь Петров', 'i.petrov@company.ru')],
-        description: 'Техническое интервью, 90 минут.\nРезюме кандидата — в ATS.',
-      }),
-      at(2, 840, 900, {
-        title: 'Демо продукта для команды', color: 'sage',
-        links: ['https://zoom.us/j/1234567890', 'https://example.com/demo-slides'],
-        participants: [P('Мария Ли', 'm.li@company.ru'), P('Игорь Петров', 'i.petrov@company.ru'), P('Ольга Ким', 'o.kim@company.ru'), P('Дмитрий Ковалёв', 'd.kovalev@company.ru')],
-      }),
-      at(wdi(today()), 900, 960, {
-        title: 'Синк по онбордингу новичков', color: 'tangerine',
-        participants: [P('Ольга Ким', 'o.kim@company.ru'), P('Анна Смирнова', 'a.smirnova@company.ru')],
-        description: 'Чек-лист первого дня и доступы.',
-      }),
-      at(4, 1020, 1080, { title: 'Ретроспектива спринта', color: 'lavender' }),
-    ];
-  }
 
   // ============ Состояние ============
   const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; } })();
@@ -1071,7 +1030,7 @@
   const NOTIF_IC = { invited: 'event', moved: 'time', cancelled: 'delete', declined: 'close', request: 'warn', 'request-done': 'check', role: 'shield' };
 
   async function loadNotifications() {
-    if (!store.remote || !state.me) return;
+    if (!state.me) return;
     Object.assign(notif, await api('GET', 'api/notifications'));
     if (notifView) notifView.seen();
     renderBadges();
@@ -1080,7 +1039,7 @@
 
   // запросы считаем по броням, а не по ленте: так они пропадают, как только на них ответили — здесь или в боте
   function pendingAsks() {
-    if (!state.me || !store.remote) return [];
+    if (!state.me) return [];
     const t = ymd(new Date()), m = nowMin(), out = [];
     for (const e of state.events) {
       if (e.date < t || (e.date === t && e.end <= m)) continue;
@@ -1654,7 +1613,7 @@
     }
 
     // --- журнал сверок с группой ---
-    const CHECK_KIND = { auto: 'По расписанию', manual: 'Вручную', join: 'Вступил в группу', login: 'Зашёл — бот проверил сам' };
+    const CHECK_KIND = { auto: 'По расписанию', manual: 'Вручную', join: 'Вступил в группу', login: 'Зашёл — бот проверил сам', message: 'Написал в группе' };
     const CHECK_WHO = { true: ['in', 'check', 'в группе'], false: ['out', 'close', 'нет в группе'], null: ['unk', 'help', 'Telegram не ответил'] };
     async function showLog() {
       body.innerHTML = `<div class="adm-tools">
@@ -1981,7 +1940,7 @@
     const conf = ev.links.map(u => ({ u, name: confName(u) })).find(x => x.name);
     const n = ev.participants.length;
     const rel = relation(ev), own = canEdit(ev), past = isPast(ev);
-    const remote = store.remote && !!state.me;
+    const remote = !!state.me;
     const st = s => (s === 'declined' || s === 'pending' ? s : 'accepted');
     // ответить могут только те, кто есть в Telegram: у гостей без аккаунта статуса нет
     const counts = { accepted: 0, declined: 0, pending: 0 };
@@ -2109,7 +2068,7 @@
       title: 'Отменить бронь?',
       html: `<b>${esc(ev.title)}</b>, ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}.
         ${request ? `<br>Просит <b>${esc(request.byName)}</b>: ${esc(request.reason)}` : ''}
-        ${store.remote ? '<br>Участники получат уведомление в Telegram.' : ''}`,
+        <br>Участники получат уведомление в Telegram.`,
       match: ev.title, matchLabel: 'Чтобы подтвердить, введите тему встречи',
       ...(request ? {} : { reason: '', reasonLabel: 'Причина (необязательно)', reasonHint: 'Например, встречу перенесли в онлайн' }),
       ok: 'Отменить бронь', cancel: 'Не отменять', danger: true,
@@ -2827,11 +2786,4 @@
   };
   setInterval(tick, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
-
-  // синхронизация между вкладками в локальном режиме
-  addEventListener('storage', e => {
-    if (store.remote || e.key !== STORE_KEY) return;
-    state.events = loadEvents();
-    render();
-  });
 })();

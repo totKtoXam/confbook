@@ -49,13 +49,14 @@ async function checkToken(token) {
 //   и новый текст или новые кнопки сообщения.
 // Текст в личке и в группах: onText(message) → true, если сообщение обработано (подтверждение блокировки, бронь).
 // Вход и выход участников группы (приходят, только если бот — администратор группы): onMember(chat_member).
+// Любое сообщение в группе, не только текст: onGroupMessage(message) — кто пишет, тот в группе.
 // webAppUrl (https) — адрес Mini App: кнопка меню бота и кнопки «Открыть».
 // webhook { url, secret } — Telegram сам присылает обновления на этот адрес (сервер передаёт их в handleUpdate);
 // без него бот опрашивает Telegram (long polling). forcePolling — снять чужой вебхук и опрашивать.
 // Клавиатуры описываются строками кнопок: { text, data } | { text, app: url } | { text, url }.
 const UPDATES = ['message', 'callback_query', 'chat_member'];
 
-function createBot(token, { isPending, onConfirm, onAction, onText, onMember, webAppUrl = '', webhook = null, forcePolling = false }) {
+function createBot(token, { isPending, onConfirm, onAction, onText, onMember, onGroupMessage, webAppUrl = '', webhook = null, forcePolling = false }) {
   let username = '', id = 0, stopped = false;
   const ctrl = new AbortController();
   const call = (method, params) => api(token, method, params,
@@ -70,6 +71,7 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, we
   };
 
   async function onMessage(m) {
+    if (m.chat.type !== 'private' && onGroupMessage) await onGroupMessage(m);
     if (typeof m.text !== 'string') return;
     if (m.chat.type !== 'private') {
       // в группе бот только подсказывает id чата и темы — их вписывают в настройки Переговорки

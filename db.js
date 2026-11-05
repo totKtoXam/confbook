@@ -751,24 +751,27 @@ async function reopenGroupBlock(id, keepPending) {
 }
 
 // ============ Участники группы ============
-// Вступил в группу или вышел из неё (обновление chat_member): помечаем человека в справочнике,
-// а нового — заводим, чтобы его можно было позвать на встречу до первого входа
+// Вступил в группу, вышел из неё (обновление chat_member) или написал в ней: помечаем человека в справочнике,
+// а нового — заводим, чтобы его можно было позвать на встречу до первого входа. Возвращает true, если отметка поменялась.
 async function markGroupMember(u, inGroup) {
   const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : '');
   const email = u.username ? '@' + u.username : '';
   return tx(async c => {
-    let p = (await c.query('select id from people where tg_user_id = $1 or tg_id = $1 order by tg_user_id nulls last limit 1', [u.id])).rows[0];
+    let p = (await c.query('select id, in_group from people where tg_user_id = $1 or tg_id = $1 order by tg_user_id nulls last limit 1', [u.id])).rows[0];
     if (!p && email) {
-      p = (await c.query('select id from people where lower(email) = lower($1) and tg_user_id is null order by id limit 1', [email])).rows[0];
+      p = (await c.query('select id, in_group from people where lower(email) = lower($1) and tg_user_id is null order by id limit 1', [email])).rows[0];
     }
     if (p) {
       await c.query(`update people set in_group = $2, tg_id = coalesce(tg_id, $3),
         name = case when name = '' then $4 else name end where id = $1`, [p.id, inGroup, u.id, name]);
-    } else if (inGroup) {
+      return p.in_group !== inGroup;
+    }
+    if (inGroup) {
       await c.query(
         `insert into people (name, email, key, tg_id, in_group) values ($1, $2, $3, $4, true)
          on conflict (key) do update set in_group = true, tg_id = excluded.tg_id`, [name, email, 'tg:' + u.id, u.id]);
     }
+    return inGroup;
   });
 }
 
