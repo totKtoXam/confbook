@@ -1655,7 +1655,7 @@
       v => setView(v), { selected: state.view });
   });
   $('#createBtn').addEventListener('click', openCreate);
-  $('#tbCreate').addEventListener('click', () => { haptic('light'); openCreate(); });
+  $('#fab').addEventListener('click', () => { haptic('light'); openCreate(); });
   $('#tbMenu').addEventListener('click', openUserMenu);
   $('.tb-views').addEventListener('click', e => {
     const b = e.target.closest('[data-view]');
