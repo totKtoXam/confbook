@@ -31,7 +31,7 @@ const MAX_BODY = 64 * 1024;
 const LOGIN_TTL = 10 * 60 * 1000;
 const COOKIE = 'cb_sid';
 // под префиксом (portal.devexpert.kz/confbook/) cookie не должна уходить соседним приложениям
-const COOKIE_PATH = PUBLIC_URL ? new URL(PUBLIC_URL).pathname : '/';
+const COOKIE_PATH = /^https?:\/\//.test(PUBLIC_URL) ? new URL(PUBLIC_URL).pathname : '/';
 
 const COLORS = ['tomato', 'flamingo', 'tangerine', 'banana', 'sage', 'basil', 'peacock', 'blueberry', 'lavender', 'grape', 'graphite'];
 const STATIC = {
