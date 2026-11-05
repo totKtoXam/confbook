@@ -185,6 +185,18 @@ create table if not exists notifications (
 );
 create index if not exists notifications_user on notifications(user_id, id desc);
 
+-- «Сообщить, если освободится»: человек ждёт, когда в этом времени не останется броней.
+-- Как только освободилось — бот пишет и ожидание удаляется; прошедшие тоже удаляются.
+create table if not exists slot_watches (
+  id          serial primary key,
+  user_id     bigint not null references users(id) on delete cascade,
+  day         date not null,
+  start_min   int not null,
+  end_min     int not null,
+  created_at  timestamptz not null default now()
+);
+create unique index if not exists slot_watches_key on slot_watches (user_id, day, start_min, end_min);
+
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
 exception when duplicate_object then null; end $$;
@@ -901,6 +913,49 @@ async function setSettings(values, by) {
   });
 }
 
+// ============ Ожидание освобождения ============
+const LOCAL_NOW = `(now() at time zone '${ROOM_TZ}')`;
+const WATCH_LIMIT = 20;
+const watchRow = r => ({ id: r.id, userId: Number(r.user_id), date: r.date, start: r.start_min, end: r.end_min });
+const WATCH_COLS = `id, user_id, to_char(day, 'YYYY-MM-DD') as date, start_min, end_min`;
+
+async function listWatches(userId) {
+  const r = await pool.query(`select ${WATCH_COLS} from slot_watches
+    where user_id = $1 and day + make_interval(mins => start_min) > ${LOCAL_NOW} order by day, start_min`, [userId]);
+  return r.rows.map(watchRow);
+}
+// { ok } | { past } — время уже наступило | { free } — и так свободно | { limit } — слишком много ожиданий
+async function addWatch(userId, { date, start, end }) {
+  const r = await pool.query(`select
+      ($1::date + make_interval(mins => $2)) <= ${LOCAL_NOW} as past,
+      exists (select 1 from bookings where day = $1 and start_min < $3 and $2 < end_min and deleted_at is null) as busy,
+      (select count(*)::int from slot_watches where user_id = $4 and day + make_interval(mins => start_min) > ${LOCAL_NOW}) as n`,
+  [date, start, end, userId]);
+  const x = r.rows[0];
+  if (x.past) return { past: true };
+  if (!x.busy) return { free: true };
+  if (x.n >= WATCH_LIMIT) return { limit: true };
+  await pool.query(`insert into slot_watches (user_id, day, start_min, end_min) values ($1, $2, $3, $4) on conflict do nothing`,
+    [userId, date, start, end]);
+  return { ok: true };
+}
+async function removeWatch(userId, id) {
+  return (await pool.query('delete from slot_watches where id = $1 and user_id = $2', [id, userId])).rowCount > 0;
+}
+// Забирает ожидания, чьё время теперь целиком свободно (их удаляем — сообщаем один раз); прошедшие просто удаляет
+async function takeFreedWatches() {
+  await pool.query(`delete from slot_watches where day + make_interval(mins => start_min) <= ${LOCAL_NOW}`);
+  const r = await pool.query(`delete from slot_watches w where not exists (
+      select 1 from bookings b where b.day = w.day and b.start_min < w.end_min and w.start_min < b.end_min and b.deleted_at is null)
+    returning ${WATCH_COLS}`);
+  return r.rows.map(watchRow);
+}
+// Человек сам забронировал это время — ждать его освобождения больше незачем
+async function dropOwnWatches(userId, { date, start, end }) {
+  return (await pool.query('delete from slot_watches where user_id = $1 and day = $2 and start_min < $4 and $3 < end_min',
+    [userId, date, start, end])).rowCount > 0;
+}
+
 module.exports = {
   pool, migrate, directory,
   listBookings, getBooking, saveBooking, cancelBooking,
@@ -910,5 +965,6 @@ module.exports = {
   listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, deleteUser, reopenGroupBlock, listPeopleCheck, setInGroup, listGroupPeople, removeGroupPerson, getSettings, setSettings,
   markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,
   addNotifications, listNotifications, readNotifications,
+  listWatches, addWatch, removeWatch, takeFreedWatches, dropOwnWatches,
   SESSION_DAYS, ROOM_TZ,
 };

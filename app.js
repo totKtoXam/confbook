@@ -377,7 +377,7 @@
     $('#offline').hidden = true;
     hideLogin();
     try {
-      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory()]);
+      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory(), loadWatches()]);
     } catch (e) { if (blocked) return; snackbar(e.message); }
     renderUser();
     render();
@@ -396,6 +396,13 @@
       openAdmin();
       return;
     }
+    // ?book=<дата>_<начало>_<конец> — «Зал освободился»: сразу новая бронь на это время
+    const book = /^(\d{4}-\d{2}-\d{2})_(\d{1,4})_(\d{1,4})$/.exec(qs.get('book') || '');
+    if (book && +book[2] < +book[3] && +book[3] <= 1440) {
+      history.replaceState(null, '', location.pathname);
+      bookSlot({ date: book[1], start: +book[2], end: +book[3] });
+      return;
+    }
     if (!id) return;
     history.replaceState(null, '', location.pathname);
     const ev = state.events.find(e => e.id === id);
@@ -403,6 +410,24 @@
     setCursor(parseYmd(ev.date));
     render();
     openDetails(id, main.querySelector(`[data-id="${CSS.escape(id)}"]`) || $('#periodTitle'));
+  }
+
+  // ============ «Сообщить, если освободится» ============
+  // Занятое время можно ждать: когда в нём не останется броней, бот напишет (и в ленту), ожидание снимется само
+  const watchOf = (date, start, end) => state.watches.find(w => w.date === date && w.start < end && start < w.end);
+  const started = (date, start) => { const t = ymd(new Date()); return date < t || (date === t && start <= nowMin()); };
+  async function watchSlot(date, start, end) {
+    state.watches = (await api('POST', 'api/watches', { date, start, end })).watches;
+    snackbar(`Сообщим в Telegram, когда ${fmtT(start)} – ${fmtT(end)} освободится`);
+  }
+  async function unwatch(id) {
+    state.watches = (await api('DELETE', 'api/watches/' + id)).watches;
+  }
+  // новая бронь на освободившееся время; если его успели занять — редактор сразу покажет, кем
+  function bookSlot(w) {
+    setCursor(parseYmd(w.date));
+    render();
+    openEditor({ date: w.date, start: w.start, end: w.end });
   }
 
   // При первом входе человек выбирает, как его показывать: как в Telegram или своим именем
@@ -454,6 +479,9 @@
   }
   async function loadRemoteEvents() {
     state.events = (await api('GET', 'api/events')).events.filter(validEvent).map(normalizeEvent);
+  }
+  async function loadWatches() {
+    state.watches = (await api('GET', 'api/watches')).watches;
   }
   async function loadDirectory() {
     const d = await api('GET', 'api/directory');
@@ -584,6 +612,10 @@
       clearTimeout(notifTimer);
       notifTimer = setTimeout(() => loadNotifications().catch(() => {}), 300);
       return;
+    } else if (msg.type === 'watches') {
+      // ожидание добавили или сняли в другой вкладке, или время освободилось
+      loadWatches().then(refresh, () => {});
+      return;
     } else if (msg.type === 'blocked') {
       showBlocked(msg.error);
       return;
@@ -616,6 +648,7 @@
     pendingUsers: 0, // администратору: сколько новых пользователей ждут проверки
     people: [],   // справочник участников
     teams: [],    // справочник команд
+    watches: [],  // «сообщить, если освободится»: какое занятое время я жду
   };
   let pendingAnim = 0, animSwipe = false;
 
@@ -1027,7 +1060,7 @@
   // На компьютере — попап у колокольчика, на телефоне — шторка из нижней панели.
   const notif = { items: [], more: false, unread: 0 };
   let notifView = null, notifTimer = 0;
-  const NOTIF_IC = { invited: 'event', moved: 'time', cancelled: 'delete', declined: 'close', request: 'warn', 'request-done': 'check', role: 'shield' };
+  const NOTIF_IC = { freed: 'bell', invited: 'event', moved: 'time', cancelled: 'delete', declined: 'close', request: 'warn', 'request-done': 'check', role: 'shield' };
 
   async function loadNotifications() {
     if (!state.me) return;
@@ -1207,6 +1240,12 @@
       const n = notif.items.find(x => String(x.id) === item.dataset.n);
       if (!n) return;
       if (n.kind === 'role') { if (state.me.admin) { closeLayer(L); openAdmin(); } return; }
+      if (n.kind === 'freed') {
+        if (started(n.event.date, n.event.start)) { snackbar('Это время уже наступило'); return; }
+        closeLayer(L);
+        bookSlot(n.event);
+        return;
+      }
       if (n.event && !openEvent(n.event.id)) snackbar(n.kind === 'cancelled' ? 'Эта встреча отменена' : 'Этой брони уже нет');
     });
     if (sheet) return;
@@ -1240,7 +1279,7 @@
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Мои брони');
     let html = `<div class="mine-h"><h2>Мои брони</h2>${sheet ? '' : `<button type="button" class="icon-btn" data-close aria-label="Закрыть">${icon('close')}</button>`}</div>`;
-    if (!list.length) html += '<div class="mine-empty">Впереди встреч нет. Здесь появятся брони, где вы автор или участник.</div>';
+    if (!list.length && !state.watches.length) html += '<div class="mine-empty">Впереди встреч нет. Здесь появятся брони, где вы автор или участник.</div>';
     let last = '';
     for (const { e, rel, role } of list) {
       if (e.date !== last) { html += `<div class="mine-day">${dayLabel(parseYmd(e.date))}</div>`; last = e.date; }
@@ -1248,11 +1287,24 @@
         <span class="mine-t">${fmtT(e.start)}<small>${fmtT(e.end)}</small></span>
         <span class="mine-main"><span class="mine-title">${relMark(rel, 14)}${esc(e.title) || '(Без названия)'}</span><small>${role}${e.team ? ` · ${esc(e.team)}` : ''}</small></span></button>`;
     }
+    if (state.watches.length) {
+      html += '<div class="mine-day">Жду освобождения</div>' + state.watches.map(w => `<div class="mine-w">${icon('bell', 20)}
+        <span class="mine-main"><span class="mine-title">${dayLabel(parseYmd(w.date))}, ${fmtT(w.start)} – ${fmtT(w.end)}</span>
+          <small>Сообщим в Telegram, когда зал освободится</small></span>
+        <button type="button" class="icon-btn" data-unwatch="${w.id}" aria-label="Не ждать" title="Не ждать">${icon('close', 20)}</button></div>`).join('');
+    }
     el.innerHTML = html;
     const L = pushLayer(el, { scrim: true });
     if (!sheet) L.wrap.classList.add('center');
-    el.addEventListener('click', e => {
+    el.addEventListener('click', async e => {
       if (e.target.closest('[data-close]')) { closeLayer(L); return; }
+      const uw = e.target.closest('[data-unwatch]');
+      if (uw) {
+        setBusy(uw, true);
+        try { await unwatch(uw.dataset.unwatch); uw.closest('.mine-w').remove(); snackbar('Больше не ждём'); }
+        catch (err) { setBusy(uw, false); snackbar(err.message); }
+        return;
+      }
       const b = e.target.closest('[data-id]');
       if (!b) return;
       const ev = state.events.find(x => x.id === b.dataset.id);
@@ -1955,6 +2007,9 @@
     // попросить отменить может любой, кроме владельца; администратор — если у брони есть владелец в Telegram
     const canAsk = remote && !past && rel !== 'mine' && (!own || !!(ev.createdBy?.id || ev.author?.userId));
     const asked = myRequest(ev);
+    // ждать освобождения можно чужую бронь, которая ещё не началась
+    const canWatch = remote && !own && rel !== 'mine' && !started(ev.date, ev.start);
+    const watching = canWatch && watchOf(ev.date, ev.start, ev.end);
     // кто и когда забронировал; имя — если бронировал не автор
     const byOther = ev.createdBy && ev.createdBy.name && (!ev.author || ev.author.name !== ev.createdBy.name);
     const byLine = [byOther && `Забронировал(а): ${esc(ev.createdBy.name)}`, ev.createdAt && `${byOther ? '' : 'Забронировано '}${fmtStamp(ev.createdAt)}`]
@@ -1995,6 +2050,10 @@
       ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}${answers ? `<small>${answers}</small>` : ''}</div>
         <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
       ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
+      ${canWatch ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${watching
+        ? `<div class="req-note">${icon('bell', 18)}<span>Сообщим, когда ${fmtT(watching.start)} – ${fmtT(watching.end)} освободится.
+            <button type="button" class="btn-link" data-act="unwatch">Не ждать</button></span></div>`
+        : `<button type="button" class="btn-outline ask-btn" data-act="watch">${icon('bell', 18)}Сообщить, если освободится</button>`}</div></div>` : ''}
       ${canAsk ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
         ? `<div class="req-note">${icon('time', 18)}<span>Вы попросили отменить бронь — ждём решения автора.</span></div>`
         : `<button type="button" class="btn-outline ask-btn" data-act="ask">${icon('delete', 18)}Попросить отменить</button>`}</div></div>` : ''}`;
@@ -2014,6 +2073,16 @@
       else if (a === 'delete') { closeLayer(L); cancelEvent(ev); }
       else if (a === 'ask') { closeLayer(L); askCancel(ev); }
       else if (a === 'share') shareEvent(ev);
+      else if (a === 'watch' || a === 'unwatch') {
+        const b = e.target.closest('[data-act]');
+        haptic();
+        setBusy(b, true);
+        try {
+          if (a === 'watch') await watchSlot(ev.date, ev.start, ev.end);
+          else { await unwatch(watching.id); snackbar('Больше не ждём'); }
+          reopen(ev);
+        } catch (err) { setBusy(b, false); snackbar(err.message); }
+      }
       const rsvp = e.target.closest('[data-rsvp]');
       if (rsvp && !rsvp.classList.contains('on') && !rsvp.disabled) {
         haptic();
@@ -2314,13 +2383,18 @@
       const c = findConflict(f);
       if (!c) { errEl.hidden = true; errEl._key = ''; return null; }
       // не перерисовываем тот же текст — иначе теряется клик по кнопке внутри
-      const key = `${c.id}|${f.date}|${f.start}|${f.end}`;
+      // занятое время можно ждать, пока оно не наступило
+      const canWatch = !!state.me && !started(f.date, f.start);
+      const w = canWatch && state.watches.find(x => x.date === f.date && x.start === f.start && x.end === f.end);
+      const key = `${c.id}|${f.date}|${f.start}|${f.end}|${w ? w.id : canWatch}`;
       if (errEl._key === key && !errEl.hidden) return c;
       errEl._key = key;
       const slot = findFreeSlot(f.date, f.end - f.start, f.start, f.id);
       errEl._slot = slot;
       errEl.innerHTML = `${icon('warn', 18)}<div>Зал уже занят: <b>${esc(c.title) || '(Без названия)'}</b>, ${fmtT(c.start)} – ${fmtT(c.end)}.
-        ${slot ? `<button type="button" class="btn-link" data-act="use-slot">Ближайшее свободное время: ${fmtT(slot.start)} – ${fmtT(slot.end)}</button>` : 'В этот день подходящего свободного окна нет.'}</div>`;
+        ${slot ? `<button type="button" class="btn-link" data-act="use-slot">Ближайшее свободное время: ${fmtT(slot.start)} – ${fmtT(slot.end)}</button>` : 'В этот день подходящего свободного окна нет.'}
+        ${w ? `<div class="f-watch">${icon('bell', 16)}Сообщим, когда ${fmtT(w.start)} – ${fmtT(w.end)} освободится</div>`
+          : canWatch ? `<button type="button" class="btn-link" data-act="watch-slot">Сообщить, если это время освободится</button>` : ''}</div>`;
       errEl.hidden = false;
       return c;
     }
@@ -2559,6 +2633,14 @@
       if (act === 'save') { save(); return; }
       if (act === 'delete') { const ev = state.events.find(x => x.id === f.id); if (ev) cancelEvent(ev, null, () => closeLayer(L)); return; }
       if (act === 'use-slot' && errEl._slot) { f.start = errEl._slot.start; f.end = errEl._slot.end; syncWhen(); return; }
+      if (act === 'watch-slot') {
+        const b = e.target.closest('[data-act]');
+        setBusy(b, true);
+        watchSlot(f.date, f.start, f.end)
+          .catch(err => snackbar(err.message))
+          .finally(() => { errEl._key = ''; checkConflict(); });
+        return;
+      }
       if (act === 'add-link') {
         f.links.push('');
         renderLinks();

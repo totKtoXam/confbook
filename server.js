@@ -514,7 +514,25 @@ function afterCancel(ev, notify, by, reason) {
   broadcast({ type: 'delete', id: ev.id });
   notifyCancelled(ev, notify, by, reason);
   notifyGroup('cancelled', ev, by, reason);
+  freedLater();
 }
+
+// ============ «Сообщить, если освободится» ============
+// После отмены или переноса брони: чьё ожидаемое время теперь целиком свободно — тому пишем (один раз)
+// с кнопкой, открывающей новую бронь на это время
+const bookUrl = w => `${WEBAPP_URL}?book=${w.date}_${w.start}_${w.end}`;
+async function notifyFreed() {
+  for (const w of await db.takeFreedWatches()) {
+    sendTo(w.userId, { type: 'watches' });
+    informLater([w.userId], {
+      kind: 'freed', title: 'Зал освободился', event: { id: '', title: ROOM_NAME, date: w.date, start: w.start, end: w.end },
+      note: 'Вы просили сообщить. Время пока свободно — успейте забронировать',
+    }, `🟢 Зал освободился\n\n<b>${ROOM_NAME}</b>\n${fmtDay(w.date)} · ${fmtMin(w.start)}–${fmtMin(w.end)}\n\n` +
+      'Вы просили сообщить. Время пока свободно — успейте забронировать.',
+    { keyboard: WEBAPP_URL ? [[{ text: 'Забронировать', app: bookUrl(w) }]] : undefined });
+  }
+}
+const freedLater = () => notifyFreed().catch(e => console.error('Ожидания:', e.message));
 
 // Решение по просьбе об отмене — из приложения или кнопкой в боте. Возвращает { error } или { event }.
 async function decideRequest(me, id, approve) {
@@ -1127,7 +1145,31 @@ async function handleApi(req, res, url) {
     return;
   }
 
-  let m = url.pathname.match(/^\/api\/cancel-requests\/(\d{1,10})$/);
+  // «Сообщить, если освободится»: свои ожидания, новое (время должно быть занято и ещё не наступить), снять
+  if (url.pathname === '/api/watches' && req.method === 'GET') {
+    return send(res, 200, { watches: user ? await db.listWatches(user.id) : [] });
+  }
+  if (url.pathname === '/api/watches' && req.method === 'POST') {
+    if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
+    const b = (await readBody(req)) || {};
+    const date = String(b.date || ''), start = Number(b.start), end = Number(b.end);
+    if (!validDate(date) || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 1440 || end <= start) {
+      return send(res, 400, { error: 'Некорректное время' });
+    }
+    const r = await db.addWatch(user.id, { date, start, end });
+    if (r.past) return send(res, 400, { error: 'Это время уже наступило' });
+    if (r.free) return send(res, 409, { error: 'Это время уже свободно — бронируйте', free: true });
+    if (r.limit) return send(res, 400, { error: 'Ждать можно не больше 20 освобождений сразу — снимите ненужные' });
+    sendTo(user.id, { type: 'watches' });
+    return send(res, 201, { watches: await db.listWatches(user.id) });
+  }
+  let m = url.pathname.match(/^\/api\/watches\/(\d{1,10})$/);
+  if (m && req.method === 'DELETE') {
+    if (user && await db.removeWatch(user.id, Number(m[1]))) sendTo(user.id, { type: 'watches' });
+    return send(res, 200, { watches: user ? await db.listWatches(user.id) : [] });
+  }
+
+  m = url.pathname.match(/^\/api\/cancel-requests\/(\d{1,10})$/);
   if (m && req.method === 'POST') {
     if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
     const { approve, confirm } = (await readBody(req)) || {};
@@ -1159,6 +1201,8 @@ async function handleApi(req, res, url) {
     broadcast({ type: 'put', event: r.event });
     broadcast({ type: 'directory' });
     notifySaved(r.event, r.notify, user);
+    if (!r.created) freedLater(); // перенос мог освободить чьё-то ожидаемое время
+    if (user && await db.dropOwnWatches(user.id, r.event)) sendTo(user.id, { type: 'watches' });
     if (r.created || r.moved || r.mention.length) {
       notifyGroup(r.created ? 'created' : r.moved ? 'moved' : 'invited', r.event, user, '', r.mention);
     }
