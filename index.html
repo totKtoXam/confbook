@@ -63,6 +63,7 @@
       </div>
       <span class="spacer"></span>
       <button class="view-btn hide-m" id="viewBtn" type="button" aria-haspopup="listbox"><span id="viewBtnLabel"></span><i data-icon="caret" data-size="20"></i></button>
+      <button class="icon-btn nt-btn hide-m" id="notifBtn" type="button" aria-label="Уведомления" title="Уведомления" aria-haspopup="dialog" hidden><i data-icon="bell"></i><span class="badge tb-badge" data-notif-badge hidden></span></button>
       <button class="user-btn hide-m" id="userBtn" type="button" aria-label="Профиль" hidden></button>
       <button class="room-pill hide-d" id="roomPill" type="button"></button>
     </header>
@@ -82,14 +83,11 @@
 
     <!-- телефон и Telegram: всё управление внизу, под большим пальцем -->
     <nav class="tabbar hide-d" aria-label="Управление">
-      <button class="tb-btn" id="tbCal" type="button" aria-label="Открыть календарь" aria-haspopup="dialog"><i data-icon="calendar"></i></button>
-      <div class="tb-views" role="tablist" aria-label="Вид">
-        <button type="button" role="tab" data-view="day"><span class="tb-ic"><i data-icon="view_day" data-size="20"></i></span>День</button>
-        <button type="button" role="tab" data-view="week"><span class="tb-ic"><i data-icon="view_week" data-size="20"></i></span>Неделя</button>
-        <button type="button" role="tab" data-view="month"><span class="tb-ic"><i data-icon="view_month" data-size="20"></i></span>Месяц</button>
-        <button type="button" role="tab" data-view="schedule"><span class="tb-ic"><i data-icon="view_agenda" data-size="20"></i></span>Расписание</button>
-      </div>
-      <button class="tb-btn" id="tbMenu" type="button" aria-label="Меню" aria-haspopup="dialog"><i data-icon="menu"></i></button>
+      <!-- вид календаря — текущий, по нажатию шторка с четырьмя видами; дата выбирается из заголовка сверху -->
+      <button class="tb-item active" id="tbView" type="button" aria-haspopup="dialog"></button>
+      <button class="tb-item" id="tbMine" type="button" aria-haspopup="dialog" hidden><span class="tb-ic"><i data-icon="event" data-size="20"></i></span><span>Мои брони</span></button>
+      <button class="tb-item" id="tbNotif" type="button" aria-haspopup="dialog" hidden><span class="tb-ic"><i data-icon="bell" data-size="20"></i><span class="badge tb-badge" data-notif-badge hidden></span></span><span>Уведомления</span></button>
+      <button class="tb-item" id="tbMenu" type="button" aria-haspopup="dialog"><span class="tb-ic"><i data-icon="menu" data-size="20"></i></span><span>Меню</span></button>
     </nav>
   </div>
   <div class="snackbar" id="snackbar" role="status" aria-live="polite"></div>

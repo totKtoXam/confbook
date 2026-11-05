@@ -66,6 +66,7 @@
     view_agenda: '<path d="M20 13H3c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h17c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zm0-10H3c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h17c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1z"/>',
     calendar: '<path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zM9 14H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2zm-8 4H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2z"/>',
     event: '<path d="M17 12h-5v5h5v-5zM16 1v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-1V1h-2zm3 18H5V8h14v11z"/>',
+    share: '<path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>',
     bell: '<path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>',
     star: '<path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>',
     help: '<path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/>',
@@ -315,6 +316,8 @@
   let staleView = false;
   function refresh() {
     if (layers.length) { staleView = true; renderSidebar(); } else render();
+    renderBadges();
+    if (notifView) notifView.draw();
   }
 
   async function connect() {
@@ -370,6 +373,7 @@
     renderUser();
     render();
     listen();
+    loadNotifications().catch(() => {});
     if (state.me && !state.me.nameConfirmed) askName(true);
     else openLinkedEvent();
   }
@@ -563,8 +567,13 @@
     } else if (msg.type === 'users') {
       // новый пользователь или решение по нему — администратору обновляем счётчик и открытый список
       if (state.me && state.me.admin) {
-        loadMe().then(() => { if (adminView) adminView.reload(); }, () => {});
+        loadMe().then(() => { if (adminView) adminView.reload(); refresh(); }, () => {});
       }
+      return;
+    } else if (msg.type === 'notifications') {
+      // новое в ленте или прочитано в другой вкладке
+      clearTimeout(notifTimer);
+      notifTimer = setTimeout(() => loadNotifications().catch(() => {}), 300);
       return;
     } else if (msg.type === 'blocked') {
       showBlocked(msg.error);
@@ -918,16 +927,48 @@
     mt.textContent = `Сегодня, ${WD_SHORT[wdi(t)].toLowerCase()} ${t.getDate()} ${MONTHS_GEN[t.getMonth()]}`;
     mt.classList.toggle('away', !todayInView());
     mt.setAttribute('aria-label', todayInView() ? mt.textContent : 'Вернуться на сегодня');
-    $$('.tb-views [data-view]').forEach(b => {
-      const on = b.dataset.view === state.view;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-selected', on);
+    $('#tbView').innerHTML = `<span class="tb-ic">${icon(VIEW_IC[state.view], 20)}</span><span>${VIEWS[state.view].label}</span>`;
+    $('#tbView').setAttribute('aria-label', `Вид и дата: ${VIEWS[state.view].label}`);
+    renderBadges();
+  }
+  const VIEW_IC = { day: 'view_day', week: 'view_week', month: 'view_month', schedule: 'view_agenda' };
+
+  // На телефоне вид и дата выбираются в одной шторке из пункта «Вид» нижней панели — под большим пальцем,
+  // без похода к заголовку наверху
+  function openViewSheet() {
+    const el = document.createElement('div');
+    el.className = 'sheet sheet-cal view-sheet';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Вид и дата');
+    let month = new Date(state.cursor.getFullYear(), state.cursor.getMonth(), 1);
+    el.innerHTML = `<div class="vw-grid">${Object.entries(VIEWS).map(([v, x]) =>
+      `<button type="button" class="vw-opt${v === state.view ? ' active' : ''}" data-view="${v}" aria-pressed="${v === state.view}">
+        <span class="tb-ic">${icon(VIEW_IC[v], 22)}</span>${x.label}</button>`).join('')}</div>
+      <div class="vw-cal"></div>
+      <div class="pop-actions"><button type="button" class="btn-text" data-today>Сегодня</button></div>`;
+    const cal = $('.vw-cal', el);
+    const draw = () => { cal.innerHTML = miniCalHTML(month, state.cursor, { dots: true }); };
+    draw();
+    const L = pushLayer(el, { scrim: true });
+    el.addEventListener('mousedown', e => e.preventDefault());
+    el.addEventListener('click', e => {
+      const nav = e.target.closest('[data-mnav]');
+      if (nav) { month = new Date(month.getFullYear(), month.getMonth() + Number(nav.dataset.mnav), 1); draw(); return; }
+      const day = e.target.closest('[data-day]');
+      if (day) { closeLayer(L); goTo(parseYmd(day.dataset.day)); return; }
+      if (e.target.closest('[data-today]')) { closeLayer(L); goTo(today()); return; }
+      const b = e.target.closest('[data-view]');
+      if (!b) return;
+      closeLayer(L);
+      if (b.dataset.view !== state.view) { haptic(); setView(b.dataset.view); }
     });
   }
 
   function renderUser() {
     const b = $('#userBtn'), u = state.me;
     b.hidden = !u;
+    // без сервера нет ни своих броней, ни уведомлений
+    $('#notifBtn').hidden = $('#tbMine').hidden = $('#tbNotif').hidden = !u;
     if (!u) return;
     b.innerHTML = avatar({ name: u.name, email: u.username }, 32);
     b.title = u.name;
@@ -945,15 +986,9 @@
       <div class="user-head">${avatar({ name: u.name, email: u.username }, 48)}
         <div style="min-width:0"><div class="user-n">${esc(u.name)}</div>${u.username ? `<div class="pp-e">@${esc(u.username)}</div>` : ''}
         ${u.team ? `<div class="pp-e">Команда: ${esc(u.team)}</div>` : ''}</div></div>
-      ${item('mine', 'event', 'Мои брони', mine ? `<span class="badge">${mine}</span>` : '')}
+      ${sheet ? '' : item('mine', 'event', 'Мои брони', mine ? `<span class="badge">${mine}</span>` : '')}
       ${u.admin ? item('admin', 'shield', 'Администрирование', state.pendingUsers ? `<span class="badge warn" title="Ждут проверки">${state.pendingUsers}</span>` : '') : ''}
       ${item('name', 'edit', 'Изменить имя')}
-      <label class="menu-item">${icon('bell', 20)}<span>Уведомления в Telegram</span><span class="spacer"></span>
-        <input type="checkbox" class="switch" data-act-switch="notify"${u.notify === false ? '' : ' checked'}></label>
-      <label class="menu-item">${icon('alarm', 20)}<span>Напоминать о встрече</span><span class="spacer"></span>
-        <select class="menu-select" data-act-select="remind" aria-label="За сколько напоминать о встрече">
-          ${REMIND.map(([m, t]) => `<option value="${m}"${(u.remindMin ?? 15) === m ? ' selected' : ''}>${t}</option>`).join('')}
-        </select></label>
       ${homeScreen === 'missed' || homeScreen === 'unknown' ? item('home', 'add_home', 'Добавить на главный экран') : ''}
       ${inTg ? '' : item('logout', 'logout', 'Выйти')}
       ${sheet ? legendHTML() : ''}`
@@ -969,6 +1004,24 @@
       else if (a === 'admin') openAdmin();
       else if (a === 'home') { try { tg.addToHomeScreen(); } catch { snackbar('Этот клиент Telegram не умеет добавлять ярлыки'); } }
     });
+    if (sheet) return;
+    const r = $('#userBtn').getBoundingClientRect();
+    el.style.top = r.bottom + 8 + 'px';
+    el.style.right = innerWidth - r.right + 'px';
+  }
+
+  const REMIND = [[0, 'Не надо'], [5, 'за 5 мин'], [10, 'за 10 мин'], [15, 'за 15 мин'], [30, 'за 30 мин'], [60, 'за час']];
+
+  // Настройки сообщений бота — в разделе «Уведомления»
+  function prefsHTML(u) {
+    return `<label class="menu-item">${icon('telegram', 20)}<span>Уведомления в Telegram</span><span class="spacer"></span>
+        <input type="checkbox" class="switch" data-act-switch="notify"${u.notify === false ? '' : ' checked'}></label>
+      <label class="menu-item">${icon('alarm', 20)}<span>Напоминать о встрече</span><span class="spacer"></span>
+        <select class="menu-select" data-act-select="remind" aria-label="За сколько напоминать о встрече">
+          ${REMIND.map(([m, t]) => `<option value="${m}"${(u.remindMin ?? 15) === m ? ' selected' : ''}>${t}</option>`).join('')}
+        </select></label>`;
+  }
+  function bindPrefs(el) {
     el.addEventListener('change', async e => {
       const sel = e.target.closest('[data-act-select="remind"]');
       if (sel) {
@@ -984,16 +1037,216 @@
       haptic();
       try {
         state.me = (await api('PUT', 'api/me', { notify: sw.checked })).user;
-        snackbar(sw.checked ? 'Бот будет присылать новые встречи' : 'Уведомления выключены');
+        snackbar(sw.checked ? 'Бот будет присылать новые встречи' : 'В Telegram — только важное, остальное — здесь, в ленте');
       } catch (err) { sw.checked = !sw.checked; snackbar(err.message); }
     });
+  }
+
+  // «Сегодня», «Завтра», «Пт, 7 ноября»
+  function dayLabel(d) {
+    const k = ymd(d);
+    if (k === ymd(new Date())) return 'Сегодня';
+    if (k === ymd(addDays(today(), 1))) return 'Завтра';
+    return `${cap(WD_SHORT[wdi(d)].toLowerCase())}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
+  }
+  const evWhen = e => `${dayLabel(parseYmd(e.date))}, ${fmtT(e.start)} – ${fmtT(e.end)}`;
+  // «только что», «5 мин назад», «сегодня в 14:05», «вчера в 9:30», дальше — дата
+  function fmtAgo(ms) {
+    const min = Math.floor((Date.now() - ms) / 60000), d = new Date(ms);
+    const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    if (min < 1) return 'только что';
+    if (min < 60) return `${min} мин назад`;
+    if (sameDay(d, today())) return `сегодня в ${hm}`;
+    if (sameDay(d, addDays(today(), -1))) return `вчера в ${hm}`;
+    return fmtWhen(ms);
+  }
+
+  // ============ Уведомления ============
+  // Что ждёт моего ответа (приглашения, просьбы отменить мои брони, новые пользователи — администратору),
+  // лента того, что присылал бот, и настройки его сообщений.
+  // На компьютере — попап у колокольчика, на телефоне — шторка из нижней панели.
+  const notif = { items: [], more: false, unread: 0 };
+  let notifView = null, notifTimer = 0;
+  const NOTIF_IC = { invited: 'event', moved: 'time', cancelled: 'delete', declined: 'close', request: 'warn', 'request-done': 'check', role: 'shield' };
+
+  async function loadNotifications() {
+    if (!store.remote || !state.me) return;
+    Object.assign(notif, await api('GET', 'api/notifications'));
+    if (notifView) notifView.seen();
+    renderBadges();
+    if (notifView) notifView.draw();
+  }
+
+  // запросы считаем по броням, а не по ленте: так они пропадают, как только на них ответили — здесь или в боте
+  function pendingAsks() {
+    if (!state.me || !store.remote) return [];
+    const t = ymd(new Date()), m = nowMin(), out = [];
+    for (const e of state.events) {
+      if (e.date < t || (e.date === t && e.end <= m)) continue;
+      const rel = relation(e);
+      if (rel === 'invited') out.push({ kind: 'invite', e });
+      // по просьбе решает владелец брони — так же, как в боте
+      if (rel === 'mine') for (const r of e.requests || []) if (Number(r.by) !== state.me.id) out.push({ kind: 'request', e, r });
+    }
+    out.sort((a, b) => a.e.date.localeCompare(b.e.date) || a.e.start - b.e.start);
+    if (state.me.admin && state.pendingUsers) out.unshift({ kind: 'users', n: state.pendingUsers });
+    return out;
+  }
+
+  function renderBadges() {
+    const n = notif.unread + pendingAsks().length;
+    for (const b of $$('[data-notif-badge]')) {
+      b.textContent = n > 99 ? '99+' : n;
+      b.hidden = !n;
+    }
+    const label = n ? `Уведомления: ${n} новых` : 'Уведомления';
+    $('#notifBtn').setAttribute('aria-label', label);
+    $('#tbNotif').setAttribute('aria-label', label);
+  }
+
+  function openNotifications() {
+    if (notifView || !state.me) return;
+    const sheet = isMobile();
+    const el = document.createElement('div');
+    el.className = (sheet ? 'sheet' : 'pop') + ' notif';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Уведомления');
+    // вкладки: «Ждут ответа» — если есть что решать, иначе сразу лента
+    let tab = pendingAsks().length ? 'asks' : 'feed', shown = '';
+    // новые подсвечиваем, пока окно открыто, хотя на сервере они уже прочитаны; прочитанными считаем, когда открыли ленту
+    const fresh = new Set();
+    const seen = () => {
+      if (tab !== 'feed') return;
+      notif.items.forEach(n => { if (!n.read) fresh.add(n.id); });
+      if (!notif.unread || !notif.items.length) return;
+      notif.unread = 0;
+      api('POST', 'api/notifications/read', { upTo: notif.items[0].id }).catch(() => {});
+    };
+    const askHTML = a => {
+      if (a.kind === 'users') return `<div class="nt-ask">
+        <div class="req-h">${icon('shield', 18)}<span>${a.n} ${plural(a.n, 'пользователь ждёт', 'пользователя ждут', 'пользователей ждут')} проверки</span></div>
+        <div class="req-a"><button type="button" class="btn-filled" data-act="users">Открыть</button></div></div>`;
+      const ev = `<button type="button" class="nt-ev" data-open="${esc(a.e.id)}" style="--ev:${colorOf(a.e.color)}"><span class="sq"></span>
+        <span><b>${esc(a.e.title) || '(Без названия)'}</b><small>${evWhen(a.e)}</small></span></button>`;
+      if (a.kind === 'invite') return `<div class="nt-ask">
+        <div class="req-h">${icon('help', 18)}<span>Вас позвали на встречу — вы придёте?</span></div>${ev}
+        <div class="req-a"><button type="button" class="btn-outline" data-rsvp="declined" data-id="${esc(a.e.id)}">${icon('close', 18)}Не приду</button>
+          <button type="button" class="btn-filled" data-rsvp="accepted" data-id="${esc(a.e.id)}">${icon('check', 18)}Приду</button></div></div>`;
+      return `<div class="nt-ask warn">
+        <div class="req-h">${icon('warn', 18)}<span><b>${esc(a.r.byName)}</b> просит отменить бронь</span></div>${ev}
+        <div class="req-r">${esc(a.r.reason)}</div>
+        <div class="req-a"><button type="button" class="btn-text" data-keep="${a.r.id}">Оставить</button>
+          <button type="button" class="btn-filled danger" data-approve="${a.r.id}" data-id="${esc(a.e.id)}">Отменить бронь</button></div></div>`;
+    };
+    const itemHTML = n => `<button type="button" class="nt-item${fresh.has(n.id) ? ' unread' : ''}" data-n="${n.id}">
+      <span class="nt-ic k-${esc(n.kind)}">${icon(NOTIF_IC[n.kind] || 'bell', 20)}</span>
+      <span class="nt-main"><span class="nt-title">${esc(n.title)}</span>
+        ${n.event ? `<small class="nt-evl">${esc(n.event.title) || '(Без названия)'} · ${evWhen(n.event)}</small>` : ''}
+        ${n.note ? `<small>${esc(n.note)}</small>` : ''}
+        <small class="nt-at">${fmtAgo(n.at)}</small></span></button>`;
+    const draw = () => {
+      const asks = pendingAsks();
+      const tabBtn = (t, label, n) => `<button type="button" role="tab" data-tab="${t}" aria-selected="${tab === t}" class="${tab === t ? 'on' : ''}">${label}${n ? `<span class="badge">${n}</span>` : ''}</button>`;
+      $('.nt-tabs', el).innerHTML = tabBtn('asks', 'Ждут ответа', asks.length) + tabBtn('feed', 'Лента', notif.unread) + tabBtn('prefs', 'Настройки', 0);
+      // настройки не перерисовываем: открытый список «Напоминать» закрылся бы от любого обновления брони
+      if (tab === 'prefs' && shown === 'prefs') return;
+      shown = tab;
+      const body = $('.nt-body', el);
+      if (tab === 'asks') body.innerHTML = asks.length ? asks.map(askHTML).join('')
+        : '<div class="mine-empty">Ничего не ждёт вашего ответа. Здесь появятся приглашения на встречи и просьбы отменить ваши брони.</div>';
+      else if (tab === 'feed') body.innerHTML = (notif.items.length ? notif.items.map(itemHTML).join('')
+        : '<div class="mine-empty">Здесь будет всё, что присылает бот: приглашения, переносы, отмены и ответы на ваши просьбы.</div>')
+        + (notif.more ? '<button type="button" class="btn-text nt-more" data-more>Показать ещё</button>' : '');
+      else body.innerHTML = `<div class="nt-prefs">${prefsHTML(state.me)}</div>
+        <div class="mine-empty">В ленте здесь собирается всё, даже если сообщения бота выключены. О смене роли бот напишет в любом случае.</div>`;
+    };
+    el.innerHTML = `<div class="mine-h"><h2>Уведомления</h2>${sheet ? '' : `<button type="button" class="icon-btn" data-close aria-label="Закрыть">${icon('close')}</button>`}</div>
+      <div class="nt-tabs" role="tablist"></div><div class="nt-body" role="tabpanel"></div>`;
+    const L = pushLayer(el, { scrim: sheet, onClose: () => { notifView = null; } });
+    notifView = { draw, seen };
+    seen();
+    renderBadges();
+    draw();
+    bindPrefs(el);
+    loadNotifications().catch(() => {});
+    const openEvent = id => {
+      const ev = state.events.find(x => x.id === id);
+      if (!ev) return false;
+      closeLayer(L);
+      setCursor(parseYmd(ev.date));
+      render();
+      openDetails(ev.id, $(`#main [data-id="${CSS.escape(ev.id)}"]`) || $(isMobile() ? '#mPeriod' : '#periodTitle'));
+      return true;
+    };
+    el.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+    el.addEventListener('click', async e => {
+      if (e.target.closest('[data-close]')) { closeLayer(L); return; }
+      const t = e.target.closest('[data-tab]');
+      if (t) {
+        if (t.dataset.tab === tab) return;
+        haptic();
+        tab = t.dataset.tab;
+        seen();
+        renderBadges();
+        draw();
+        el.scrollTop = 0;
+        return;
+      }
+      if (e.target.closest('[data-act="users"]')) { closeLayer(L); openAdmin('users'); return; }
+      const rsvp = e.target.closest('[data-rsvp]');
+      if (rsvp) {
+        haptic();
+        setBusy(rsvp, true);
+        try {
+          const r = await api('POST', `api/events/${encodeURIComponent(rsvp.dataset.id)}/rsvp`, { answer: rsvp.dataset.rsvp });
+          upsertLocal(normalizeEvent(r.event));
+          refresh();
+          snackbar(rsvp.dataset.rsvp === 'accepted' ? 'Отметили: вы придёте' : 'Отметили: вы не придёте — автор узнает');
+        } catch (err) { setBusy(rsvp, false); snackbar(err.message); }
+        return;
+      }
+      const keep = e.target.closest('[data-keep]');
+      if (keep) {
+        setBusy(keep, true);
+        try {
+          upsertLocal(normalizeEvent((await api('POST', `api/cancel-requests/${keep.dataset.keep}`, { approve: false })).event));
+          refresh();
+          snackbar('Бронь оставлена — мы сообщим об этом в Telegram');
+        } catch (err) { setBusy(keep, false); snackbar(err.message); }
+        return;
+      }
+      const approve = e.target.closest('[data-approve]');
+      if (approve) {
+        const ev = state.events.find(x => x.id === approve.dataset.id);
+        const r = ev && (ev.requests || []).find(x => String(x.id) === approve.dataset.approve);
+        if (r) cancelEvent(ev, r, refresh);
+        return;
+      }
+      const more = e.target.closest('[data-more]');
+      if (more) {
+        setBusy(more, true);
+        try {
+          const r = await api('GET', `api/notifications?before=${notif.items[notif.items.length - 1].id}`);
+          notif.items.push(...r.items);
+          notif.more = r.more;
+          draw();
+        } catch (err) { setBusy(more, false); snackbar(err.message); }
+        return;
+      }
+      const open = e.target.closest('[data-open]');
+      if (open) { openEvent(open.dataset.open); return; }
+      const item = e.target.closest('[data-n]');
+      if (!item) return;
+      const n = notif.items.find(x => String(x.id) === item.dataset.n);
+      if (!n) return;
+      if (n.kind === 'role') { if (state.me.admin) { closeLayer(L); openAdmin(); } return; }
+      if (n.event && !openEvent(n.event.id)) snackbar(n.kind === 'cancelled' ? 'Эта встреча отменена' : 'Этой брони уже нет');
+    });
     if (sheet) return;
-    const r = $('#userBtn').getBoundingClientRect();
+    const r = $('#notifBtn').getBoundingClientRect();
     el.style.top = r.bottom + 8 + 'px';
     el.style.right = innerWidth - r.right + 'px';
   }
-
-  const REMIND = [[0, 'Не надо'], [5, 'за 5 мин'], [10, 'за 10 мин'], [15, 'за 15 мин'], [30, 'за 30 мин'], [60, 'за час']];
 
   // Будущие брони, где вошедший — автор, участник или тот, кто бронировал
   function myEvents() {
@@ -1019,16 +1272,11 @@
     el.className = sheet ? 'sheet mine' : 'name-card mine';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Мои брони');
-    const tKey = ymd(new Date()), tmKey = ymd(addDays(today(), 1));
-    const dayName = d => {
-      const k = ymd(d);
-      return k === tKey ? 'Сегодня' : k === tmKey ? 'Завтра' : `${cap(WD_SHORT[wdi(d)].toLowerCase())}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
-    };
     let html = `<div class="mine-h"><h2>Мои брони</h2>${sheet ? '' : `<button type="button" class="icon-btn" data-close aria-label="Закрыть">${icon('close')}</button>`}</div>`;
     if (!list.length) html += '<div class="mine-empty">Впереди встреч нет. Здесь появятся брони, где вы автор или участник.</div>';
     let last = '';
     for (const { e, rel, role } of list) {
-      if (e.date !== last) { html += `<div class="mine-day">${dayName(parseYmd(e.date))}</div>`; last = e.date; }
+      if (e.date !== last) { html += `<div class="mine-day">${dayLabel(parseYmd(e.date))}</div>`; last = e.date; }
       html += `<button type="button" class="mine-ev rel-${rel}" data-id="${e.id}" style="--ev:${colorOf(e.color)}">
         <span class="mine-t">${fmtT(e.start)}<small>${fmtT(e.end)}</small></span>
         <span class="mine-main"><span class="mine-title">${relMark(rel, 14)}${esc(e.title) || '(Без названия)'}</span><small>${role}${e.team ? ` · ${esc(e.team)}` : ''}</small></span></button>`;
@@ -1652,6 +1900,7 @@
     el.setAttribute('aria-label', ev.title || 'Бронь');
     el.innerHTML = `
       <div class="pop-actions">
+        ${remote ? `<button type="button" class="icon-btn" data-act="share" aria-label="Поделиться ссылкой" title="Поделиться ссылкой">${icon('share', 20)}</button>` : ''}
         ${own ? `<button type="button" class="icon-btn" data-act="edit" aria-label="Изменить" title="Изменить">${icon('edit', 20)}</button>
         <button type="button" class="icon-btn" data-act="delete" aria-label="Отменить бронь" title="Отменить бронь">${icon('delete', 20)}</button>` : ''}
         <button type="button" class="icon-btn" data-act="close" aria-label="Закрыть" title="Закрыть">${icon('close', 20)}</button>
@@ -1700,6 +1949,7 @@
       else if (a === 'edit') { closeLayer(L); openEditor(ev); }
       else if (a === 'delete') { closeLayer(L); cancelEvent(ev); }
       else if (a === 'ask') { closeLayer(L); askCancel(ev); }
+      else if (a === 'share') shareEvent(ev);
       const rsvp = e.target.closest('[data-rsvp]');
       if (rsvp && !rsvp.classList.contains('on') && !rsvp.disabled) {
         haptic();
@@ -1725,6 +1975,23 @@
         cancelEvent(ev, r);
       }
     });
+  }
+
+  // Ссылка на бронь открывает её карточку (?event=). В Telegram — окно выбора чата,
+  // на телефоне — системное «Поделиться», на компьютере — в буфер обмена.
+  async function shareEvent(ev) {
+    const url = new URL(location.pathname, location.origin);
+    url.searchParams.set('event', ev.id);
+    const text = `${ev.title || 'Встреча'} — ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}, ${ROOM_NAME}`;
+    if (inTg) {
+      try { tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`); return; } catch { /* старый клиент — копируем */ }
+    } else if (isMobile() && navigator.share) {
+      try { await navigator.share({ title: ev.title, text, url: String(url) }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    try {
+      await navigator.clipboard.writeText(`${text}\n${url}`);
+      snackbar('Ссылка на бронь скопирована');
+    } catch { snackbar('Не получилось скопировать ссылку'); }
   }
 
   const ST = { accepted: ['check', 'Придёт'], declined: ['close', 'Не придёт'], pending: ['help', 'Ещё не ответил'] };
@@ -2364,20 +2631,17 @@
   $('#periodTitle').addEventListener('click', e => openDatePicker(e.currentTarget, state.cursor, goTo));
   const openCalSheet = e => openDatePicker(e.currentTarget, state.cursor, goTo, { sheet: true });
   $('#mPeriod').addEventListener('click', openCalSheet);
-  $('#tbCal').addEventListener('click', openCalSheet);
   $('#viewBtn').addEventListener('click', e => {
     openMenu(e.currentTarget, Object.entries(VIEWS).map(([v, x]) => ({ value: v, label: x.label, hint: x.key })),
       v => setView(v), { selected: state.view });
   });
   $('#createBtn').addEventListener('click', openCreate);
   $('#fab').addEventListener('click', () => { haptic('light'); openCreate(); });
-  $('#tbMenu').addEventListener('click', openUserMenu);
-  $('.tb-views').addEventListener('click', e => {
-    const b = e.target.closest('[data-view]');
-    if (!b || b.dataset.view === state.view) return;
-    haptic();
-    setView(b.dataset.view);
-  });
+  $('#notifBtn').addEventListener('click', openNotifications);
+  $('#tbView').addEventListener('click', () => { haptic(); openViewSheet(); });
+  $('#tbMine').addEventListener('click', () => { haptic(); openMine(); });
+  $('#tbNotif').addEventListener('click', () => { haptic(); openNotifications(); });
+  $('#tbMenu').addEventListener('click', () => { haptic(); openUserMenu(); });
   // плашка статуса зала: текущая или следующая бронь, а если день свободен — новая бронь
   $('#roomPill').addEventListener('click', e => {
     const id = e.currentTarget.dataset.id;

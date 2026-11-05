@@ -167,6 +167,20 @@ create table if not exists group_checks (
   ms         int not null default 0
 );
 
+-- лента «Уведомления» в приложении: то же, что бот присылает в Telegram, — и тем, кто выключил сообщения бота.
+-- event — снимок брони на момент события (её могли потом отменить), note — причина, кто позвал и т. п.
+create table if not exists notifications (
+  id          bigserial primary key,
+  user_id     bigint not null references users(id),
+  kind        text not null,
+  title       text not null,
+  event       jsonb,
+  note        text not null default '',
+  created_at  timestamptz not null default now(),
+  read_at     timestamptz
+);
+create index if not exists notifications_user on notifications(user_id, id desc);
+
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
 exception when duplicate_object then null; end $$;
@@ -302,7 +316,7 @@ async function audience(c, bookingId, exceptUserId) {
     join people p on p.id = b.author_id
       or p.id in (select person_id from booking_participants where booking_id = b.id and removed_at is null)
     join users u on u.id = p.tg_user_id
-    where b.id = $1 and u.notify and u.status <> 'blocked' and u.id is distinct from $2`, [bookingId, exceptUserId]);
+    where b.id = $1 and u.status <> 'blocked' and u.id is distinct from $2`, [bookingId, exceptUserId]);
   return r.rows.map(x => Number(x.id));
 }
 
@@ -391,7 +405,7 @@ async function saveBooking(b, userId) {
     const notify = kinds.size
       ? (await c.query(
         `select p.id, p.tg_user_id from people p join users u on u.id = p.tg_user_id
-         where p.id = any($1) and u.notify and u.status <> 'blocked' and p.tg_user_id is distinct from $2`,
+         where p.id = any($1) and u.status <> 'blocked' and p.tg_user_id is distinct from $2`,
         [[...kinds.keys()], userId])).rows
         .map(r => ({ tgId: Number(r.tg_user_id), author: r.id === authorId, ...kinds.get(r.id) }))
       : [];
@@ -740,6 +754,38 @@ async function countGroupPeople() {
   return Number((await pool.query('select count(*) as n from people where in_group')).rows[0].n);
 }
 
+// ============ Лента уведомлений ============
+// Пишет запись каждому из ids (кроме заблокированных). Возвращает тех, кто не выключил сообщения бота.
+async function addNotifications(ids, n) {
+  const r = await pool.query(`select id, notify from users where id = any($1) and status <> 'blocked'`, [ids]);
+  if (!r.rows.length) return [];
+  await pool.query(`
+    insert into notifications (user_id, kind, title, event, note)
+    select unnest($1::bigint[]), $2, $3, $4, $5`,
+  [r.rows.map(x => x.id), n.kind, n.title, n.event ? JSON.stringify(n.event) : null, n.note || '']);
+  return r.rows.filter(x => x.notify).map(x => Number(x.id));
+}
+
+// Лента пользователя, новые сверху, страницами по 30; unread — сколько непрочитанных всего
+async function listNotifications(userId, before = 0, limit = 30) {
+  const r = await pool.query(`
+    select id, kind, title, event, note, read_at is not null as read, extract(epoch from created_at) * 1000 as at
+    from notifications where user_id = $1 and ($2 = 0 or id < $2) order by id desc limit $3`, [userId, before, limit + 1]);
+  const unread = await pool.query('select count(*) as n from notifications where user_id = $1 and read_at is null', [userId]);
+  return {
+    items: r.rows.slice(0, limit).map(x => ({
+      id: Number(x.id), kind: x.kind, title: x.title, event: x.event, note: x.note, read: x.read, at: Math.round(x.at),
+    })),
+    more: r.rows.length > limit,
+    unread: Number(unread.rows[0].n),
+  };
+}
+
+// Отмечает прочитанными все записи до upTo включительно
+async function readNotifications(userId, upTo) {
+  await pool.query('update notifications set read_at = now() where user_id = $1 and id <= $2 and read_at is null', [userId, upTo]);
+}
+
 // ============ Журнал сверок с группой ============
 async function addGroupCheck(r) {
   await pool.query(`
@@ -793,5 +839,6 @@ module.exports = {
   takeDueReminders, listAppointed, setAppointed,
   listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, getSettings, setSettings,
   markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,
+  addNotifications, listNotifications, readNotifications,
   SESSION_DAYS, ROOM_TZ,
 };

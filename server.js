@@ -416,23 +416,45 @@ function rsvpKeyboard(ev, status = 'pending') {
   ], openRow(ev)];
 }
 
+// ============ Уведомления людям ============
+// Всегда — в ленту «Уведомления» в приложении, в Telegram — если человек не выключил сообщения бота
+// (force — важное, например смена роли: в Telegram в любом случае). n: { kind, title, event, note } для ленты.
+// Возвращает тех, кому сообщение дошло в Telegram. Ошибки не мешают основному действию.
+const snap = ev => ({ id: ev.id, title: ev.title, date: ev.date, start: ev.start, end: ev.end });
+async function inform(userIds, n, html, { force = false, ...opts } = {}) {
+  const ids = [...new Set(userIds.map(Number))].filter(Boolean);
+  if (!ids.length) return [];
+  let tg = [];
+  try {
+    const on = await db.addNotifications(ids, n);
+    tg = force ? ids : on;
+    for (const id of ids) sendTo(id, { type: 'notifications' });
+  } catch (e) { console.error('Лента уведомлений:', e.message); }
+  if (!bot) return [];
+  const sent = await Promise.all(tg.map(id => bot.notify(id, html, opts).then(ok => (ok ? id : 0))));
+  return sent.filter(Boolean);
+}
+const informLater = (...a) => inform(...a).catch(e => console.error('Уведомление:', e.message));
+
 // Новым участникам — приглашение с кнопками ответа, тем, у кого встречу перенесли, — просьба ответить заново.
 // Ошибки отправки не мешают сохранению.
 function notifySaved(ev, list, by) {
-  if (!bot) return;
   const tail = by ? `\n\nОт: ${esc(by.name)}` : '';
   for (const n of list) {
-    const head = n.kind === 'moved' ? '🕑 Встречу перенесли — вы придёте?'
-      : n.author ? '📅 Вас указали автором встречи' : '📅 Вас пригласили на встречу';
-    bot.notify(n.tgId, `${head}\n\n${eventLines(ev)}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev) : [openRow(ev)] });
+    const title = n.kind === 'moved' ? 'Встречу перенесли — вы придёте?'
+      : n.author ? 'Вас указали автором встречи' : 'Вас пригласили на встречу';
+    informLater([n.tgId], { kind: n.kind === 'moved' ? 'moved' : 'invited', title, event: snap(ev), note: by ? `От: ${by.name}` : '' },
+      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev) : [openRow(ev)] });
   }
 }
 
 function notifyCancelled(ev, ids, by, reason) {
-  if (!bot) return;
   const html = `🚫 Встречу отменили\n\n${eventLines(ev)}` +
     (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\nОтменил: ${esc(by.name)}` : '');
-  for (const id of ids) bot.notify(id, html);
+  informLater(ids, {
+    kind: 'cancelled', title: 'Встречу отменили', event: snap(ev),
+    note: [reason && `Причина: ${reason}`, by && `Отменил: ${by.name}`].filter(Boolean).join(' · '),
+  }, html);
 }
 
 // Упоминание в группе того, кто ещё не запускал бота: по @username, иначе ссылкой на Telegram id
@@ -487,10 +509,13 @@ async function decideRequest(me, id, approve) {
   if (!r || r.stale) return { status: 409, error: 'По этой просьбе уже решили', req, event: ev };
   if (approve) {
     afterCancel(r.event, r.notify, me, `по просьбе ${req.byName}: ${req.reason}`);
-    bot?.notify(req.by, `✅ Бронь отменили по вашей просьбе\n\n${eventLines(r.event)}\n\nРешение: ${esc(me.name)}`);
+    informLater([req.by], { kind: 'request-done', title: 'Бронь отменили по вашей просьбе', event: snap(r.event), note: `Решение: ${me.name}` },
+      `✅ Бронь отменили по вашей просьбе\n\n${eventLines(r.event)}\n\nРешение: ${esc(me.name)}`);
   } else {
     broadcast({ type: 'put', event: r.event });
-    bot?.notify(req.by, `Бронь оставили\n\n${eventLines(r.event)}\n\nВаша просьба: ${esc(req.reason)}\nРешение: ${esc(me.name)}`);
+    informLater([req.by], {
+      kind: 'request-done', title: 'Бронь оставили', event: snap(r.event), note: `Ваша просьба: ${req.reason} · Решение: ${me.name}`,
+    }, `Бронь оставили\n\n${eventLines(r.event)}\n\nВаша просьба: ${esc(req.reason)}\nРешение: ${esc(me.name)}`);
   }
   return { req, event: r.event };
 }
@@ -527,9 +552,8 @@ async function rsvp(me, bookingId, answer) {
   if (!ev) return null;
   broadcast({ type: 'put', event: ev });
   if (answer === 'declined') {
-    for (const id of ownersOf(ev)) {
-      if (id !== me.id) bot?.notify(id, `❌ <b>${esc(me.name)}</b> не придёт на встречу\n\n${eventLines(ev)}`, { keyboard: [openRow(ev)] });
-    }
+    informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на встречу`, event: snap(ev) },
+      `❌ <b>${esc(me.name)}</b> не придёт на встречу\n\n${eventLines(ev)}`, { keyboard: [openRow(ev)] });
   }
   return ev;
 }
@@ -731,6 +755,11 @@ function broadcast(msg) {
   const line = `data: ${JSON.stringify(msg)}\n\n`;
   for (const res of clients.keys()) res.write(line);
 }
+// только открытым вкладкам одного пользователя
+function sendTo(userId, msg) {
+  const line = `data: ${JSON.stringify(msg)}\n\n`;
+  for (const [res, id] of clients) if (id === userId) res.write(line);
+}
 setInterval(() => { for (const res of clients.keys()) res.write(': ping\n\n'); }, 25000).unref();
 
 // ============ HTTP ============
@@ -838,9 +867,13 @@ async function handleAdmin(req, res, url, user) {
       await db.setAppointed(target.id, on);
       if (on) appointed.add(target.id); else appointed.delete(target.id);
       if (on && target.status === 'pending') await db.setUserStatus(target.id, 'approved', user.id);
-      bot?.notify(target.id, on
-        ? `🛡 ${esc(user.name)} назначил вас администратором Переговорки: модерация пользователей, настройки бота и группы, любые брони.`
-        : 'Вы больше не администратор Переговорки.', { keyboard: on ? [adminRow()] : undefined });
+      // о смене роли — в любом случае, даже если человек выключил сообщения бота
+      informLater([target.id], on
+        ? { kind: 'role', title: `${user.name} назначил вас администратором`, note: 'Модерация пользователей, настройки бота и группы, любые брони — в меню «Администрирование».' }
+        : { kind: 'role', title: 'Вы больше не администратор', note: `Права снял: ${user.name}` },
+      on ? `🛡 ${esc(user.name)} назначил вас администратором Переговорки: модерация пользователей, настройки бота и группы, любые брони.`
+        : `Вы больше не администратор Переговорки. Права снял: ${esc(user.name)}.`,
+      { keyboard: on ? [adminRow()] : undefined, force: true });
       broadcast({ type: 'users' });
       broadcast({ type: 'role', id: target.id });
     } else if (action === 'block') {
@@ -951,6 +984,17 @@ async function handleApi(req, res, url) {
   }
 
   if (url.pathname.startsWith('/api/admin/')) return handleAdmin(req, res, url, user);
+
+  if (url.pathname === '/api/notifications' && req.method === 'GET') {
+    if (!user) return send(res, 200, { items: [], more: false, unread: 0 });
+    return send(res, 200, await db.listNotifications(user.id, Number(url.searchParams.get('before')) || 0));
+  }
+  if (url.pathname === '/api/notifications/read' && req.method === 'POST') {
+    const upTo = Number(((await readBody(req)) || {}).upTo);
+    if (user && upTo > 0) await db.readNotifications(user.id, upTo);
+    if (user) sendTo(user.id, { type: 'notifications' });
+    return send(res, 200, { ok: true });
+  }
 
   if (url.pathname === '/api/me' && req.method === 'GET') {
     // продлеваем cookie, чтобы вход не слетал, пока человек пользуется приложением
@@ -1073,17 +1117,14 @@ async function handleApi(req, res, url) {
     const fresh = await db.getBooking(id);
     broadcast({ type: 'put', event: fresh });
     const req2 = { ...r.request, byName: user.name };
-    const sent = [];
-    for (const to of ownersOf(fresh)) {
-      if (to === user.id) continue;
-      const ok = await bot?.notify(to, cancelRequestText(req2, fresh), {
+    const sent = await inform(ownersOf(fresh).filter(to => to !== user.id),
+      { kind: 'request', title: 'Просят отменить бронь', event: snap(fresh), note: `${user.name}: ${reason}` },
+      cancelRequestText(req2, fresh), {
         keyboard: [[
           { text: 'Отменить бронь', data: `cr:${req2.id}:a` },
           { text: 'Оставить', data: `cr:${req2.id}:r` },
         ], openRow(fresh)],
       });
-      if (ok) sent.push(to);
-    }
     return send(res, 201, { event: fresh, delivered: sent.length > 0 });
   }
 
