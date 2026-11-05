@@ -2169,16 +2169,17 @@
   }
 
   // Выпадающие подсказки под полем ввода: стрелки, Enter/Tab — выбрать, Esc — закрыть
-  function suggester(input, list, { items, render, pick, onFocus = false }) {
+  // onFocus — список целиком открывается при фокусе (как выпадающий), autoSelect — Enter берёт первую подсказку
+  function suggester(input, list, { items, render, pick, onFocus = false, limit = 6, autoSelect = true }) {
     let cur = [], idx = -1;
     const hide = () => { list.hidden = true; cur = []; idx = -1; };
     const paint = () => $$('li', list).forEach((li, i) => li.classList.toggle('active', i === idx));
-    function show() {
-      const s = input.value.trim().toLowerCase();
+    function show(all) {
+      const s = all === true ? '' : input.value.trim().toLowerCase();
       if (!s && !onFocus) { hide(); return; }
-      cur = items(s).slice(0, 6);
+      cur = items(s).slice(0, limit);
       if (!cur.length) { hide(); return; }
-      idx = s ? 0 : -1;
+      idx = s && autoSelect ? 0 : -1;
       list.innerHTML = cur.map((x, i) => `<li role="option" data-si="${i}">${render(x)}</li>`).join('');
       paint();
       list.hidden = false;
@@ -2189,9 +2190,15 @@
       if (li) { const x = cur[+li.dataset.si]; hide(); pick(x); }
     });
     input.addEventListener('input', show);
-    if (onFocus) input.addEventListener('focus', show);
+    if (onFocus) input.addEventListener('focus', () => show(true));
     input.addEventListener('blur', hide);
     return {
+      // кнопка-стрелка: открыть весь список или закрыть
+      toggle() {
+        if (!list.hidden) { hide(); return; }
+        input.focus();
+        show(true);
+      },
       // true — клавишу обработали подсказки
       key(e) {
         if (list.hidden) return false;
@@ -2231,7 +2238,7 @@
       links: [...(src.links || [])],
       participants: (src.participants || (isNew && self ? [self] : [])).map(p => ({ ...p })),
       author: src.author ? { ...src.author } : (isNew && self ? self : null),
-      team: src.team || (isNew && state.me ? state.me.team || '' : ''),
+      team: src.team || '',
       color: src.color || DEFAULT_COLOR,
     };
 
@@ -2264,7 +2271,8 @@
         </div></div>
         <div class="f-row">${icon('team')}<div class="f-field">
           <label class="f-label" for="fTeam">Команда</label>
-          <input id="fTeam" class="f-input t-input" type="text" placeholder="Например, HR или Backend" autocomplete="off" maxlength="80">
+          <div class="f-combo"><input id="fTeam" class="f-input t-input" type="text" placeholder="Выберите или введите новую" autocomplete="off" maxlength="80">
+            <button class="f-combo-btn t-btn" type="button" tabindex="-1" aria-label="Список команд">${icon('caret', 20)}</button></div>
           <ul class="sugg t-sugg" role="listbox" hidden></ul>
         </div></div>
         <div class="f-row">${icon('people')}<div class="f-field">
@@ -2439,7 +2447,6 @@
     }
     function setAuthor(p) {
       f.author = { id: p.id, name: p.name, email: p.email };
-      if (!tIn.value.trim() && p.team) { f.team = p.team; tIn.value = p.team; }
       syncAuthor();
     }
     const aSugg = suggester(aIn, q('.a-sugg'), {
@@ -2455,12 +2462,25 @@
     aIn.addEventListener('focus', () => aIn.select());
 
     // --- команда ---
+    // Сама не подставляется. Выпадающий список: сверху недавно выбранные команды;
+    // набранное сужает список, а если такой команды нет — последним пунктом предлагается новая.
     const tSugg = suggester(tIn, q('.t-sugg'), {
-      items: s => knownTeams().filter(t => t.toLowerCase().includes(s) && t !== tIn.value.trim()),
-      render: t => `${icon('team', 20)}<div class="pp-n">${esc(t)}</div>`,
-      pick: t => { tIn.value = t; f.team = t; },
-      onFocus: true,
+      items: s => {
+        const all = knownTeams();
+        if (!s) return all;
+        const out = all.filter(t => t.toLowerCase().includes(s));
+        if (!all.some(t => t.toLowerCase() === s)) out.push({ add: tIn.value.trim() });
+        return out;
+      },
+      render: t => t.add
+        ? `${icon('add', 20)}<div class="pp-n">Новая команда «${esc(t.add)}»</div>`
+        : `${icon('team', 20)}<div class="pp-n">${esc(t)}</div>${t === tIn.value.trim() ? icon('check', 18) : ''}`,
+      pick: t => { tIn.value = t.add || t; f.team = tIn.value; },
+      onFocus: true, limit: 100, autoSelect: false,
     });
+    const tBtn = q('.t-btn');
+    tBtn.addEventListener('mousedown', e => e.preventDefault());
+    tBtn.addEventListener('click', () => tSugg.toggle());
     tIn.addEventListener('input', () => { f.team = tIn.value; });
     tIn.addEventListener('keydown', e => {
       if (tSugg.key(e)) return;

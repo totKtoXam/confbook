@@ -327,7 +327,7 @@ async function textBooking(msg) {
   const ev = {
     id: crypto.randomUUID(), title: p.title || `Бронь — ${me.name}`, date: p.date, start: p.start, end: p.end,
     description: '', links: [], participants: [], author: me.person ? { id: me.person.id } : null,
-    team: me.team || '', color: 'peacock',
+    team: '', color: 'peacock',
   };
   if (settings.text_confirm === '1') {
     const key = crypto.randomBytes(8).toString('hex');

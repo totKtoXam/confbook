@@ -253,7 +253,8 @@ async function directory() {
       left join users u on u.id = p.tg_user_id
       left join teams t on t.id = u.team_id
       order by p.use_count desc, p.last_used_at desc nulls last, p.name`),
-    pool.query('select id, name from teams order by use_count desc, last_used_at desc nulls last, name'),
+    // сверху — недавно выбранные: так их показывает выпадающий список в форме брони
+    pool.query('select id, name from teams order by last_used_at desc nulls last, use_count desc, name'),
   ]);
   return { people: people.rows, teams: teams.rows };
 }
