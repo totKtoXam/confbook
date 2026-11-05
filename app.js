@@ -71,6 +71,7 @@
     help: '<path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/>',
     shield: '<path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>',
     block: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.9 7.9 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.9 7.9 0 0 1 20 12c0 4.42-3.58 8-8 8z"/>',
+    add_home: '<path d="M18 1.01 8 1c-1.1 0-2 .9-2 2v3h2V5h10v14H8v-1H6v3c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM10 15h2V8H5v2h3.59L3 15.59 4.41 17 10 11.41z"/>',
     search: '<path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   };
   const icon = (name, size = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -201,6 +202,7 @@
   // ============ Telegram Mini App ============
   const tg = window.Telegram && window.Telegram.WebApp;
   const inTg = !!(tg && tg.initData);
+  let homeScreen = ''; // unsupported | unknown | missed | added — есть ли ярлык Mini App на главном экране
   function me() {
     const sp = state.me && state.me.person;
     if (sp) return { id: sp.id, name: sp.name, email: sp.email };
@@ -686,7 +688,13 @@
     wrap.style.zIndex = 100 + layers.length;
     wrap.appendChild(el);
     const L = { wrap, el, onClose };
-    if (dismiss) wrap.addEventListener('pointerdown', e => { if (e.target === wrap) closeLayer(L); });
+    if (dismiss) wrap.addEventListener('pointerdown', e => {
+      if (e.target !== wrap) return;
+      // после касания браузер шлёт click туда, где был палец: без этого сетка под слоем открыла бы новую бронь
+      if (e.pointerType !== 'mouse') swallowClick();
+      closeLayer(L);
+    });
+    if (dismiss && el.classList.contains('sheet')) dragToClose(el, L);
     document.body.appendChild(wrap);
     layers.push(L);
     syncTgBack();
@@ -705,6 +713,52 @@
     });
     syncTgBack();
     if (!layers.length && staleView) { staleView = false; render(); }
+  }
+  function swallowClick() {
+    const stop = e => { e.stopPropagation(); e.preventDefault(); };
+    const off = () => removeEventListener('click', stop, true);
+    addEventListener('click', stop, { capture: true, once: true });
+    // click приходит сразу после отрыва пальца — сколько бы его ни держали
+    addEventListener('pointerup', () => setTimeout(off, 400), { capture: true, once: true });
+    addEventListener('pointercancel', off, { capture: true, once: true });
+  }
+  // Шторку можно стянуть вниз пальцем, если она прокручена к началу: короткий быстрый жест или
+  // протяжка на четверть высоты закрывают её, иначе она возвращается на место
+  function dragToClose(el, L) {
+    let s = null;
+    el.addEventListener('touchstart', e => {
+      s = e.touches.length === 1 && el.scrollTop <= 0 && !e.target.closest('input, textarea, select')
+        ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), dy: 0, on: false } : null;
+    }, { passive: true });
+    el.addEventListener('touchmove', e => {
+      if (!s) return;
+      const dx = e.touches[0].clientX - s.x, dy = e.touches[0].clientY - s.y;
+      if (!s.on) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (dy <= 0 || Math.abs(dx) > dy || el.scrollTop > 0) { s = null; return; }
+        s.on = true;
+        el.style.transition = 'none';
+      }
+      e.preventDefault();
+      s.dy = Math.max(0, dy);
+      el.style.transform = `translateY(${s.dy}px)`;
+    }, { passive: false });
+    const end = () => {
+      const g = s;
+      s = null;
+      if (!g || !g.on) return;
+      const fast = g.dy / Math.max(Date.now() - g.t, 1) > .5;
+      if (g.dy > Math.min(120, el.offsetHeight / 4) || (fast && g.dy > 30)) {
+        el.style.transition = '';
+        closeLayer(L); // анимация закрытия продолжает движение с того места, где отпустили палец
+        return;
+      }
+      el.style.transition = 'transform .2s cubic-bezier(.2, 0, 0, 1)';
+      el.style.transform = '';
+      setTimeout(() => { el.style.transition = ''; }, 200);
+    };
+    el.addEventListener('touchend', end);
+    el.addEventListener('touchcancel', end);
   }
   function closeTop() {
     if (layers.length) { const top = layers[layers.length - 1]; if (!top.locked) closeLayer(top); }
@@ -878,6 +932,7 @@
       ${item('name', 'edit', 'Изменить имя')}
       <label class="menu-item">${icon('bell', 20)}<span>Уведомления в Telegram</span><span class="spacer"></span>
         <input type="checkbox" class="switch" data-act-switch="notify"${u.notify === false ? '' : ' checked'}></label>
+      ${homeScreen === 'missed' || homeScreen === 'unknown' ? item('home', 'add_home', 'Добавить на главный экран') : ''}
       ${inTg ? '' : item('logout', 'logout', 'Выйти')}
       ${sheet ? legendHTML() : ''}`
       : `<div class="user-head"><div class="pp-e">Брони хранятся только в этом браузере: сервер не подключён.</div></div>`;
@@ -890,6 +945,7 @@
       else if (a === 'name') askName(false);
       else if (a === 'mine') openMine();
       else if (a === 'admin') openAdmin();
+      else if (a === 'home') { try { tg.addToHomeScreen(); } catch { snackbar('Этот клиент Telegram не умеет добавлять ярлыки'); } }
     });
     el.addEventListener('change', async e => {
       const sw = e.target.closest('[data-act-switch="notify"]');
@@ -2165,6 +2221,13 @@
     applyTheme();
     tg.onEvent('themeChanged', applyTheme);
     tg.BackButton.onClick(closeTop);
+    // Ярлык на главном экране телефона (Telegram 8.0+): пункт в меню виден, пока ярлыка нет
+    if (tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') && tg.checkHomeScreenStatus) {
+      try {
+        tg.checkHomeScreenStatus(st => { homeScreen = st; });
+        tg.onEvent('homeScreenAdded', () => { homeScreen = 'added'; snackbar('Переговорка добавлена на главный экран'); });
+      } catch { /* клиент без поддержки */ }
+    }
   }
 
   $('#userBtn').addEventListener('click', openUserMenu);
