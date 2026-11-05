@@ -404,6 +404,7 @@ body:has(.snackbar.show) .fab { transform: translateY(-60px); }
   content: ''; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%;
   background: var(--primary); vertical-align: middle;
 }
+.nt-ask .nt-at { margin-top: 6px; font-size: 12px; color: var(--text3); }
 .nt-more { display: block; margin: 4px auto 0; }
 .nt-prefs .menu-item { justify-content: flex-start; gap: 12px; border-radius: 10px; color: var(--text2); font-weight: 600; }
 .notif.sheet .nt-prefs .menu-item { height: 52px; font-size: 15px; }

@@ -1050,15 +1050,16 @@
     return `${cap(WD_SHORT[wdi(d)].toLowerCase())}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
   }
   const evWhen = e => `${dayLabel(parseYmd(e.date))}, ${fmtT(e.start)} – ${fmtT(e.end)}`;
-  // «только что», «5 мин назад», «сегодня в 14:05», «вчера в 9:30», дальше — дата
-  function fmtAgo(ms) {
-    const min = Math.floor((Date.now() - ms) / 60000), d = new Date(ms);
+  // «6 ноября в 14:05», в другом году — с годом
+  function fmtStamp(ms) {
+    const d = new Date(ms);
     const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-    if (min < 1) return 'только что';
-    if (min < 60) return `${min} мин назад`;
-    if (sameDay(d, today())) return `сегодня в ${hm}`;
-    if (sameDay(d, addDays(today(), -1))) return `вчера в ${hm}`;
-    return fmtWhen(ms);
+    return `${d.getDate()} ${MONTHS_GEN[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''} в ${hm}`;
+  }
+  // дата и время, а у свежего — ещё «только что» / «5 мин назад»
+  function fmtAgo(ms) {
+    const min = Math.floor((Date.now() - ms) / 60000);
+    return fmtStamp(ms) + (min < 1 ? ' · только что' : min < 60 ? ` · ${min} мин назад` : '');
   }
 
   // ============ Уведомления ============
@@ -1128,13 +1129,20 @@
         <div class="req-a"><button type="button" class="btn-filled" data-act="users">Открыть</button></div></div>`;
       const ev = `<button type="button" class="nt-ev" data-open="${esc(a.e.id)}" style="--ev:${colorOf(a.e.color)}"><span class="sq"></span>
         <span><b>${esc(a.e.title) || '(Без названия)'}</b><small>${evWhen(a.e)}</small></span></button>`;
-      if (a.kind === 'invite') return `<div class="nt-ask">
+      if (a.kind === 'invite') {
+        // когда позвали — по ленте, а если записи там нет — когда создана бронь
+        const n = notif.items.find(x => (x.kind === 'invited' || x.kind === 'moved') && x.event && x.event.id === a.e.id);
+        const at = n ? n.at : a.e.createdAt;
+        return `<div class="nt-ask">
         <div class="req-h">${icon('help', 18)}<span>Вас позвали на встречу — вы придёте?</span></div>${ev}
+        ${at ? `<div class="nt-at">${n ? 'Позвали' : 'Бронь создана'} ${fmtAgo(at)}</div>` : ''}
         <div class="req-a"><button type="button" class="btn-outline" data-rsvp="declined" data-id="${esc(a.e.id)}">${icon('close', 18)}Не приду</button>
           <button type="button" class="btn-filled" data-rsvp="accepted" data-id="${esc(a.e.id)}">${icon('check', 18)}Приду</button></div></div>`;
+      }
       return `<div class="nt-ask warn">
         <div class="req-h">${icon('warn', 18)}<span><b>${esc(a.r.byName)}</b> просит отменить бронь</span></div>${ev}
         <div class="req-r">${esc(a.r.reason)}</div>
+        ${a.r.at ? `<div class="nt-at">Попросили ${fmtAgo(a.r.at)}</div>` : ''}
         <div class="req-a"><button type="button" class="btn-text" data-keep="${a.r.id}">Оставить</button>
           <button type="button" class="btn-filled danger" data-approve="${a.r.id}" data-id="${esc(a.e.id)}">Отменить бронь</button></div></div>`;
     };
@@ -1894,6 +1902,10 @@
     // попросить отменить может любой, кроме владельца; администратор — если у брони есть владелец в Telegram
     const canAsk = remote && !past && rel !== 'mine' && (!own || !!(ev.createdBy?.id || ev.author?.userId));
     const asked = myRequest(ev);
+    // кто и когда забронировал; имя — если бронировал не автор
+    const byOther = ev.createdBy && ev.createdBy.name && (!ev.author || ev.author.name !== ev.createdBy.name);
+    const byLine = [byOther && `Забронировал(а): ${esc(ev.createdBy.name)}`, ev.createdAt && `${byOther ? '' : 'Забронировано '}${fmtStamp(ev.createdAt)}`]
+      .filter(Boolean).join(byOther ? ', ' : '');
     const el = document.createElement('div');
     el.className = mobile ? 'sheet' : 'pop';
     el.setAttribute('role', 'dialog');
@@ -1924,8 +1936,7 @@
       ${ev.author ? `<div class="pop-row">${icon('person', 20)}<div class="pop-main"><div class="pp-k">Автор</div>
         <div class="pp-inline">${avatar(ev.author, 24)}<span class="pp-n">${esc(personLabel(ev.author))}</span></div></div></div>` : ''}
       ${ev.team ? `<div class="pop-row">${icon('team', 20)}<div class="pop-main"><div class="pp-k">Команда</div><div>${esc(ev.team)}</div></div></div>` : ''}
-      ${ev.createdBy && ev.createdBy.name && (!ev.author || ev.author.name !== ev.createdBy.name)
-        ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main pp-e">Забронировал(а): ${esc(ev.createdBy.name)}</div></div>` : ''}
+      ${byLine ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main pp-e">${byLine}</div></div>` : ''}
       ${conf ? `<div class="pop-row"><span class="ic-sp"></span><a class="join-btn" href="${esc(conf.u)}" target="_blank" rel="noopener noreferrer">${icon('video', 18)}Подключиться: ${esc(conf.name)}</a></div>` : ''}
       ${ev.links.length ? `<div class="pop-row">${icon('link', 20)}<div class="pop-main links">${ev.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(u))}</a>`).join('')}</div></div>` : ''}
       ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}${answers ? `<small>${answers}</small>` : ''}</div>
