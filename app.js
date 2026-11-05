@@ -71,6 +71,7 @@
     help: '<path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/>',
     shield: '<path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>',
     block: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.9 7.9 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.9 7.9 0 0 1 20 12c0 4.42-3.58 8-8 8z"/>',
+    alarm: '<path d="m22 5.72-4.6-3.86-1.29 1.53 4.6 3.86L22 5.72zM7.88 3.39 6.6 1.86 2 5.71l1.29 1.53 4.59-3.85zM12.5 8H11v6l4.75 2.85.75-1.23-4-2.37V8zM12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9c4.97 0 9-4.03 9-9s-4.03-9-9-9zm0 16c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/>',
     add_home: '<path d="M18 1.01 8 1c-1.1 0-2 .9-2 2v3h2V5h10v14H8v-1H6v3c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM10 15h2V8H5v2h3.59L3 15.59 4.41 17 10 11.41z"/>',
     search: '<path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   };
@@ -275,7 +276,7 @@
     try { r = await fetch(url, { method, headers, body: body && JSON.stringify(body), cache: 'no-store' }); }
     catch { throw new Error('Нет связи с сервером'); }
     const data = await r.json().catch(() => ({}));
-    if (r.status === 403 && data.blocked) showBlocked();
+    if (r.status === 403 && data.blocked) showBlocked(data.error);
     if (!r.ok) throw Object.assign(new Error(data.error || `Ошибка сервера (${r.status})`), { status: r.status, data });
     return data;
   }
@@ -335,9 +336,9 @@
     state.pendingUsers = r.pendingUsers || 0;
   }
 
-  // Заблокированного пользователя не пускаем дальше экрана входа
+  // Заблокированного (или не из группы, если доступ только участникам) не пускаем дальше экрана входа
   let blocked = false;
-  function showBlocked() {
+  function showBlocked(reason) {
     if (blocked) return;
     blocked = true;
     layers.slice().reverse().forEach(L => { L.locked = false; closeLayer(L); });
@@ -346,7 +347,9 @@
     $('#auth').hidden = false;
     $('#tgLogin').hidden = true;
     $('#authWait').hidden = true;
-    $('#auth p').textContent = 'Доступ к Переговорке закрыт администратором. Если это ошибка — напишите ему.';
+    $('#auth p').textContent = reason && !/закрыт администратором/.test(reason)
+      ? `${reason} Если это ошибка — напишите администратору.`
+      : 'Доступ к Переговорке закрыт администратором. Если это ошибка — напишите ему.';
   }
 
   async function startRemote() {
@@ -555,7 +558,13 @@
       }
       return;
     } else if (msg.type === 'blocked') {
-      showBlocked();
+      showBlocked(msg.error);
+      return;
+    } else if (msg.type === 'role') {
+      // главный администратор назначил или снял меня — меню и панель должны это отразить
+      if (state.me && msg.id === state.me.id) {
+        loadMe().then(() => { renderUser(); if (!state.me.admin && adminView) adminView.close(); }, () => {});
+      }
       return;
     } else return;
     refresh();
@@ -932,6 +941,10 @@
       ${item('name', 'edit', 'Изменить имя')}
       <label class="menu-item">${icon('bell', 20)}<span>Уведомления в Telegram</span><span class="spacer"></span>
         <input type="checkbox" class="switch" data-act-switch="notify"${u.notify === false ? '' : ' checked'}></label>
+      <label class="menu-item">${icon('alarm', 20)}<span>Напоминать о встрече</span><span class="spacer"></span>
+        <select class="menu-select" data-act-select="remind" aria-label="За сколько напоминать о встрече">
+          ${REMIND.map(([m, t]) => `<option value="${m}"${(u.remindMin ?? 15) === m ? ' selected' : ''}>${t}</option>`).join('')}
+        </select></label>
       ${homeScreen === 'missed' || homeScreen === 'unknown' ? item('home', 'add_home', 'Добавить на главный экран') : ''}
       ${inTg ? '' : item('logout', 'logout', 'Выйти')}
       ${sheet ? legendHTML() : ''}`
@@ -948,6 +961,15 @@
       else if (a === 'home') { try { tg.addToHomeScreen(); } catch { snackbar('Этот клиент Telegram не умеет добавлять ярлыки'); } }
     });
     el.addEventListener('change', async e => {
+      const sel = e.target.closest('[data-act-select="remind"]');
+      if (sel) {
+        const prev = state.me.remindMin ?? 15, min = Number(sel.value);
+        try {
+          state.me = (await api('PUT', 'api/me', { remindMin: min })).user;
+          snackbar(min ? `Бот напомнит ${REMIND.find(r => r[0] === min)[1]} до встречи` : 'Напоминания выключены');
+        } catch (err) { sel.value = prev; snackbar(err.message); }
+        return;
+      }
       const sw = e.target.closest('[data-act-switch="notify"]');
       if (!sw) return;
       haptic();
@@ -961,6 +983,8 @@
     el.style.top = r.bottom + 8 + 'px';
     el.style.right = innerWidth - r.right + 'px';
   }
+
+  const REMIND = [[0, 'Не надо'], [5, 'за 5 мин'], [10, 'за 10 мин'], [15, 'за 15 мин'], [30, 'за 30 мин'], [60, 'за час']];
 
   // Будущие брони, где вошедший — автор, участник или тот, кто бронировал
   function myEvents() {
@@ -1072,18 +1096,24 @@
         .map(([k, label]) => `<button type="button" class="f-chip${v.filter === k ? ' on' : ''}" data-filter="${k}" aria-pressed="${v.filter === k}">${label}<small>${count(k)}</small></button>`).join('');
       const shown = v.users.filter(u => (v.filter === 'all' || u.status === v.filter)
         && (!v.q || u.name.toLowerCase().includes(v.q) || (u.username || '').toLowerCase().includes(v.q.replace(/^@/, ''))));
+      const root = !!(state.me && state.me.root);
       list.innerHTML = shown.length ? shown.map(u => {
-        const acts = u.admin ? '' : u.status === 'pending'
+        // назначать и снимать администраторов может только главный; главного не трогает никто
+        const role = !root || u.root || u.status === 'blocked' ? ''
+          : u.admin ? `<button type="button" class="btn-text sm" data-uact="drop-admin" data-uid="${u.id}">Снять админа</button>`
+            : `<button type="button" class="btn-text sm" data-uact="make-admin" data-uid="${u.id}">Сделать админом</button>`;
+        const acts = role + (u.admin ? '' : u.status === 'pending'
           ? `<button type="button" class="btn-filled sm" data-uact="approve" data-uid="${u.id}">Подтвердить</button>
              <button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`
           : u.status === 'blocked'
             ? `<button type="button" class="btn-outline sm" data-uact="unblock" data-uid="${u.id}">Разблокировать</button>`
-            : `<button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`;
+            : `<button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`);
         return `<li class="adm-u st-${u.status}">${avatar({ name: u.name, email: u.username }, 36)}
           <div class="adm-main">
-            <div class="adm-n">${esc(u.name)}${u.admin ? `<span class="tag">${icon('shield', 12)}Админ</span>` : ''}</div>
+            <div class="adm-n">${esc(u.name)}${u.root ? `<span class="tag root">${icon('shield', 12)}Главный админ</span>`
+              : u.admin ? `<span class="tag">${icon('shield', 12)}Админ</span>` : ''}</div>
             <div class="pp-e">${[u.username && '@' + esc(u.username), u.team && esc(u.team), 'заходил ' + fmtWhen(u.lastSeenAt)].filter(Boolean).join(' · ')}</div>
-            <div class="adm-st"><span class="st-dot"></span>${USER_ST[u.status] || u.status}${u.upcoming ? ` · впереди броней: ${u.upcoming}` : ''}</div>
+            <div class="adm-st"><span class="st-dot"></span>${u.status === 'blocked' && u.byGroup ? 'Заблокирован — нет в группе' : USER_ST[u.status] || u.status}${u.upcoming ? ` · впереди броней: ${u.upcoming}` : ''}</div>
           </div><div class="adm-act">${acts}</div></li>`;
       }).join('') : '<li class="adm-empty">Никого не нашлось</li>';
     }
@@ -1104,6 +1134,22 @@
             v.users = r.users;
             renderList();
             snackbar(`${u.name} заблокирован${r.cancelled ? `, отменено броней: ${r.cancelled}` : ''}`);
+          },
+        });
+        return;
+      }
+      if (action === 'make-admin' || action === 'drop-admin') {
+        const on = action === 'make-admin';
+        confirmDialog({
+          title: on ? `Сделать ${u.name} администратором?` : `Снять права администратора с ${u.name}?`,
+          html: on ? `Сможет подтверждать и блокировать пользователей, менять настройки бота и группы, менять и отменять любые брони.
+              <br>Назначать администраторов, снимать их и трогать вас он не сможет.`
+            : 'Он останется обычным пользователем со своими бронями.',
+          ok: on ? 'Назначить' : 'Снять', danger: !on,
+          async onSubmit() {
+            v.users = (await api('POST', `api/admin/users/${id}`, { action })).users;
+            renderList();
+            snackbar(on ? `${u.name} теперь администратор` : `${u.name} больше не администратор`);
           },
         });
         return;
@@ -1143,24 +1189,77 @@
           <input id="admTopic" class="f-input" data-f="topic" placeholder="Например, 42" inputmode="numeric" autocomplete="off" value="${esc(s.groupTopicId)}">
           <p class="f-hint">Добавьте бота в группу и отправьте там <code>/chatid</code> — в нужной теме, если темы включены.
             Бот ответит id группы и темы.</p>
+          <label class="menu-item adm-switch"><span>Пускать в Переговорку только участников группы
+            <small>Участник входит без подтверждения, остальным доступ закрыт. Вышел из группы — доступ закрывается, брони остаются.</small></span>
+            <span class="spacer"></span><input type="checkbox" class="switch" data-f="access"${s.groupAccess ? ' checked' : ''}></label>
+          <label class="menu-item adm-switch"><span>Блокировать тех, кого нет в группе
+            <small>Проверка каждые 30 минут. Кого нет в группе — блокируется, его будущие брони отменяются.
+              Вернётся в группу — доступ откроется сам. Администраторов не трогает.</small></span>
+            <span class="spacer"></span><input type="checkbox" class="switch" data-f="sweep"${s.groupSweep ? ' checked' : ''}></label>
+          ${botNote(s)}
+          ${sweepNote(s)}
           <div class="auth-err" data-err="group" role="alert" hidden></div>
           <div class="adm-btns">
+            ${s.groupSweep ? '<button type="button" class="btn-outline" data-act="sweep" title="Сверить пользователей с группой прямо сейчас">Сверить</button>' : ''}
             <button type="button" class="btn-outline" data-act="test" title="Отправить проверочное сообщение в группу">Проверить</button>
             <button type="button" class="btn-filled" data-act="save-group">Сохранить</button>
           </div>
+        </section>
+        <section class="adm-sec">
+          <h3>${icon('event', 20)}Бронь сообщением</h3>
+          <p class="f-hint">Боту в личку или в группе выше можно написать:</p>
+          <pre>Бронь\n05.11.2025\n17:00-18:30\nТема — необязательно</pre>
+          <p class="f-hint">Подойдут и «завтра», «с 9 до 10:30», порядок строк не важен. Под ответом бота есть кнопка «Отменить бронь».</p>
+          <label class="menu-item adm-switch"><span>Спрашивать подтверждение
+            <small>Выключено — бот бронирует сразу. Включено — сначала показывает, как понял, и ждёт кнопку «Забронировать».</small></span>
+            <span class="spacer"></span><input type="checkbox" class="switch" data-f="confirm"${s.textConfirm ? ' checked' : ''}></label>
+          <div class="adm-btns"><button type="button" class="btn-filled" data-act="save-group">Сохранить</button></div>
         </section>`;
+    }
+    // Что бот может в группе: без прав администратора он не видит обычные сообщения и уход участников
+    function botNote(s) {
+      if (!s.groupChatId || !s.bot) return '';
+      if (s.botInGroup === 'administrator' || s.botInGroup === 'creator') {
+        return `<div class="adm-note">${icon('check', 18)}<span>Бот — администратор группы: видит сообщения «Бронь» и сразу узнаёт, кто вышел из группы.</span></div>`;
+      }
+      if (s.botInGroup === 'member' || s.botInGroup === 'restricted') {
+        return `<div class="adm-note warn">${icon('warn', 18)}<span>Бот в группе, но не администратор. Сделайте его администратором —
+          можно выключить все права: тогда он увидит сообщения «Бронь», а вышедшие из группы потеряют доступ сразу, а не в течение 10 минут.</span></div>`;
+      }
+      return `<div class="adm-note warn">${icon('warn', 18)}<span>Бот не видит эту группу — добавьте его туда.</span></div>`;
+    }
+    // Итог последней сверки с группой
+    function sweepNote(s) {
+      if (!s.groupSweep) return '';
+      const l = s.sweepLast;
+      if (!l) return '<p class="f-hint">Первая сверка — в течение минуты после сохранения.</p>';
+      const facts = [`проверено ${l.checked}`,
+        l.blocked.length && `заблокированы: ${esc(l.blocked.join(', '))}`,
+        l.unblocked.length && `вернулись: ${esc(l.unblocked.join(', '))}`,
+        l.skipped.length && `админы не в группе (не тронуты): ${esc(l.skipped.join(', '))}`,
+        l.failed && `Telegram не ответил про ${l.failed}`].filter(Boolean).join(' · ');
+      return `<div class="adm-note${l.error ? ' warn' : ''}">${icon(l.error ? 'warn' : 'check', 18)}<span>Сверка с группой ${fmtWhen(l.at)}: ${facts}.
+        ${l.error ? `<br>${esc(l.error)}` : ''}</span></div>`;
     }
     const field = k => $(`[data-f="${k}"]`, body);
     function err(k, msg) { const e = $(`[data-err="${k}"]`, body); e.textContent = msg || ''; e.hidden = !msg; }
     async function saveGroup() {
       await api('PUT', 'api/admin/settings', {
         groupChatId: field('chat').value.trim(), groupTopicId: field('topic').value.trim(), groupNotify: field('notify').checked,
+        groupAccess: field('access').checked, textConfirm: field('confirm').checked, groupSweep: field('sweep').checked,
       });
     }
     async function settingsAction(act, btn) {
       btn.disabled = true;
       try {
-        if (act === 'save-group') { err('group'); await saveGroup(); snackbar('Настройки группы сохранены'); }
+        if (act === 'save-group') { err('group'); await saveGroup(); snackbar('Настройки сохранены'); showSettings(); }
+        else if (act === 'sweep') {
+          err('group');
+          const l = (await api('POST', 'api/admin/group-sweep')).sweepLast;
+          snackbar(l.error || (l.blocked.length || l.unblocked.length
+            ? `Заблокировано: ${l.blocked.length}, разблокировано: ${l.unblocked.length}` : 'Все на месте'));
+          showSettings();
+        }
         else if (act === 'test') { err('group'); await saveGroup(); await api('POST', 'api/admin/group-test'); snackbar('Проверочное сообщение отправлено в группу'); }
         else if (act === 'token') {
           err('token');
@@ -1197,6 +1296,7 @@
       if (u) userAction(Number(u.dataset.uid), u.dataset.uact);
     });
     adminView = {
+      close() { closeLayer(L); },
       reload() {
         syncTabs();
         if (v.tab === 'users' && !layers.some(x => x.el.classList.contains('confirm-card'))) {

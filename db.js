@@ -130,6 +130,21 @@ create table if not exists settings (
   updated_by  bigint
 );
 
+-- за сколько минут до встречи напоминать в боте (0 — не напоминать); назначенный администратор
+alter table users add column if not exists remind_min int not null default 15;
+alter table users add column if not exists is_admin boolean not null default false;
+-- заблокирован проверкой группы (а не администратором): вернётся в группу — разблокируется сам
+alter table users add column if not exists blocked_by_group boolean not null default false;
+
+-- отправленные напоминания: по одному на человека и время начала — перенесённая встреча напомнит снова
+create table if not exists reminders (
+  booking_id  text not null references bookings(id),
+  user_id     bigint not null references users(id),
+  starts_at   timestamp not null,
+  sent_at     timestamptz not null default now(),
+  primary key (booking_id, user_id, starts_at)
+);
+
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
 exception when duplicate_object then null; end $$;
@@ -446,7 +461,7 @@ async function upsertTgUser(u) {
       insert into users (id, first_name, last_name, username) values ($1, $2, $3, $4)
       on conflict (id) do update set first_name = excluded.first_name, last_name = excluded.last_name,
         username = excluded.username, last_seen_at = now()
-      returning display_name, status, (xmax = 0) as created`,
+      returning display_name, status, blocked_by_group, (xmax = 0) as created`,
       [u.id, u.first_name || '', u.last_name || '', u.username || ''])).rows[0];
     const name = row.display_name || [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : '');
     const email = u.username ? '@' + u.username : '';
@@ -462,7 +477,7 @@ async function upsertTgUser(u) {
          on conflict (key) do update set name = excluded.name, email = excluded.email, tg_user_id = excluded.tg_user_id`,
         [name, email, u.id, 'tg:' + u.id]);
     }
-    return { id: u.id, created: row.created, status: row.status };
+    return { id: u.id, created: row.created, status: row.status, byGroup: row.blocked_by_group };
   });
 }
 
@@ -482,7 +497,7 @@ async function revokeSession(token) {
 
 const USER_SELECT = `
   select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify, u.status,
-         p.id as person_id, p.name as person_name, p.email as person_email,
+         u.remind_min, u.is_admin, u.blocked_by_group, p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
   left join people p on p.tg_user_id = u.id
@@ -497,8 +512,11 @@ const toUser = r => {
     tgName,
     nameConfirmed: r.name_confirmed,
     notify: r.notify,
+    remindMin: r.remind_min,
     username: r.username,
     status: r.status,
+    byGroup: r.blocked_by_group,
+    appointed: r.is_admin,
     person: r.person_id ? { id: r.person_id, name: r.person_name, email: r.person_email } : null,
     team: r.team,
   };
@@ -526,6 +544,41 @@ async function setNotify(userId, on) {
   await pool.query('update users set notify = $2 where id = $1', [userId, on]);
 }
 
+async function setRemind(userId, min) {
+  await pool.query('update users set remind_min = $2 where id = $1', [userId, min]);
+}
+
+// ============ Напоминания ============
+// Кому пора напомнить: автору, тому, кто бронировал, и участникам, кто не отказался, — если уведомления включены
+// и до начала осталось не больше выбранных минут. Бронь, созданная уже внутри этого окна, не напоминает:
+// о ней только что пришло приглашение. Отмечает напоминания отправленными и возвращает их.
+async function takeDueReminders() {
+  const local = `(now() at time zone '${ROOM_TZ}')`;
+  const start = '(b.day + make_interval(mins => b.start_min))';
+  const r = await pool.query(`
+    with due as (
+      select b.id as booking_id, u.id as user_id, ${start} as starts_at
+      from bookings b
+      join lateral (
+        select b.created_by as uid
+        union select p.tg_user_id from people p where p.id = b.author_id
+        union select p.tg_user_id from booking_participants bp join people p on p.id = bp.person_id
+          where bp.booking_id = b.id and bp.removed_at is null and bp.status <> 'declined'
+      ) r on r.uid is not null
+      join users u on u.id = r.uid
+      where b.deleted_at is null and b.day between ${local}::date and ${local}::date + 1
+        and u.notify and u.status <> 'blocked' and u.remind_min > 0
+        and ${start} > ${local}
+        and ${start} - make_interval(mins => u.remind_min) <= ${local}
+        and (b.created_at at time zone '${ROOM_TZ}') <= ${start} - make_interval(mins => u.remind_min)
+    )
+    insert into reminders (booking_id, user_id, starts_at)
+    select booking_id, user_id, starts_at from due
+    on conflict do nothing
+    returning booking_id, user_id, ceil(extract(epoch from starts_at - ${local}) / 60)::int as left_min`);
+  return r.rows.map(x => ({ bookingId: x.booking_id, userId: Number(x.user_id), leftMin: x.left_min }));
+}
+
 // Пользователь по токену сессии; срок сессии продлевается при использовании
 async function sessionUser(token) {
   const h = hashToken(token);
@@ -541,7 +594,7 @@ async function sessionUser(token) {
 // Все пользователи: сначала ждущие проверки, затем по последнему входу
 async function listUsers() {
   const r = await pool.query(`
-    select u.id, u.first_name, u.last_name, u.username, u.display_name, u.status, u.notify,
+    select u.id, u.first_name, u.last_name, u.username, u.display_name, u.status, u.notify, u.is_admin, u.blocked_by_group,
            extract(epoch from u.created_at) * 1000 as created_at,
            extract(epoch from u.last_seen_at) * 1000 as last_seen_at,
            extract(epoch from u.status_at) * 1000 as status_at,
@@ -556,7 +609,7 @@ async function listUsers() {
   return r.rows.map(x => ({
     id: Number(x.id),
     name: x.display_name || [x.first_name, x.last_name].filter(Boolean).join(' ') || (x.username ? '@' + x.username : ''),
-    username: x.username, status: x.status, notify: x.notify, team: x.team,
+    username: x.username, status: x.status, notify: x.notify, team: x.team, appointed: x.is_admin, byGroup: x.blocked_by_group,
     upcoming: Number(x.upcoming),
     createdAt: Math.round(x.created_at), lastSeenAt: Math.round(x.last_seen_at),
     statusAt: x.status_at ? Math.round(x.status_at) : null,
@@ -567,18 +620,37 @@ async function countPendingUsers() {
   return Number((await pool.query(`select count(*) as n from users where status = 'pending'`)).rows[0].n);
 }
 
+// Назначенные администраторы (главные заданы в ADMIN_TG_IDS и в базе не хранятся)
+async function listAppointed() {
+  return (await pool.query('select id from users where is_admin')).rows.map(x => Number(x.id));
+}
+async function setAppointed(id, on) {
+  return (await pool.query('update users set is_admin = $2 where id = $1 returning id', [id, on])).rowCount > 0;
+}
+
 async function setUserStatus(id, status, by) {
   const r = await pool.query(
-    'update users set status = $2, status_at = now(), status_by = $3 where id = $1 returning id', [id, status, by]);
+    `update users set status = $2, status_at = now(), status_by = $3, blocked_by_group = false where id = $1 returning id`,
+    [id, status, by]);
   return r.rowCount > 0;
+}
+
+// Кого проверять по группе: подтверждённых и заблокированных проверкой (вдруг вернулись)
+async function listGroupCheck() {
+  const r = await pool.query(`
+    select id, status, blocked_by_group, coalesce(nullif(display_name, ''), nullif(trim(first_name || ' ' || last_name), ''), '@' || username) as name
+    from users where status = 'approved' or (status = 'blocked' and blocked_by_group) order by id`);
+  return r.rows.map(x => ({ id: Number(x.id), name: x.name, status: x.status, byGroup: x.blocked_by_group }));
 }
 
 // Блокировка: сессии отзываются, будущие брони, которые человек создал или в которых он автор, отменяются,
 // его открытые просьбы об отмене закрываются. Возвращает [{ event, notify }] по отменённым броням.
-async function blockUser(id, by) {
+// by = null и byGroup — заблокировала проверка группы.
+async function blockUser(id, by, { byGroup = false, reason = 'пользователь заблокирован' } = {}) {
   return tx(async c => {
     const r = await c.query(
-      `update users set status = 'blocked', status_at = now(), status_by = $2 where id = $1 returning id`, [id, by]);
+      `update users set status = 'blocked', status_at = now(), status_by = $2, blocked_by_group = $3 where id = $1 returning id`,
+      [id, by, byGroup]);
     if (!r.rows[0]) return null;
     await c.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [id]);
     await c.query(
@@ -590,7 +662,7 @@ async function blockUser(id, by) {
       order by b.day, b.start_min`, [id]);
     const cancelled = [];
     for (const { id: bid } of own.rows) {
-      const res = await cancelBookingTx(c, bid, by, 'пользователь заблокирован');
+      const res = await cancelBookingTx(c, bid, by, reason);
       if (res) cancelled.push({ ...res, notify: res.notify.filter(x => x !== id) });
     }
     return cancelled;
@@ -618,7 +690,8 @@ module.exports = {
   pool, migrate, directory,
   listBookings, getBooking, saveBooking, cancelBooking,
   createCancelRequest, getCancelRequest, decideCancelRequest, setRsvp,
-  upsertTgUser, getUser, setDisplayName, setNotify, createSession, revokeSession, sessionUser,
-  listUsers, countPendingUsers, setUserStatus, blockUser, getSettings, setSettings,
-  SESSION_DAYS,
+  upsertTgUser, getUser, setDisplayName, setNotify, setRemind, createSession, revokeSession, sessionUser,
+  takeDueReminders, listAppointed, setAppointed,
+  listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, getSettings, setSettings,
+  SESSION_DAYS, ROOM_TZ,
 };

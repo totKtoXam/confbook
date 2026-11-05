@@ -1,4 +1,5 @@
-// Telegram: бот (long polling, вебхук не нужен) — вход, уведомления с кнопками, модерация — и проверка initData из Mini App.
+// Telegram: бот (вебхук на https, иначе long polling) — вход, уведомления с кнопками, модерация, бронь сообщением —
+// и проверка initData из Mini App.
 'use strict';
 
 const crypto = require('node:crypto');
@@ -43,14 +44,19 @@ async function checkToken(token) {
 
 // Бот Переговорки.
 // Вход: сайт выдаёт одноразовый код, человек открывает t.me/<бот>?start=login_<код> и подтверждает кнопкой.
-//   onConfirm(code, from) → { name } | { blocked: true } | null (код устарел).
+//   onConfirm(code, from) → { name } | { denied: текст } | null (код устарел).
 // Кнопки в уведомлениях: onAction(data, from) → { toast, alert, html, keyboard } — ответ всплывашкой
 //   и новый текст или новые кнопки сообщения.
-// Текст в личке: onText(message) → true, если сообщение обработано (например, подтверждение блокировки).
+// Текст в личке и в группах: onText(message) → true, если сообщение обработано (подтверждение блокировки, бронь).
+// Вход и выход участников группы (приходят, только если бот — администратор группы): onMember(chat_member).
 // webAppUrl (https) — адрес Mini App: кнопка меню бота и кнопки «Открыть».
+// webhook { url, secret } — Telegram сам присылает обновления на этот адрес (сервер передаёт их в handleUpdate);
+// без него бот опрашивает Telegram (long polling). forcePolling — снять чужой вебхук и опрашивать.
 // Клавиатуры описываются строками кнопок: { text, data } | { text, app: url } | { text, url }.
-function createBot(token, { isPending, onConfirm, onAction, onText, webAppUrl = '' }) {
-  let username = '', stopped = false;
+const UPDATES = ['message', 'callback_query', 'chat_member'];
+
+function createBot(token, { isPending, onConfirm, onAction, onText, onMember, webAppUrl = '', webhook = null, forcePolling = false }) {
+  let username = '', id = 0, stopped = false;
   const ctrl = new AbortController();
   const call = (method, params) => api(token, method, params,
     AbortSignal.any ? AbortSignal.any([ctrl.signal, AbortSignal.timeout(65000)]) : AbortSignal.timeout(65000));
@@ -74,7 +80,9 @@ function createBot(token, { isPending, onConfirm, onAction, onText, webAppUrl = 
           ...(topic && { message_thread_id: topic }),
           text: `id группы: <code>${m.chat.id}</code>` + (topic ? `\nid темы: <code>${topic}</code>` : ''),
         });
+        return;
       }
+      if (onText) await onText(m);
       return;
     }
     const code = (m.text.match(/^\/start\s+login_([\w-]{16,64})$/) || [])[1];
@@ -109,7 +117,7 @@ function createBot(token, { isPending, onConfirm, onAction, onText, webAppUrl = 
       const r = await onConfirm(data.slice(6), q.from);
       res = {
         html: !r ? 'Ссылка для входа устарела. Нажмите «Войти через Telegram» на сайте ещё раз.'
-          : r.blocked ? '⛔ Доступ к Переговорке закрыт администратором.'
+          : r.denied ? r.denied
             : `✅ Вы вошли как <b>${esc(r.name)}</b>. Можно вернуться в браузер.`,
       };
     } else res = (onAction && await onAction(data, q.from)) || { toast: 'Кнопка больше не работает' };
@@ -132,18 +140,23 @@ function createBot(token, { isPending, onConfirm, onAction, onText, webAppUrl = 
     }
   }
 
+  async function dispatch(u) {
+    try {
+      if (u.message) await onMessage(u.message);
+      else if (u.callback_query) await onCallback(u.callback_query);
+      else if (u.chat_member && onMember) await onMember(u.chat_member);
+    } catch (e) { console.error('Telegram:', e.message); }
+  }
+
   async function poll() {
     let offset = 0;
     while (!stopped) {
       try {
-        const updates = await call('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'callback_query'] });
+        const updates = await call('getUpdates', { offset, timeout: 50, allowed_updates: UPDATES });
         for (const u of updates) {
           offset = u.update_id + 1;
           if (stopped) break;
-          try {
-            if (u.message) await onMessage(u.message);
-            else if (u.callback_query) await onCallback(u.callback_query);
-          } catch (e) { console.error('Telegram:', e.message); }
+          await dispatch(u);
         }
       } catch (e) {
         if (stopped) break;
@@ -153,38 +166,55 @@ function createBot(token, { isPending, onConfirm, onAction, onText, webAppUrl = 
     }
   }
 
-  // Сообщение в личку или группу; ошибки Telegram пробрасываются
-  async function send(chatId, html, { keyboard, threadId } = {}) {
+  // Сообщение в личку или группу (replyTo — ответом на сообщение); ошибки Telegram пробрасываются
+  async function send(chatId, html, { keyboard, threadId, replyTo } = {}) {
     const group = !(Number(chatId) > 0);
     return call('sendMessage', {
       chat_id: chatId, text: html, parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
       ...(threadId && { message_thread_id: threadId }),
+      ...(replyTo && { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }),
       ...(keyboard && { reply_markup: markup(keyboard, group) }),
     });
   }
 
   return {
     get username() { return username; },
+    get id() { return id; },
     async start() {
       // сеть при старте сервера бывает недоступна — повторяем; ответ Telegram с ошибкой (неверный токен) не повторяем
       for (let wait = 5000; ; wait = Math.min(wait * 2, 60000)) {
-        try { username = (await call('getMe')).username; break; } catch (e) {
+        try { ({ username, id } = await call('getMe')); break; } catch (e) {
           if (stopped || e.code) throw e;
           console.error(`Telegram: getMe — ${e.message}, повтор через ${wait / 1000} с`);
           await sleep(wait);
         }
       }
-      await call('deleteWebhook').catch(() => {});
       // кнопка слева от поля ввода открывает Mini App; без адреса — обычное меню команд
       await call('setChatMenuButton', {
         menu_button: webAppUrl ? { type: 'web_app', text: 'Календарь', web_app: { url: webAppUrl } } : { type: 'default' },
       }).catch(e => console.error('Telegram: кнопка меню —', e.message));
+      if (webhook) {
+        await call('setWebhook', { url: webhook.url, secret_token: webhook.secret, allowed_updates: UPDATES });
+        return username;
+      }
+      // Чужой вебхук не снимаем: скорее всего, это боевой сервер, и опрос с этим токеном отнял бы у него сообщения.
+      // Снять его можно явно — BOT_WEBHOOK=off.
+      const hook = (await call('getWebhookInfo')).url;
+      if (hook && !forcePolling) {
+        console.error(`Telegram: у бота уже есть вебхук (${hook}) — сообщения получает другой сервер, опрос не запускаю`);
+        return username;
+      }
+      if (hook) await call('deleteWebhook');
       poll();
       return username;
     },
     stop() { stopped = true; ctrl.abort(); },
+    // обновление, пришедшее на вебхук (сервер уже проверил секрет)
+    handleUpdate: u => { if (!stopped) dispatch(u); },
     send,
+    // Короткий запрос к Bot API (например, getChatMember); ошибки пробрасываются
+    request: (method, params) => api(token, method, params, AbortSignal.timeout(10000)),
     // То же, но без ошибок: бот может писать только тем, кто его запускал, остальные молча пропускаются
     async notify(chatId, html, opts) {
       try { return await send(chatId, html, opts); } catch (e) {

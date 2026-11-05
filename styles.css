@@ -1033,9 +1033,22 @@ label.menu-item { cursor: pointer; }
 .adm-token .f-hint { margin: 4px 0 8px; line-height: 1.45; }
 .adm-switch { height: auto; min-height: 44px; padding: 8px 0; white-space: normal; gap: 12px; }
 .adm-switch:hover { background: none; }
+.adm-switch small { display: block; margin-top: 2px; font-weight: 400; line-height: 1.4; }
 .adm-sec .f-hint { line-height: 1.45; }
 .adm-sec .auth-err { margin-top: 8px; }
 .adm-btns { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.tag.root { background: var(--primary); color: var(--on-primary); }
+.adm-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; padding: 8px 10px; border-radius: 10px;
+  background: var(--field); color: var(--text2); font-size: 13px; line-height: 1.45; }
+.adm-note.warn { background: color-mix(in srgb, #e2a300 16%, transparent); }
+.adm-note .ic { flex: none; margin-top: 1px; }
+.adm-sec pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--field); font-size: 13px; line-height: 1.5; }
+
+/* выбор в строке меню (за сколько напоминать) */
+.menu-select {
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer;
+  height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--field);
+}
 
 /* ============ Планшет ============ */
 @media (max-width: 1100px) and (min-width: 768px) {

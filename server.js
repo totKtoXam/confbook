@@ -18,6 +18,7 @@ try {
 
 const db = require('./db');
 const { verifyInitData, createBot, checkToken, esc } = require('./telegram');
+const { parseBookingText } = require('./booking-text');
 
 // ============ Настройки ============
 const PORT = Number(process.env.PORT) || Number(process.argv[2]) || 5180;
@@ -29,6 +30,7 @@ const WEBAPP_URL = PUBLIC_URL.startsWith('https://') ? PUBLIC_URL : '';
 const ROOM_NAME = 'Конференц-зал';
 const MAX_BODY = 64 * 1024;
 const LOGIN_TTL = 10 * 60 * 1000;
+const REMIND_MIN = [0, 5, 10, 15, 30, 60]; // за сколько минут напоминать о встрече; 0 — не напоминать
 const COOKIE = 'cb_sid';
 // под префиксом (portal.devexpert.kz/confbook/) cookie не должна уходить соседним приложениям
 const COOKIE_PATH = /^https?:\/\//.test(PUBLIC_URL) ? new URL(PUBLIC_URL).pathname : '/';
@@ -97,9 +99,15 @@ function parseEvent(id, b) {
 }
 
 // ============ Права ============
-// Администраторы — по id Telegram (через запятую); по умолчанию — владелец приложения
+// Главные администраторы — по id Telegram (через запятую); по умолчанию — владелец приложения.
+// Остальных администраторов назначает главный: они могут всё, кроме назначения и снятия администраторов,
+// а заблокировать администратора не может никто.
 const ADMIN_IDS = (process.env.ADMIN_TG_IDS || '757051459').split(',').map(s => Number(s.trim())).filter(Boolean);
-const isAdmin = id => ADMIN_IDS.includes(Number(id));
+let appointed = new Set(); // назначенные администраторы, из базы
+const isRoot = id => ADMIN_IDS.includes(Number(id));
+const isAdmin = id => isRoot(id) || appointed.has(Number(id));
+const allAdmins = () => [...new Set([...ADMIN_IDS, ...appointed])];
+const withRoles = u => ({ ...u, admin: isAdmin(u.id), root: isRoot(u.id) });
 
 // Менять и отменять бронь могут автор, тот, кто бронировал, и администратор. Без входа (нет токена) — все.
 const canEdit = (u, ev) => !u || u.admin || ev.createdBy?.id === u.id || ev.author?.userId === u.id;
@@ -108,7 +116,7 @@ const isOwner = (u, ev) => !!u && (ev.createdBy?.id === u.id || ev.author?.userI
 // Кому решать по брони: автору и тому, кто бронировал; если их нет в Telegram — администраторам
 function ownersOf(ev) {
   const ids = [...new Set([ev.createdBy?.id, ev.author?.userId].filter(Boolean))];
-  return ids.length ? ids : ADMIN_IDS;
+  return ids.length ? ids : allAdmins();
 }
 // Подтверждение вводом: регистр, лишние пробелы и @ не важны
 const same = (a, b) => String(a ?? '').trim().replace(/\s+/g, ' ').replace(/^@/, '').toLowerCase()
@@ -122,6 +130,56 @@ let settings = {};
 let botToken = '';
 const AUTH = () => !!botToken;
 
+// ============ Доступ только участникам группы ============
+// Когда администратор включил переключатель, Переговоркой пользуются только участники группы из настроек:
+// участник проходит без модерации, остальных не пускают. Главных администраторов пускают всегда.
+// Состав группы спрашиваем у Telegram и помним 10 минут (отказ — минуту, чтобы только что вступивший не ждал);
+// если бот — администратор группы, Telegram сам сообщает о вступлении и выходе, и доступ меняется сразу.
+const NOT_MEMBER_TEXT = 'Переговорка доступна только участникам рабочей группы в Telegram.';
+const NOT_MEMBER = { error: NOT_MEMBER_TEXT, blocked: true };
+const LEFT_GROUP_TEXT = 'Вас нет в рабочей группе Telegram, поэтому доступ к Переговорке закрыт. Вернётесь в группу — доступ откроется сам.';
+// Почему закрыт доступ: заблокировал администратор или проверка группы
+const blockedText = u => (u.byGroup ? LEFT_GROUP_TEXT : 'Доступ к Переговорке закрыт администратором.');
+const blockedBody = u => ({ error: u.byGroup ? LEFT_GROUP_TEXT : BLOCKED.error, blocked: true });
+const gateOn = () => settings.group_access === '1' && !!settings.group_chat_id && !!bot;
+const members = new Map(); // id -> { ok, exp }
+const isMemberStatus = m => ['creator', 'administrator', 'member'].includes(m.status) || (m.status === 'restricted' && m.is_member);
+const isGroupChat = chat => !!settings.group_chat_id && (String(chat.id) === settings.group_chat_id
+  || (!!chat.username && '@' + chat.username.toLowerCase() === settings.group_chat_id.toLowerCase()));
+
+// Спрашивает Telegram, состоит ли человек в группе: true / false / null — Telegram не ответил
+async function groupMember(userId) {
+  try {
+    const ok = isMemberStatus(await bot.request('getChatMember', { chat_id: settings.group_chat_id, user_id: userId }));
+    members.set(userId, { ok, exp: Date.now() + (ok ? 10 : 1) * 60000 });
+    return ok;
+  } catch (e) {
+    // 400 — человека в группе нет (или он там никогда не был); остальное — сеть
+    if (e.code === 400) { members.set(userId, { ok: false, exp: Date.now() + 60000 }); return false; }
+    console.error('Telegram: проверка участника группы —', e.message);
+    return null;
+  }
+}
+
+async function inGroup(userId, fallback) {
+  const hit = members.get(userId);
+  if (hit && hit.exp > Date.now()) return hit.ok;
+  const ok = await groupMember(userId);
+  // Telegram не ответил — решаем по прошлому ответу
+  return ok ?? (hit ? hit.ok : fallback);
+}
+
+async function hasAccess(u) {
+  if (!gateOn() || isRoot(u.id)) return true;
+  const ok = await inGroup(u.id, u.status === 'approved');
+  if (ok && u.status === 'pending') {
+    await db.setUserStatus(u.id, 'approved', null);
+    u.status = 'approved';
+    broadcast({ type: 'users' });
+  }
+  return ok;
+}
+
 // ============ Вход через Telegram ============
 // код входа живёт 10 минут; после подтверждения в боте браузер забирает по нему сессию
 const logins = new Map(); // код -> { exp, userId }
@@ -133,9 +191,16 @@ setInterval(() => {
 // Вход любым способом: заводит пользователя, новичка показывает администраторам
 async function touchUser(from) {
   const r = await db.upsertTgUser(from);
+  // заблокированный проверкой группы вернулся в неё — не ждём следующей проверки
+  if (r.status === 'blocked' && r.byGroup && sweepOn() && await inGroup(r.id, false)) {
+    await reopenAccess(r.id);
+    r.status = 'approved';
+    r.byGroup = false;
+  }
   if (r.created) {
     if (isAdmin(r.id)) await db.setUserStatus(r.id, 'approved', r.id);
-    else moderate(r.id).catch(e => console.error('Модерация:', e.message));
+    // при доступе по группе модерации нет: участника подтвердит проверка группы
+    else if (!gateOn()) moderate(r.id).catch(e => console.error('Модерация:', e.message));
     broadcast({ type: 'directory' });
     broadcast({ type: 'users' });
   }
@@ -152,28 +217,48 @@ const botHandlers = {
     const l = logins.get(code);
     if (!l || l.exp < Date.now() || l.userId) return null;
     const r = await touchUser(from);
-    if (r.status === 'blocked') return { blocked: true };
+    if (r.status === 'blocked') return { denied: '⛔ ' + blockedText(r) };
+    const me = await db.getUser(r.id);
+    if (!(await hasAccess(me))) return { denied: '⛔ ' + NOT_MEMBER_TEXT };
     l.userId = r.id;
-    return { name: (await db.getUser(r.id)).name };
+    return { name: me.name };
   },
   async onAction(data, from) {
     const me = await db.getUser(from.id);
-    if (!me || me.status === 'blocked') return { toast: 'Доступ закрыт администратором', alert: true };
+    if (!me) return { toast: 'Сначала откройте Переговорку', alert: true };
+    if (me.status === 'blocked') return { toast: me.byGroup ? 'Вас нет в рабочей группе — доступ закрыт' : 'Доступ закрыт администратором', alert: true };
+    if (!(await hasAccess(me))) return { toast: NOT_MEMBER_TEXT, alert: true };
     me.admin = isAdmin(me.id);
     let m;
     if ((m = data.match(/^rsvp:([\w-]{1,64}):([yn])$/))) return botRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^cr:(\d+):([ar])$/))) return botDecide(me, Number(m[1]), m[2] === 'a');
     if ((m = data.match(/^mod:(\d+):(ok|block|keep)$/))) return botModerate(me, Number(m[1]), m[2]);
+    if ((m = data.match(/^tb:(\w{1,32}):([yn])$/))) return textDraftDecide(me, m[1], m[2] === 'y');
+    if ((m = data.match(/^tc([yn]?):([\w-]{1,60})$/))) return textCancel(me, m[2], m[1]);
     return null;
   },
+  // в чате с участниками приходят и вступление, и выход: доступ меняется сразу, без ожидания проверки
+  async onMember(cm) {
+    if (!isGroupChat(cm.chat)) return;
+    const id = cm.new_chat_member.user.id, ok = isMemberStatus(cm.new_chat_member);
+    members.set(id, { ok, exp: Date.now() + 10 * 60000 });
+    if (!ok && gateOn() && !isRoot(id)) kick(id, NOT_MEMBER_TEXT);
+    if (ok && sweepOn()) {
+      const u = await db.getUser(id);
+      if (u?.status === 'blocked' && u.byGroup) await reopenAccess(id);
+    }
+  },
   async onText(msg) {
+    if (!msg.from || msg.from.is_bot) return false;
+    if (msg.chat.type !== 'private') return isGroupChat(msg.chat) && textBooking(msg);
     const u = await db.getUser(msg.from.id);
+    if (u?.status === 'blocked' && u.byGroup && sweepOn()) Object.assign(u, await touchUser(msg.from));
     if (u && u.status === 'blocked') {
-      await bot.notify(msg.chat.id, '⛔ Доступ к Переговорке закрыт администратором.');
+      await bot.notify(msg.chat.id, '⛔ ' + blockedText(u));
       return true;
     }
     const p = pendingBlock.get(msg.from.id);
-    if (!p || p.exp < Date.now() || !isAdmin(msg.from.id)) return false;
+    if (!p || p.exp < Date.now() || !isAdmin(msg.from.id)) return textBooking(msg);
     const target = await db.getUser(p.userId);
     if (!target) { pendingBlock.delete(msg.from.id); return false; }
     if (!same(msg.text, blockWord(target))) {
@@ -189,9 +274,105 @@ const botHandlers = {
   },
 };
 
+// ============ Бронь сообщением ============
+// «Бронь / 05.11.2025 / 17:00-18:30 / тема» в личке боту или в группе из настроек. По умолчанию бот бронирует сразу
+// и отвечает кнопкой «Отменить бронь»; если администратор включил подтверждение — сначала показывает, что понял.
+const TEXT_FORMAT = '<code>Бронь\n05.11.2025\n17:00-18:30\nТема — необязательно</code>';
+const drafts = new Map(); // ключ -> { userId, ev, chatId, exp } — брони, ждущие подтверждения кнопкой
+setInterval(() => { const now = Date.now(); for (const [k, v] of drafts) if (v.exp < now) drafts.delete(k); }, 60000).unref();
+
+function localNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: db.ROOM_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+const textBookedKeyboard = ev => [[{ text: 'Отменить бронь', data: `tc:${ev.id}` }], openRow(ev)];
+
+async function textBooking(msg) {
+  const p = parseBookingText(msg.text, localNow());
+  if (!p) return false;
+  const reply = (html, keyboard) => bot.notify(msg.chat.id, html, {
+    keyboard, replyTo: msg.message_id, threadId: msg.is_topic_message ? msg.message_thread_id : undefined,
+  });
+  const r = await touchUser(msg.from);
+  const me = await db.getUser(r.id);
+  if (me.status === 'blocked') { await reply('⛔ ' + blockedText(me)); return true; }
+  if (!(await hasAccess(me))) { await reply('⛔ ' + NOT_MEMBER_TEXT); return true; }
+  if (p.error) { await reply(`⚠️ ${esc(p.error)}\n\nФормат:\n${TEXT_FORMAT}`); return true; }
+  const ev = {
+    id: crypto.randomUUID(), title: p.title || `Бронь — ${me.name}`, date: p.date, start: p.start, end: p.end,
+    description: '', links: [], participants: [], author: me.person ? { id: me.person.id } : null,
+    team: me.team || '', color: 'peacock',
+  };
+  if (settings.text_confirm === '1') {
+    const key = crypto.randomBytes(8).toString('hex');
+    drafts.set(key, { userId: me.id, ev, chatId: msg.chat.id, exp: Date.now() + LOGIN_TTL });
+    await reply(`Забронировать?\n\n${eventLines({ ...ev, author: null, participants: [] })}`,
+      [[{ text: '✅ Забронировать', data: `tb:${key}:y` }, { text: 'Отмена', data: `tb:${key}:n` }]]);
+    return true;
+  }
+  const res = await bookFromText(me, ev, msg.chat);
+  await reply(res.html, res.keyboard);
+  return true;
+}
+
+async function bookFromText(me, ev, chat) {
+  me.admin = isAdmin(me.id);
+  const r = await db.saveBooking(ev, me.id);
+  if (r.conflict) {
+    const c = r.conflict, who = c.author?.name || c.createdBy?.name;
+    return {
+      html: `⛔ Зал занят: <b>${esc(c.title)}</b>, ${fmtMin(c.start)}–${fmtMin(c.end)}` + (who ? ` (${esc(who)})` : '') +
+        '\n\nВыберите другое время и отправьте сообщение ещё раз.',
+      keyboard: [openRow(c)],
+    };
+  }
+  broadcast({ type: 'put', event: r.event });
+  broadcast({ type: 'directory' });
+  notifySaved(r.event, r.notify, me);
+  // в группу, где забронировали, бот уже ответил — второе сообщение туда не нужно
+  if (!isGroupChat(chat)) notifyGroup('created', r.event, me);
+  return { ok: true, html: `✅ Забронировано\n\n${eventLines(r.event)}`, keyboard: textBookedKeyboard(r.event) };
+}
+
+async function textDraftDecide(me, key, yes) {
+  const d = drafts.get(key);
+  if (!d) return { toast: 'Черновик устарел — отправьте сообщение ещё раз', html: 'Бронь не создана: черновик устарел.' };
+  if (d.userId !== me.id) return { toast: 'Подтвердить может только тот, кто бронирует', alert: true };
+  drafts.delete(key);
+  if (!yes) return { toast: 'Бронь не создана', html: 'Бронь не создана.' };
+  const res = await bookFromText(me, d.ev, { id: d.chatId });
+  return { toast: res.ok ? 'Забронировано' : 'Зал занят', ...res };
+}
+
+// «Отменить бронь» под ответом бота: сначала переспрашиваем, потом отменяем
+async function textCancel(me, id, step) {
+  const ev = await db.getBooking(id);
+  if (!ev || ev.deleted) return { toast: 'Бронь уже отменена', keyboard: [] };
+  if (!canEdit(me, ev)) return { toast: 'Отменить бронь могут автор, тот, кто бронировал, и администратор', alert: true };
+  if (step === 'n') return { keyboard: textBookedKeyboard(ev) };
+  if (step !== 'y') return { keyboard: [[{ text: 'Да, отменить', data: `tcy:${id}` }, { text: 'Нет', data: `tcn:${id}` }]] };
+  const r = await db.cancelBooking(id, me.id, 'отменено в Telegram');
+  if (!r) return { toast: 'Бронь уже отменена', keyboard: [] };
+  afterCancel(r.event, r.notify, me, '');
+  return { toast: 'Бронь отменена', html: `🚫 Бронь отменена\n\n${eventLines(r.event)}\n\nОтменил: ${esc(me.name)}` };
+}
+
+// Вебхук: на https-адресе Telegram сам присылает обновления на <PUBLIC_URL>tg-hook с секретом в заголовке.
+// Секрет выводится из токена — не меняется между перезапусками и не хранится отдельно. BOT_WEBHOOK=off — опрос.
+const WEBHOOK_PATH = '/tg-hook';
+const webhookOn = () => !!WEBAPP_URL && process.env.BOT_WEBHOOK !== 'off';
+const webhookSecret = token => crypto.createHmac('sha256', 'confbook-webhook').update(token).digest('hex').slice(0, 64);
+
 function startBot(token) {
   if (bot) bot.stop();
-  bot = token ? createBot(token, { ...botHandlers, webAppUrl: WEBAPP_URL }) : null;
+  bot = token ? createBot(token, {
+    ...botHandlers, webAppUrl: WEBAPP_URL,
+    webhook: webhookOn() ? { url: WEBAPP_URL + WEBHOOK_PATH.slice(1), secret: webhookSecret(token) } : null,
+    forcePolling: process.env.BOT_WEBHOOK === 'off',
+  }) : null;
   if (!bot) return Promise.resolve();
   return bot.start()
     .then(name => console.log(`Telegram: бот @${name} подключён`))
@@ -303,6 +484,21 @@ async function botDecide(me, id, approve) {
   };
 }
 
+// Напоминания перед встречей: раз в минуту берём тех, кому пора, — каждый выбирает в меню, за сколько минут
+async function sendReminders() {
+  if (!bot?.id) return;
+  const due = await db.takeDueReminders();
+  const events = new Map();
+  for (const r of due) {
+    if (!events.has(r.bookingId)) events.set(r.bookingId, await db.getBooking(r.bookingId));
+    const ev = events.get(r.bookingId);
+    bot.notify(r.userId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev)}`, {
+      keyboard: [ev.links[0] && [{ text: 'Подключиться', url: ev.links[0] }], openRow(ev)],
+    });
+  }
+}
+setInterval(() => sendReminders().catch(e => console.error('Напоминания:', e.message)), 60000).unref();
+
 async function rsvp(me, bookingId, answer) {
   const ev = await db.setRsvp(bookingId, me.id, answer);
   if (!ev) return null;
@@ -335,7 +531,7 @@ const moderationKeyboard = u => [[
 async function moderate(userId) {
   if (!bot) return;
   const u = await db.getUser(userId);
-  for (const id of ADMIN_IDS) bot.notify(id, moderationText(u), { keyboard: moderationKeyboard(u) });
+  for (const id of allAdmins()) bot.notify(id, moderationText(u), { keyboard: moderationKeyboard(u) });
 }
 
 async function botModerate(me, userId, action) {
@@ -364,17 +560,99 @@ async function botModerate(me, userId, action) {
 const statusLine = u => ({ approved: '\n\n✅ Подтверждён.', blocked: '\n\n⛔ Заблокирован.' }[u.status] || '');
 
 // Блокировка: сессии отзываются, открытые вкладки закрываются, будущие брони отменяются. Возвращает число отменённых броней.
-async function doBlock(userId, by) {
-  const cancelled = await db.blockUser(userId, by);
+// by = null, opts.byGroup — заблокировала проверка группы.
+async function doBlock(userId, by, opts = {}) {
+  const reason = opts.reason || 'пользователь заблокирован';
+  const cancelled = await db.blockUser(userId, by, { ...opts, reason });
   if (!cancelled) return 0;
-  const admin = await db.getUser(by);
-  for (const c of cancelled) afterCancel(c.event, c.notify, admin, 'пользователь заблокирован');
-  for (const [k, v] of initCache) if (v.id === userId) initCache.delete(k);
-  for (const [res, id] of clients) {
-    if (id === userId) { res.write(`data: ${JSON.stringify({ type: 'blocked' })}\n\n`); res.end(); clients.delete(res); }
-  }
+  const admin = by ? await db.getUser(by) : null;
+  for (const c of cancelled) afterCancel(c.event, c.notify, admin, reason);
+  kick(userId, opts.byGroup ? LEFT_GROUP_TEXT : undefined);
   broadcast({ type: 'users' });
   return cancelled.length;
+}
+
+// ============ Проверка участников группы ============
+// Если администратор включил: раз в 30 минут всех подтверждённых сверяем с группой. Кого нет — блокируем
+// с отменой будущих броней, вернувшихся — разблокируем. Администраторов не трогаем.
+// Telegram не отдаёт ботам список участников, поэтому спрашиваем про каждого по очереди.
+// Итог последней проверки лежит в настройках: перезапуск сервера расписание не сбивает.
+const SWEEP_EVERY = 30 * 60000;
+const LEFT_GROUP = 'вышел из рабочей группы';
+const sweepOn = () => settings.group_sweep === '1' && !!settings.group_chat_id && !!bot;
+const lastSweep = () => { try { return JSON.parse(settings.group_sweep_last || 'null'); } catch { return null; } };
+let sweeping = null;
+
+// Запускает проверку, если пора (или force). Идущую вторую не запускает — возвращает её же.
+function sweepGroup(force = false) {
+  if (!sweeping && sweepOn() && (force || Date.now() - (lastSweep()?.at || 0) >= SWEEP_EVERY)) {
+    sweeping = runSweep().finally(() => { sweeping = null; });
+  }
+  return sweeping || Promise.resolve(lastSweep());
+}
+
+async function runSweep() {
+  const res = { at: Date.now(), checked: 0, blocked: [], unblocked: [], skipped: [], cancelled: 0, failed: 0, error: '' };
+  const before = lastSweep();
+  const st = await botGroupStatus();
+  if (!['creator', 'administrator', 'member', 'restricted'].includes(st)) {
+    res.error = 'Бот не видит группу — никого не проверил';
+  } else {
+    const gone = [];
+    let active = 0;
+    for (const u of await db.listGroupCheck()) {
+      const ok = await groupMember(u.id);
+      await new Promise(r => setTimeout(r, 50)); // не упираемся в лимиты Telegram
+      if (ok === null) { res.failed++; continue; }
+      res.checked++;
+      if (u.status === 'approved') active++;
+      if (ok && u.status === 'blocked') { await reopenAccess(u.id); res.unblocked.push(u.name); }
+      else if (!ok && u.status === 'approved') (isAdmin(u.id) ? res.skipped : gone).push(u);
+    }
+    res.skipped = res.skipped.map(u => u.name);
+    // половины людей нет в группе — скорее ошибка в id группы, чем массовый уход
+    if (gone.length >= 3 && gone.length * 2 > active) {
+      res.error = `Не нашёл в группе ${gone.length} из ${active} — похоже на ошибку в id группы. Никого не заблокировал.`;
+    } else {
+      for (const u of gone) {
+        const n = await doBlock(u.id, null, { byGroup: true, reason: LEFT_GROUP });
+        res.cancelled += n;
+        res.blocked.push(u.name);
+        bot.notify(u.id, '⛔ ' + LEFT_GROUP_TEXT + (n ? `\nВаши будущие брони отменены: ${n}.` : ''));
+      }
+    }
+  }
+  await db.setSettings({ group_sweep_last: JSON.stringify(res) }, null);
+  settings.group_sweep_last = JSON.stringify(res);
+  if (res.blocked.length || res.unblocked.length) broadcast({ type: 'users' });
+  // администраторам — только если что-то поменялось или появилась новая ошибка
+  if (res.blocked.length || res.unblocked.length || (res.error && res.error !== before?.error)) {
+    const html = ['🚪 <b>Проверка рабочей группы</b>',
+      res.blocked.length && `Заблокированы — нет в группе: ${esc(res.blocked.join(', '))}` +
+        (res.cancelled ? `\nОтменено их будущих броней: ${res.cancelled}` : ''),
+      res.unblocked.length && `Вернулись в группу, доступ открыт: ${esc(res.unblocked.join(', '))}`,
+      res.error && `⚠️ ${esc(res.error)}`,
+    ].filter(Boolean).join('\n\n');
+    for (const id of allAdmins()) bot.notify(id, html, { keyboard: [adminRow()] });
+  }
+  return res;
+}
+
+// Снимает блокировку, которую поставила проверка группы
+async function reopenAccess(userId) {
+  await db.setUserStatus(userId, 'approved', null);
+  broadcast({ type: 'users' });
+  bot?.notify(userId, '✅ Вы снова в рабочей группе — доступ к Переговорке открыт.');
+}
+
+setInterval(() => sweepGroup().catch(e => console.error('Проверка группы:', e.message)), 60000).unref();
+
+// Закрывает человеку открытые вкладки: они покажут экран «доступ закрыт» с этим текстом
+function kick(userId, error) {
+  for (const [k, v] of initCache) if (v.id === userId) initCache.delete(k);
+  for (const [res, id] of clients) {
+    if (id === userId) { res.write(`data: ${JSON.stringify({ type: 'blocked', error })}\n\n`); res.end(); clients.delete(res); }
+  }
 }
 
 // ============ Сессии ============
@@ -409,7 +687,7 @@ async function currentUser(req) {
   const init = req.headers['x-telegram-init-data'];
   const sid = cookies(req)[COOKIE];
   const u = init ? await userFromInitData(String(init)) : sid ? await db.sessionUser(sid) : null;
-  if (u) u.admin = isAdmin(u.id);
+  if (u) { u.admin = isAdmin(u.id); u.root = isRoot(u.id); }
   return u;
 }
 
@@ -468,7 +746,8 @@ async function handleAuth(req, res, url) {
     const u = verifyInitData(botToken, String(initData || ''));
     if (!u) return send(res, 401, { error: 'Не удалось проверить данные Telegram' });
     const r = await touchUser(u);
-    if (r.status === 'blocked') return send(res, 403, BLOCKED);
+    if (r.status === 'blocked') return send(res, 403, blockedBody(r));
+    if (!(await hasAccess(await db.getUser(u.id)))) return send(res, 403, NOT_MEMBER);
     const s = await db.createSession(u.id);
     setSessionCookie(req, res, s.token, s.maxAge);
     return send(res, 200, { user: await db.getUser(u.id) });
@@ -483,11 +762,19 @@ async function handleAuth(req, res, url) {
 }
 
 const maskToken = t => (t ? t.split(':')[0] + ':…' + t.slice(-4) : '');
-function adminSettings() {
+// Кто бот в группе: administrator | member | left | '' (группа не указана или Telegram не ответил)
+async function botGroupStatus(chatId = settings.group_chat_id) {
+  if (!bot?.id || !chatId) return '';
+  try { return (await bot.request('getChatMember', { chat_id: chatId, user_id: bot.id })).status; } catch { return 'left'; }
+}
+
+async function adminSettings() {
   return {
     bot: bot?.username || '', botToken: maskToken(botToken), tokenFromEnv: !settings.bot_token && !!BOT_TOKEN,
     groupChatId: settings.group_chat_id || '', groupTopicId: settings.group_topic_id || '',
-    groupNotify: settings.group_notify === '1',
+    groupNotify: settings.group_notify === '1', groupAccess: settings.group_access === '1',
+    textConfirm: settings.text_confirm === '1', botInGroup: await botGroupStatus(),
+    groupSweep: settings.group_sweep === '1', sweepLast: lastSweep(), sweeping: !!sweeping,
   };
 }
 
@@ -496,7 +783,7 @@ async function handleAdmin(req, res, url, user) {
 
   if (url.pathname === '/api/admin/users' && req.method === 'GET') {
     const users = await db.listUsers();
-    return send(res, 200, { users: users.map(u => ({ ...u, admin: isAdmin(u.id) })) });
+    return send(res, 200, { users: users.map(withRoles) });
   }
 
   const m = url.pathname.match(/^\/api\/admin\/users\/(\d{1,20})$/);
@@ -508,16 +795,31 @@ async function handleAdmin(req, res, url, user) {
     if (action === 'approve' || action === 'unblock') {
       await db.setUserStatus(target.id, 'approved', user.id);
       broadcast({ type: 'users' });
+    } else if (action === 'make-admin' || action === 'drop-admin') {
+      if (!user.root) return send(res, 403, { error: 'Назначать администраторов может только главный администратор' });
+      if (isRoot(target.id)) return send(res, 400, { error: 'Главный администратор задан на сервере' });
+      const on = action === 'make-admin';
+      if (on && target.status === 'blocked') return send(res, 400, { error: 'Сначала разблокируйте пользователя' });
+      await db.setAppointed(target.id, on);
+      if (on) appointed.add(target.id); else appointed.delete(target.id);
+      if (on && target.status === 'pending') await db.setUserStatus(target.id, 'approved', user.id);
+      bot?.notify(target.id, on
+        ? `🛡 ${esc(user.name)} назначил вас администратором Переговорки: модерация пользователей, настройки бота и группы, любые брони.`
+        : 'Вы больше не администратор Переговорки.', { keyboard: on ? [adminRow()] : undefined });
+      broadcast({ type: 'users' });
+      broadcast({ type: 'role', id: target.id });
     } else if (action === 'block') {
-      if (isAdmin(target.id)) return send(res, 400, { error: 'Администратора заблокировать нельзя' });
+      if (isAdmin(target.id)) {
+        return send(res, 400, { error: user.root ? 'Сначала снимите с него права администратора' : 'Администратора заблокировать нельзя' });
+      }
       if (!same(confirm, blockWord(target))) return send(res, 400, { error: `Введите ${blockWord(target)}, чтобы подтвердить` });
       cancelled = await doBlock(target.id, user.id);
     } else return send(res, 400, { error: 'Неизвестное действие' });
     const users = await db.listUsers();
-    return send(res, 200, { users: users.map(u => ({ ...u, admin: isAdmin(u.id) })), cancelled });
+    return send(res, 200, { users: users.map(withRoles), cancelled });
   }
 
-  if (url.pathname === '/api/admin/settings' && req.method === 'GET') return send(res, 200, adminSettings());
+  if (url.pathname === '/api/admin/settings' && req.method === 'GET') return send(res, 200, await adminSettings());
 
   if (url.pathname === '/api/admin/settings' && req.method === 'PUT') {
     const b = (await readBody(req)) || {};
@@ -526,10 +828,30 @@ async function handleAdmin(req, res, url, user) {
       return send(res, 400, { error: 'id группы — число вида -1001234567890 (или @имя публичной группы)' });
     }
     if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число' });
-    if (b.groupNotify && !chatId) return send(res, 400, { error: 'Укажите id группы' });
-    await db.setSettings({ group_chat_id: chatId, group_topic_id: topicId, group_notify: b.groupNotify ? '1' : '0' }, user.id);
+    if ((b.groupNotify || b.groupAccess || b.groupSweep) && !chatId) return send(res, 400, { error: 'Укажите id группы' });
+    // доступ и проверку по группе включаем, только если бот видит группу, а сам администратор в ней есть — иначе он себя запрёт
+    if ((b.groupAccess || b.groupSweep) && bot) {
+      const st = await botGroupStatus(chatId);
+      if (st === 'left' || st === 'kicked') return send(res, 400, { error: 'Бот не видит эту группу — добавьте его туда' });
+      if (b.groupAccess && !user.root) {
+        let me = null;
+        try { me = await bot.request('getChatMember', { chat_id: chatId, user_id: user.id }); } catch { /* нет в группе */ }
+        if (!me || !isMemberStatus(me)) return send(res, 400, { error: 'Вас самого нет в этой группе — после включения вы потеряете доступ' });
+      }
+    }
+    await db.setSettings({
+      group_chat_id: chatId, group_topic_id: topicId, group_notify: b.groupNotify ? '1' : '0',
+      group_access: b.groupAccess ? '1' : '0', text_confirm: b.textConfirm ? '1' : '0', group_sweep: b.groupSweep ? '1' : '0',
+    }, user.id);
     settings = await db.getSettings();
-    return send(res, 200, adminSettings());
+    members.clear();
+    return send(res, 200, await adminSettings());
+  }
+
+  if (url.pathname === '/api/admin/group-sweep' && req.method === 'POST') {
+    if (!sweepOn()) return send(res, 400, { error: 'Сначала включите проверку и сохраните настройки' });
+    await sweepGroup(true);
+    return send(res, 200, await adminSettings());
   }
 
   if (url.pathname === '/api/admin/group-test' && req.method === 'POST') {
@@ -554,7 +876,7 @@ async function handleAdmin(req, res, url, user) {
     botToken = token;
     initCache.clear();
     await startBot(botToken);
-    return send(res, 200, { ...adminSettings(), bot: name });
+    return send(res, 200, { ...(await adminSettings()), bot: name });
   }
 
   send(res, 404, { error: 'Не найдено' });
@@ -567,7 +889,8 @@ async function handleApi(req, res, url) {
   if (AUTH()) {
     user = await currentUser(req);
     if (!user) return send(res, 401, { error: 'Войдите через Telegram', auth: true });
-    if (user.status === 'blocked') return send(res, 403, BLOCKED);
+    if (user.status === 'blocked') return send(res, 403, blockedBody(user));
+    if (!(await hasAccess(user))) return send(res, 403, NOT_MEMBER);
   }
 
   if (url.pathname.startsWith('/api/admin/')) return handleAdmin(req, res, url, user);
@@ -584,6 +907,10 @@ async function handleApi(req, res, url) {
     if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
     const body = (await readBody(req)) || {};
     if (typeof body.notify === 'boolean') await db.setNotify(user.id, body.notify);
+    if (body.remindMin !== undefined) {
+      if (!REMIND_MIN.includes(body.remindMin)) return send(res, 400, { error: 'Напоминание — за 0, 5, 10, 15, 30 или 60 минут' });
+      await db.setRemind(user.id, body.remindMin);
+    }
     if (body.name !== undefined) {
       const name = str(body.name, 80).replace(/\s+/g, ' ');
       if (!name) return send(res, 400, { error: 'Укажите имя' });
@@ -593,6 +920,7 @@ async function handleApi(req, res, url) {
     }
     const fresh = await db.getUser(user.id);
     fresh.admin = user.admin;
+    fresh.root = user.root;
     return send(res, 200, { user: fresh });
   }
 
@@ -716,6 +1044,15 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    if (url.pathname === WEBHOOK_PATH && req.method === 'POST') {
+      const got = Buffer.from(String(req.headers['x-telegram-bot-api-secret-token'] || ''));
+      const want = Buffer.from(bot && botToken ? webhookSecret(botToken) : '');
+      if (!want.length || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(res, 401, { error: 'Нет доступа' });
+      const update = await readBody(req);
+      send(res, 200, { ok: true }); // отвечаем сразу: Telegram ждёт ответа и не шлёт следующие обновления
+      if (update && typeof update === 'object') bot.handleUpdate(update);
+      return;
+    }
     if (url.pathname === '/healthz') {
       await db.pool.query('select 1');
       return send(res, 200, { ok: true });
@@ -739,6 +1076,7 @@ const server = http.createServer(async (req, res) => {
   if (!process.env.DATABASE_URL) throw new Error('Не задан DATABASE_URL (строка подключения к PostgreSQL)');
   await db.migrate();
   settings = await db.getSettings();
+  appointed = new Set(await db.listAppointed());
   botToken = settings.bot_token || BOT_TOKEN;
   if (botToken) startBot(botToken); // сервер не ждёт бота: при недоступной сети тот подключится позже сам
   else console.warn('BOT_TOKEN не задан: вход выключен, API открыт всем');
