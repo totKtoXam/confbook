@@ -621,6 +621,21 @@ async function doBlock(userId, by, opts = {}) {
   return cancelled.length;
 }
 
+// Удаление насовсем: брони отменяются, как при блокировке, открытые вкладки закрываются, пользователь стирается.
+// Зайдёт снова — появится новым пользователем (при модерации — на проверке). Возвращает число отменённых броней.
+const DELETED_TEXT = 'Ваш пользователь в Переговорке удалён администратором.';
+async function doDelete(userId, admin) {
+  const reason = 'пользователь удалён';
+  const cancelled = await db.deleteUser(userId, admin.id, reason);
+  if (!cancelled) return 0;
+  for (const c of cancelled) afterCancel(c.event, c.notify, admin, reason);
+  kick(userId, DELETED_TEXT);
+  members.delete(userId);
+  broadcast({ type: 'users' });
+  broadcast({ type: 'directory' });
+  return cancelled.length;
+}
+
 // ============ Проверка участников группы ============
 // Если администратор включил: с заданной периодичностью (по умолчанию раз в 30 минут) всех подтверждённых
 // и ждущих проверки сверяем с группой. Кого нет — блокируем с отменой будущих броней, вернувшихся — разблокируем:
@@ -645,24 +660,36 @@ function sweepGroup(force = false, by = null) {
 }
 
 async function runSweep(manual, by) {
-  const res = { at: Date.now(), checked: 0, blocked: [], unblocked: [], skipped: [], cancelled: 0, failed: 0, error: '' };
+  const res = { at: Date.now(), checked: 0, blocked: [], unblocked: [], skipped: [], cancelled: 0, failed: 0, error: '',
+    people: { checked: 0, added: [], removed: [] } };
   const results = [];
   const before = lastSweep();
   const st = await botGroupStatus();
   if (!['creator', 'administrator', 'member', 'restricted'].includes(st)) {
     res.error = 'Бот не видит группу — никого не проверил';
   } else {
-    const gone = [];
+    const gone = [], marks = []; // marks — кому поменять отметку «участник группы» в справочнике
     let active = 0;
+    const pause = () => new Promise(r => setTimeout(r, 50)); // не упираемся в лимиты Telegram
     for (const u of await db.listGroupCheck()) {
       const ok = await groupMember(u.id);
       results.push({ id: u.id, name: u.name, ok });
-      await new Promise(r => setTimeout(r, 50)); // не упираемся в лимиты Telegram
+      await pause();
       if (ok === null) { res.failed++; continue; }
       res.checked++;
+      if (u.personId && ok !== u.inGroup) marks.push({ id: u.personId, name: u.name, ok });
       if (u.status === 'approved') active++;
       if (ok && u.status === 'blocked') { if (await reopenAccess(u.id)) res.unblocked.push(u.name); }
       else if (!ok && u.status !== 'blocked') (isAdmin(u.id) ? res.skipped : gone).push(u);
+    }
+    // справочник: кто не входил в Переговорку, но его Telegram id известен — вступал в группу или был удалён
+    for (const p of await db.listPeopleCheck()) {
+      const ok = await groupMember(p.tgId);
+      results.push({ id: p.tgId, name: p.name, ok, person: true });
+      await pause();
+      if (ok === null) { res.failed++; continue; }
+      res.people.checked++;
+      if (ok !== p.inGroup) marks.push({ id: p.id, name: p.name, ok });
     }
     res.skipped = res.skipped.map(u => u.name);
     // половины подтверждённых нет в группе — скорее ошибка в id группы, чем массовый уход.
@@ -678,6 +705,11 @@ async function runSweep(manual, by) {
         res.blocked.push(u.status === 'pending' ? `${u.name} (ждал(а) проверки)` : u.name);
         bot.notify(u.id, '⛔ ' + text + (n ? `\nВаши будущие брони отменены: ${n}.` : ''));
       }
+      for (const m of marks) {
+        await db.setInGroup(m.id, m.ok);
+        res.people[m.ok ? 'added' : 'removed'].push(m.name);
+      }
+      if (marks.length) broadcast({ type: 'directory' });
     }
   }
   await db.setSettings({ group_sweep_last: JSON.stringify(res) }, null);
@@ -894,6 +926,12 @@ async function handleAdmin(req, res, url, user) {
       }
       if (!same(confirm, blockWord(target))) return send(res, 400, { error: `Введите ${blockWord(target)}, чтобы подтвердить` });
       cancelled = await doBlock(target.id, user.id);
+    } else if (action === 'delete') {
+      if (isAdmin(target.id)) {
+        return send(res, 400, { error: user.root ? 'Сначала снимите с него права администратора' : 'Администратора удалить нельзя' });
+      }
+      if (!same(confirm, blockWord(target))) return send(res, 400, { error: `Введите ${blockWord(target)}, чтобы подтвердить` });
+      cancelled = await doDelete(target.id, user);
     } else return send(res, 400, { error: 'Неизвестное действие' });
     const users = await db.listUsers();
     return send(res, 200, { users: users.map(withRoles), cancelled });
@@ -944,7 +982,18 @@ async function handleAdmin(req, res, url, user) {
     if (names.length > 1000) return send(res, 400, { error: 'За раз — не больше 1000 человек' });
     const r = await db.importGroupPeople(names);
     broadcast({ type: 'directory' });
-    return send(res, 200, { ...r, invalid, total: await db.countGroupPeople() });
+    return send(res, 200, { ...r, invalid, total: await db.countGroupPeople(), people: await db.listGroupPeople() });
+  }
+
+  if (url.pathname === '/api/admin/group-people' && req.method === 'GET') {
+    return send(res, 200, { people: await db.listGroupPeople() });
+  }
+
+  const gp = url.pathname.match(/^\/api\/admin\/group-people\/(\d{1,10})$/);
+  if (gp && req.method === 'DELETE') {
+    if (!(await db.removeGroupPerson(Number(gp[1])))) return send(res, 404, { error: 'Такого участника в списке нет' });
+    broadcast({ type: 'directory' });
+    return send(res, 200, { people: await db.listGroupPeople() });
   }
 
   if (url.pathname === '/api/admin/group-sweep' && req.method === 'POST') {

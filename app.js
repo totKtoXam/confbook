@@ -1327,13 +1327,14 @@
       </div>
       <div class="adm-tabs" role="tablist">
         <button type="button" role="tab" data-tab="users">Пользователи<span class="badge warn" data-pending hidden></span></button>
+        <button type="button" role="tab" data-tab="people">Участники</button>
         <button type="button" role="tab" data-tab="settings">Настройки</button>
         <button type="button" role="tab" data-tab="log">Журнал</button>
       </div>
       <div class="dlg-body adm-body"></div>`;
     const L = pushLayer(el, { scrim: true, dismiss: false, onClose: () => { adminView = null; } });
     const body = $('.adm-body', el);
-    const v = { tab, users: null, filter: 'all', q: '', log: [], logChanges: false };
+    const v = { tab, users: null, filter: 'all', q: '', log: [], logChanges: false, people: null, pf: 'all', pq: '' };
 
     function syncTabs() {
       $$('[data-tab]', el).forEach(b => {
@@ -1374,7 +1375,8 @@
              <button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`
           : u.status === 'blocked'
             ? `<button type="button" class="btn-outline sm" data-uact="unblock" data-uid="${u.id}">Разблокировать</button>`
-            : `<button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`);
+            : `<button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`)
+          + (u.admin ? '' : `<button type="button" class="btn-text danger sm" data-uact="delete" data-uid="${u.id}">Удалить</button>`);
         return `<li class="adm-u st-${u.status}">${avatar({ name: u.name, email: u.username }, 36)}
           <div class="adm-main">
             <div class="adm-n">${esc(u.name)}${u.root ? `<span class="tag root">${icon('shield', 12)}Главный админ</span>`
@@ -1405,6 +1407,25 @@
         });
         return;
       }
+      if (action === 'delete') {
+        const word = u.username ? '@' + u.username : u.name;
+        confirmDialog({
+          title: `Удалить ${u.name} насовсем?`,
+          html: `Пользователь исчезнет из списка, его сессии и лента уведомлений сотрутся, открытые вкладки закроются.
+            ${u.upcoming ? `<br>Его будущие брони (${u.upcoming}) отменятся, участники получат уведомление.` : ''}
+            <br>Прошедшие брони останутся с его именем. Если он снова откроет Переговорку — появится новым пользователем
+            и пройдёт проверку заново. Чтобы не пускать его совсем — заблокируйте.`,
+          match: word, matchLabel: `Чтобы подтвердить, введите ${u.username ? '@username' : 'имя'}: ${word}`,
+          ok: 'Удалить', danger: true,
+          async onSubmit({ confirm }) {
+            const r = await api('POST', `api/admin/users/${id}`, { action, confirm });
+            v.users = r.users;
+            renderList();
+            snackbar(`${u.name} удалён${r.cancelled ? `, отменено броней: ${r.cancelled}` : ''}`);
+          },
+        });
+        return;
+      }
       if (action === 'make-admin' || action === 'drop-admin') {
         const on = action === 'make-admin';
         confirmDialog({
@@ -1427,6 +1448,76 @@
         renderList();
         snackbar(action === 'approve' ? `${u.name} подтверждён` : `${u.name} разблокирован`);
       } catch (e) { setBusy(btn, false); snackbar(e.message); }
+    }
+
+    // --- участники группы: справочник для подсказок «@» ---
+    async function showPeople() {
+      body.innerHTML = `<div class="adm-tools">
+          <form class="adm-add" data-gp-add>
+            <input class="f-input" data-gp-in placeholder="@username, можно несколько" autocomplete="off"
+              autocapitalize="off" spellcheck="false" aria-label="Кого добавить в участники">
+            <button type="submit" class="btn-filled">Добавить</button>
+          </form>
+          <div class="auth-err" data-err="gp" role="alert" hidden></div>
+          <p class="f-hint">Участников подсказывает поле «Участники» при вводе <code>@</code>, даже если они ещё не заходили в Переговорку.
+            Сверка с группой сама добавляет и убирает тех, чей Telegram id известен: пользователей Переговорки
+            и вступивших в группу, пока бот в ней администратор. Добавленных по @username бот проверить не может — их убирайте сами.</p>
+          <label class="adm-search">${icon('search', 20)}<input type="search" data-gp-q placeholder="Имя или @username" aria-label="Поиск" value="${esc(v.pq)}"></label>
+          <div class="adm-filters" role="group" aria-label="Фильтр"></div>
+        </div><ul class="adm-list"><li class="adm-empty">Загрузка…</li></ul>`;
+      $('[data-gp-q]', body).addEventListener('input', e => { v.pq = e.target.value.trim().toLowerCase(); renderPeople(); });
+      try { v.people = (await api('GET', 'api/admin/group-people')).people; } catch (e) { snackbar(e.message); return; }
+      renderPeople();
+    }
+    function renderPeople() {
+      const list = $('.adm-list', body);
+      if (!list || !v.people || v.tab !== 'people') return;
+      const is = (p, f) => f === 'all' || (f === 'checked') === p.checkable;
+      $('.adm-filters', body).innerHTML = [['all', 'Все'], ['checked', 'Проверяет сверка'], ['manual', 'Только @username']]
+        .map(([k, label]) => `<button type="button" class="f-chip${v.pf === k ? ' on' : ''}" data-pf="${k}" aria-pressed="${v.pf === k}">${label}<small>${v.people.filter(p => is(p, k)).length}</small></button>`).join('');
+      const q = v.pq.replace(/^@/, '');
+      const shown = v.people.filter(p => is(p, v.pf) && (!q || p.name.toLowerCase().includes(q) || p.email.toLowerCase().replace(/^@/, '').includes(q)));
+      list.innerHTML = shown.length ? shown.map(p => {
+        const sub = [p.name && p.email && esc(p.email), p.user ? `в Переговорке: ${(USER_ST[p.status] || '').toLowerCase()}` : 'в Переговорку не заходил']
+          .filter(Boolean).join(' · ');
+        return `<li class="adm-u adm-p ${p.checkable ? 'st-approved' : 'st-pending'}">${avatar({ name: p.name || p.email, email: p.email }, 36)}
+          <div class="adm-main">
+            <div class="adm-n">${esc(p.name || p.email)}</div>
+            <div class="pp-e">${sub}</div>
+            <div class="adm-st"><span class="st-dot"></span>${p.checkable ? 'В группе — проверяет сверка' : 'Добавлен по @username — сверка не проверит'}</div>
+          </div><div class="adm-act"><button type="button" class="btn-text danger sm" data-gp-del="${p.id}">Убрать</button></div></li>`;
+      }).join('') : `<li class="adm-empty">${v.people.length ? 'Никого не нашлось' : 'Список пуст — добавьте участников по @username'}</li>`;
+    }
+    async function addPeople(btn) {
+      const inp = $('[data-gp-in]', body);
+      err('gp');
+      const text = inp.value.trim();
+      if (!text) { err('gp', 'Впишите @username — одного или нескольких через запятую'); inp.focus(); return; }
+      setBusy(btn, true);
+      try {
+        const r = await api('POST', 'api/admin/group-people', { text });
+        v.people = r.people;
+        inp.value = '';
+        renderPeople();
+        snackbar(`Добавлено: ${r.added}${r.marked ? `, уже были в справочнике: ${r.marked}` : ''}`);
+        if (r.invalid.length) err('gp', `Не похоже на @username: ${r.invalid.slice(0, 10).join(', ')}${r.invalid.length > 10 ? '…' : ''}`);
+      } catch (e) { err('gp', e.message); }
+      finally { setBusy(btn, false); }
+    }
+    function removePerson(id) {
+      const p = v.people.find(x => x.id === id);
+      if (!p) return;
+      confirmDialog({
+        title: `Убрать ${p.name || p.email} из участников?`,
+        html: `Поле «Участники» перестанет подсказывать его как участника группы. Брони, где он есть, не изменятся.
+          ${p.checkable ? '<br>Если он всё ещё в группе, следующая сверка вернёт его в список.' : ''}`,
+        ok: 'Убрать', danger: true,
+        async onSubmit() {
+          v.people = (await api('DELETE', `api/admin/group-people/${id}`)).people;
+          renderPeople();
+          snackbar(`${p.name || p.email} убран из участников`);
+        },
+      });
     }
 
     // --- настройки ---
@@ -1480,18 +1571,6 @@
           </div>
         </section>
         <section class="adm-sec">
-          <h3>${icon('people', 20)}Участники группы</h3>
-          <p class="f-hint">Их подсказывает поле «Участники» при вводе <code>@</code>, даже если они ещё не заходили в Переговорку.
-            Тех, кто ещё не запускал бота, он упомянет в группе выше, когда их позовут на встречу.
-            Вступивших в группу бот добавляет сам, если он администратор группы.</p>
-          <div class="adm-kv"><span>В списке</span><b>${s.groupPeople}</b></div>
-          <label class="f-label" for="admPeople">Добавить списком</label>
-          <textarea id="admPeople" class="f-input f-reason" data-f="people" rows="4" spellcheck="false"
-            placeholder="@ivan, @maria&#10;@petr"></textarea>
-          <div class="auth-err" data-err="people" role="alert" hidden></div>
-          <div class="adm-btns"><button type="button" class="btn-filled" data-act="people">Добавить</button></div>
-        </section>
-        <section class="adm-sec">
           <h3>${icon('event', 20)}Бронь сообщением</h3>
           <p class="f-hint">Боту в личку или в группе выше можно написать:</p>
           <pre>Бронь\n05.11.2025\n17:00-18:30\nТема — необязательно</pre>
@@ -1528,7 +1607,9 @@
         l.blocked.length && `заблокированы: ${esc(l.blocked.join(', '))}`,
         l.unblocked.length && `вернулись: ${esc(l.unblocked.join(', '))}`,
         l.skipped.length && `админы не в группе (не тронуты): ${esc(l.skipped.join(', '))}`,
-        l.failed && `Telegram не ответил про ${l.failed}`].filter(Boolean).join(' · ');
+        l.failed && `Telegram не ответил про ${l.failed}`,
+        l.people?.added?.length && `в участники: ${esc(l.people.added.join(', '))}`,
+        l.people?.removed?.length && `убраны из участников: ${esc(l.people.removed.join(', '))}`].filter(Boolean).join(' · ');
       return `<div class="adm-note${l.error ? ' warn' : ''}">${icon(l.error ? 'warn' : 'check', 18)}<span>Сверка с группой ${fmtWhen(l.at)}: ${facts}.
         ${l.error ? `<br>${esc(l.error)}` : ''}</span></div>`;
     }
@@ -1545,15 +1626,6 @@
       setBusy(btn, true);
       try {
         if (act === 'save-group') { err('group'); await saveGroup(); snackbar('Настройки сохранены'); showSettings(); }
-        else if (act === 'people') {
-          err('people');
-          const text = field('people').value.trim();
-          if (!text) { err('people', 'Вставьте @username через запятую или с новой строки'); return; }
-          const r = await api('POST', 'api/admin/group-people', { text });
-          snackbar(`Добавлено: ${r.added}${r.marked ? `, уже были: ${r.marked}` : ''}`);
-          await showSettings();
-          if (r.invalid.length) err('people', `Не похоже на @username: ${r.invalid.slice(0, 10).join(', ')}${r.invalid.length > 10 ? '…' : ''}`);
-        }
         else if (act === 'sweep') {
           err('group');
           const l = (await api('POST', 'api/admin/group-sweep')).sweepLast;
@@ -1587,7 +1659,7 @@
     async function showLog() {
       body.innerHTML = `<div class="adm-tools">
           <p class="f-hint">Сверки с группой — по расписанию из настроек и по кнопке «Сверить», а ещё случаи, когда человек вернулся в группу
-            и доступ открылся сразу. История хранится целиком.</p>
+            и доступ открылся сразу. Сверка заодно добавляет и убирает участников группы в справочнике. История хранится целиком.</p>
           <div class="adm-filters" role="group" aria-label="Фильтр">
             <button type="button" class="f-chip" data-lf="all">Все</button>
             <button type="button" class="f-chip" data-lf="changes">С изменениями и ошибками</button>
@@ -1630,19 +1702,21 @@
         c.unblocked.length && line('ok', 'check', `Вернулись в группу, доступ открыт: ${names(c.unblocked)}`),
         c.skipped.length && line('warn', 'shield', `Администраторы не в группе — не тронуты: ${names(c.skipped)}`),
         c.failed && line('warn', 'help', `Telegram не ответил про ${c.failed}`),
+        c.people?.added?.length && line('ok', 'people', `В участники группы: ${names(c.people.added)}`),
+        c.people?.removed?.length && line('warn', 'people', `Убраны из участников — нет в группе: ${names(c.people.removed)}`),
       ].filter(Boolean);
       if (!lines.length) lines.push(line('ok', 'check', 'Все на месте'));
       const meta = [CHECK_KIND[c.kind] || c.kind, c.kind === 'manual' && c.byName && esc(c.byName),
-        sweep && `проверено ${c.checked}`, c.ms >= 1000 && `${(c.ms / 1000).toFixed(1)} с`].filter(Boolean).join(' · ');
+        sweep && `проверено ${c.checked}${c.people?.checked ? ` + ${c.people.checked} из справочника` : ''}`, c.ms >= 1000 && `${(c.ms / 1000).toFixed(1)} с`].filter(Boolean).join(' · ');
       const who = sweep && c.results.length ? `<details><summary>Кого проверили (${c.results.length})</summary><div class="log-who">${
-        c.results.map(x => { const [cls, ic, t] = CHECK_WHO[x.ok]; return `<span class="${cls}" title="${t}">${icon(ic, 14)}${esc(x.name)}</span>`; }).join('')
+        c.results.map(x => { const [cls, ic, t] = CHECK_WHO[x.ok]; return `<span class="${cls}" title="${t}${x.person ? ' · не заходил, только в справочнике' : ''}">${icon(ic, 14)}${esc(x.name)}${x.person ? '<small>справочник</small>' : ''}</span>`; }).join('')
       }</div></details>` : '';
       return `<li><div class="log-h"><b>${fmtWhen(c.at)}</b><span>${meta}</span></div>${lines.join('')}${who}</li>`;
     }
 
     function show() {
       syncTabs();
-      if (v.tab === 'users') showUsers(); else if (v.tab === 'log') showLog(); else showSettings();
+      if (v.tab === 'users') showUsers(); else if (v.tab === 'people') showPeople(); else if (v.tab === 'log') showLog(); else showSettings();
     }
     el.addEventListener('click', e => {
       const t = e.target.closest('[data-tab]');
@@ -1660,8 +1734,17 @@
       if (more) { loadLog(more); return; }
       const f = e.target.closest('[data-filter]');
       if (f) { v.filter = f.dataset.filter; renderList(); return; }
+      const pf = e.target.closest('[data-pf]');
+      if (pf) { v.pf = pf.dataset.pf; renderPeople(); return; }
+      const del = e.target.closest('[data-gp-del]');
+      if (del) { removePerson(Number(del.dataset.gpDel)); return; }
       const u = e.target.closest('[data-uact]');
       if (u) userAction(Number(u.dataset.uid), u.dataset.uact, u);
+    });
+    el.addEventListener('submit', e => {
+      if (!e.target.matches('[data-gp-add]')) return;
+      e.preventDefault();
+      addPeople($('button[type=submit]', e.target));
     });
     adminView = {
       close() { closeLayer(L); },

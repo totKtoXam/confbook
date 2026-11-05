@@ -1080,7 +1080,8 @@ label.menu-item { cursor: pointer; }
 
 /* ============ Администрирование ============ */
 .admin { width: min(560px, calc(100vw - 16px)); }
-.adm-tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.adm-tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.adm-tabs::-webkit-scrollbar { display: none; }
 .adm-tabs button {
   display: inline-flex; align-items: center; gap: 6px;
   height: 44px; padding: 0 12px; font-weight: 700; color: var(--text3);
@@ -1162,6 +1163,10 @@ label.menu-item { cursor: pointer; }
 .log-who .in .ic { color: var(--ok); }
 .log-who .out .ic { color: var(--err); }
 .log-who .unk .ic { color: var(--text3); }
+.log-who small { font-size: 11px; color: var(--text3); }
+.adm-add { display: flex; gap: 8px; }
+.adm-add .f-input { flex: 1; min-width: 0; }
+.adm-add .btn-filled { flex: none; }
 .adm-more { display: flex; justify-content: center; padding: 12px 0; }
 
 /* выбор в строке меню (за сколько напоминать) */
@@ -1262,11 +1267,13 @@ label.menu-item { cursor: pointer; }
   .rsvp { display: flex; }
   .rsvp button { flex: 1; justify-content: center; height: 44px; }
   .admin { width: 100%; }
-  .adm-tabs { padding: 0 8px; }
-  .adm-tabs button { flex: 1; justify-content: center; }
+  .adm-tabs { padding: 0 8px; gap: 0; }
+  .adm-tabs button { flex: 1 0 auto; justify-content: center; padding: 0 7px; font-size: 14px; }
   .adm-u { flex-wrap: wrap; }
   .adm-act { width: 100%; justify-content: flex-start; padding-left: 48px; }
   .adm-act .sm { height: 36px; }
+  .adm-u.adm-p { flex-wrap: nowrap; }
+  .adm-p .adm-act { width: auto; padding-left: 0; }
   .adm-btns > * { flex: 1; justify-content: center; }
   .confirm-card { padding: 20px; }
 }

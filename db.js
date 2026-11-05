@@ -168,6 +168,8 @@ create table if not exists group_checks (
   error      text not null default '',
   ms         int not null default 0
 );
+-- справочник участников в той же сверке: { checked, added: [имена], removed: [имена] }
+alter table group_checks add column if not exists people jsonb not null default '{}';
 
 -- лента «Уведомления» в приложении: то же, что бот присылает в Telegram, — и тем, кто выключил сообщения бота.
 -- event — снимок брони на момент события (её могли потом отменить), note — причина, кто позвал и т. п.
@@ -684,9 +686,11 @@ async function setUserStatus(id, status, by) {
 // Кого проверять по группе: подтверждённых, ждущих проверки и заблокированных проверкой (вдруг вернулись)
 async function listGroupCheck() {
   const r = await pool.query(`
-    select id, status, blocked_by_group, coalesce(nullif(display_name, ''), nullif(trim(first_name || ' ' || last_name), ''), '@' || username) as name
-    from users where status in ('approved', 'pending') or (status = 'blocked' and blocked_by_group) order by id`);
-  return r.rows.map(x => ({ id: Number(x.id), name: x.name, status: x.status, byGroup: x.blocked_by_group }));
+    select u.id, u.status, u.blocked_by_group, ${userName('u')} as name, p.id as person_id, p.in_group
+    from users u left join people p on p.tg_user_id = u.id
+    where u.status in ('approved', 'pending') or (u.status = 'blocked' and u.blocked_by_group) order by u.id`);
+  return r.rows.map(x => ({ id: Number(x.id), name: x.name, status: x.status, byGroup: x.blocked_by_group,
+    personId: x.person_id, inGroup: !!x.in_group }));
 }
 
 // Блокировка: сессии отзываются, будущие брони, которые человек создал или в которых он автор, отменяются,
@@ -700,18 +704,38 @@ async function blockUser(id, by, { byGroup = false, reason = 'пользоват
       [id, by, byGroup]);
     if (!r.rows[0]) return null;
     await c.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [id]);
-    await c.query(
-      `update cancel_requests set status = 'void', decided_by = $2, decided_at = now() where requested_by = $1 and status = 'pending'`,
-      [id, by]);
-    const own = await c.query(`
-      select b.id from bookings b left join people p on p.id = b.author_id
-      where b.deleted_at is null and ${NOT_ENDED} and (b.created_by = $1 or p.tg_user_id = $1)
-      order by b.day, b.start_min`, [id]);
-    const cancelled = [];
-    for (const { id: bid } of own.rows) {
-      const res = await cancelBookingTx(c, bid, by, reason);
-      if (res) cancelled.push({ ...res, notify: res.notify.filter(x => x !== id) });
-    }
+    return cancelOwnTx(c, id, by, reason);
+  });
+}
+
+async function cancelOwnTx(c, id, by, reason) {
+  await c.query(
+    `update cancel_requests set status = 'void', decided_by = $2, decided_at = now() where requested_by = $1 and status = 'pending'`,
+    [id, by]);
+  const own = await c.query(`
+    select b.id from bookings b left join people p on p.id = b.author_id
+    where b.deleted_at is null and ${NOT_ENDED} and (b.created_by = $1 or p.tg_user_id = $1)
+    order by b.day, b.start_min`, [id]);
+  const cancelled = [];
+  for (const { id: bid } of own.rows) {
+    const res = await cancelBookingTx(c, bid, by, reason);
+    if (res) cancelled.push({ ...res, notify: res.notify.filter(x => x !== id) });
+  }
+  return cancelled;
+}
+
+// Удаление насовсем: будущие брони отменяются, как при блокировке, а потом стирается сам пользователь —
+// сессии, лента, напоминания, его просьбы об отмене. Запись в справочнике (имя, @username) остаётся без привязки:
+// на неё ссылаются прошедшие брони; Telegram id переходит в tg_id, чтобы сверка и упоминания его знали.
+// Зайдёт снова — появится новым пользователем. Возвращает [{ event, notify }] или null, если такого нет.
+async function deleteUser(id, by, reason = 'пользователь удалён') {
+  return tx(async c => {
+    if (!(await c.query('select 1 from users where id = $1 for update', [id])).rows[0]) return null;
+    const cancelled = await cancelOwnTx(c, id, by, reason);
+    await c.query('update people set tg_id = coalesce(tg_id, $1) where tg_user_id = $1', [id]);
+    for (const t of ['notifications', 'reminders']) await c.query(`delete from ${t} where user_id = $1`, [id]);
+    await c.query('delete from cancel_requests where requested_by = $1', [id]);
+    await c.query('delete from users where id = $1', [id]);
     return cancelled;
   });
 }
@@ -764,6 +788,33 @@ async function importGroupPeople(usernames) {
   });
 }
 
+// Кого из справочника проверять сверкой: не пользователи, но Telegram id известен (вступали в группу, удалённые)
+async function listPeopleCheck() {
+  const r = await pool.query(`
+    select id, tg_id, coalesce(nullif(name, ''), email) as name, in_group from people
+    where tg_user_id is null and tg_id is not null order by id`);
+  return r.rows.map(x => ({ id: x.id, tgId: Number(x.tg_id), name: x.name, inGroup: x.in_group }));
+}
+
+async function setInGroup(personId, on) {
+  await pool.query('update people set in_group = $2 where id = $1', [personId, on]);
+}
+
+// Участники группы для админки. checkable — сверка может проверить (известен Telegram id), иначе только @username
+async function listGroupPeople() {
+  const r = await pool.query(`
+    select p.id, p.name, p.email, p.tg_user_id, p.tg_id, u.status
+    from people p left join users u on u.id = p.tg_user_id
+    where p.in_group order by lower(coalesce(nullif(p.name, ''), p.email))`);
+  return r.rows.map(x => ({ id: x.id, name: x.name, email: x.email, user: !!x.tg_user_id, status: x.status || '',
+    checkable: !!(x.tg_user_id || x.tg_id) }));
+}
+
+// Убрать из участников: человек остаётся в справочнике (на него могут ссылаться брони), но не подсказывается как участник
+async function removeGroupPerson(id) {
+  return (await pool.query('update people set in_group = false where id = $1 and in_group returning id', [id])).rowCount > 0;
+}
+
 async function countGroupPeople() {
   return Number((await pool.query('select count(*) as n from people where in_group')).rows[0].n);
 }
@@ -803,10 +854,10 @@ async function readNotifications(userId, upTo) {
 // ============ Журнал сверок с группой ============
 async function addGroupCheck(r) {
   await pool.query(`
-    insert into group_checks (kind, by_user, checked, failed, cancelled, blocked, unblocked, skipped, results, error, ms)
-    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    insert into group_checks (kind, by_user, checked, failed, cancelled, blocked, unblocked, skipped, results, error, ms, people)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
   [r.kind, r.by || null, r.checked || 0, r.failed || 0, r.cancelled || 0, JSON.stringify(r.blocked || []),
-    JSON.stringify(r.unblocked || []), JSON.stringify(r.skipped || []), JSON.stringify(r.results || []), r.error || '', r.ms || 0]);
+    JSON.stringify(r.unblocked || []), JSON.stringify(r.skipped || []), JSON.stringify(r.results || []), r.error || '', r.ms || 0, JSON.stringify(r.people || {})]);
 }
 
 // Записи журнала, новые сверху, страницами. changes — только те, где кого-то заблокировали, разблокировали или была ошибка.
@@ -816,13 +867,14 @@ async function listGroupChecks({ before = 0, changes = false, limit = 30 } = {})
            coalesce(nullif(u.display_name, ''), nullif(trim(u.first_name || ' ' || u.last_name), ''), '@' || u.username) as by_name
     from group_checks g left join users u on u.id = g.by_user
     where ($1 = 0 or g.id < $1)
-      and (not $2 or g.error <> '' or g.blocked <> '[]' or g.unblocked <> '[]' or g.failed > 0)
+      and (not $2 or g.error <> '' or g.blocked <> '[]' or g.unblocked <> '[]' or g.failed > 0
+        or coalesce(g.people->'added', '[]') <> '[]' or coalesce(g.people->'removed', '[]') <> '[]')
     order by g.id desc limit $3`, [before, changes, limit + 1]);
   return {
     checks: r.rows.slice(0, limit).map(x => ({
       id: Number(x.id), at: Math.round(x.at_ms), kind: x.kind, byName: x.by_name || '',
       checked: x.checked, failed: x.failed, cancelled: x.cancelled,
-      blocked: x.blocked, unblocked: x.unblocked, skipped: x.skipped, results: x.results, error: x.error, ms: x.ms,
+      blocked: x.blocked, unblocked: x.unblocked, skipped: x.skipped, results: x.results, error: x.error, ms: x.ms, people: x.people,
     })),
     more: r.rows.length > limit,
   };
@@ -851,7 +903,7 @@ module.exports = {
   createCancelRequest, getCancelRequest, decideCancelRequest, setRsvp,
   upsertTgUser, getUser, setDisplayName, setNotify, setRemind, createSession, revokeSession, sessionUser,
   takeDueReminders, listAppointed, setAppointed,
-  listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, reopenGroupBlock, getSettings, setSettings,
+  listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, deleteUser, reopenGroupBlock, listPeopleCheck, setInGroup, listGroupPeople, removeGroupPerson, getSettings, setSettings,
   markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,
   addNotifications, listNotifications, readNotifications,
   SESSION_DAYS, ROOM_TZ,
