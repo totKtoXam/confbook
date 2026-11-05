@@ -1,0 +1,15 @@
+{
+  "name": "confbook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Переговорка — бронирование конференц-зала с входом через Telegram",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

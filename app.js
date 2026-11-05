@@ -1,0 +1,1594 @@
+(() => {
+  'use strict';
+
+  // ============ Настройки ============
+  const ROOM_NAME = 'Конференц-зал';
+  const STORE_KEY = 'confbook.events.v1';
+  const PREFS_KEY = 'confbook.prefs.v1';
+  const STEP = 15; // шаг выбора времени, мин
+
+  const COLORS = [
+    { id: 'tomato', name: 'Красный', c: '#e5484d' },
+    { id: 'flamingo', name: 'Розовый', c: '#e93d82' },
+    { id: 'tangerine', name: 'Оранжевый', c: '#f76b15' },
+    { id: 'banana', name: 'Янтарный', c: '#e2a300' },
+    { id: 'sage', name: 'Зелёный', c: '#30a46c' },
+    { id: 'basil', name: 'Хвойный', c: '#2b7a4b' },
+    { id: 'peacock', name: 'Бирюзовый', c: '#12a594' },
+    { id: 'blueberry', name: 'Синий', c: '#3e63dd' },
+    { id: 'lavender', name: 'Лавандовый', c: '#8e8cd8' },
+    { id: 'grape', name: 'Фиолетовый', c: '#8e4ec6' },
+    { id: 'graphite', name: 'Графит', c: '#6f6e77' },
+  ];
+  const DEFAULT_COLOR = 'blueberry';
+  const AV_COLORS = ['#4f46e5', '#d9622b', '#2b7a4b', '#c2410c', '#7c3aed', '#0e7490', '#be185d', '#57534e', '#a16207'];
+
+  const VIEWS = {
+    day: { label: 'День', key: 'D' },
+    week: { label: 'Неделя', key: 'W' },
+    month: { label: 'Месяц', key: 'M' },
+    schedule: { label: 'Расписание', key: 'A' },
+  };
+
+  const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+  const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+  const MONTHS_SHORT = ['янв.', 'февр.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
+  const WD_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  const WD_LONG = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
+  const WD_LETTER = ['П', 'В', 'С', 'Ч', 'П', 'С', 'В'];
+
+  // ============ Иконки (Material) ============
+  const ICONS = {
+    menu: '<path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>',
+    left: '<path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>',
+    right: '<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>',
+    caret: '<path d="M7 10l5 5 5-5z"/>',
+    add: '<path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>',
+    close: '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>',
+    edit: '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
+    delete: '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
+    time: '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>',
+    notes: '<path d="M3 18h12v-2H3v2zM3 6v2h18V6H3zm0 7h18v-2H3v2z"/>',
+    link: '<path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/>',
+    people: '<path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>',
+    palette: '<path d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/>',
+    room: '<path d="M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10zm-2-8h-2v2h2v-2zm0 4h-2v2h2v-2z"/>',
+    check: '<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>',
+    video: '<path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>',
+    warn: '<path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>',
+    person: '<path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>',
+    team: '<path d="M6 13c-2.2 0-4 1.8-4 4s1.8 4 4 4 4-1.8 4-4-1.8-4-4-4zm6-10C9.8 3 8 4.8 8 7s1.8 4 4 4 4-1.8 4-4-1.8-4-4-4zm6 10c-2.2 0-4 1.8-4 4s1.8 4 4 4 4-1.8 4-4-1.8-4-4-4z"/>',
+    logout: '<path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/>',
+    telegram: '<path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/>',
+    view_day: '<path d="M2 21h19v-3H2v3zM20 8H3c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h17c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zM2 3v3h19V3H2z"/>',
+    view_week: '<path d="M13 5h-2c-.55 0-1 .45-1 1v12c0 .55.45 1 1 1h2c.55 0 1-.45 1-1V6c0-.55-.45-1-1-1zm7 0h-2c-.55 0-1 .45-1 1v12c0 .55.45 1 1 1h2c.55 0 1-.45 1-1V6c0-.55-.45-1-1-1zM6 5H4c-.55 0-1 .45-1 1v12c0 .55.45 1 1 1h2c.55 0 1-.45 1-1V6c0-.55-.45-1-1-1z"/>',
+    view_month: '<path d="M3 3v8h8V3H3zm6 6H5V5h4v4zm-6 4v8h8v-8H3zm6 6H5v-4h4v4zm4-16v8h8V3h-8zm6 6h-4V5h4v4zm-6 4v8h8v-8h-8zm6 6h-4v-4h4v4z"/>',
+    view_agenda: '<path d="M20 13H3c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h17c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zm0-10H3c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h17c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1z"/>',
+  };
+  const icon = (name, size = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name]}</svg>`;
+
+  // ============ Утилиты ============
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const pad = n => String(n).padStart(2, '0');
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const wdi = d => (d.getDay() + 6) % 7; // понедельник = 0
+  const startOfWeek = d => addDays(d, -wdi(d));
+  const sameDay = (a, b) => ymd(a) === ymd(b);
+  const nowMin = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+  const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+  const ceilTo = (v, s) => Math.ceil(v / s) * s;
+  const floorTo = (v, s) => Math.floor(v / s) * s;
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const plural = (n, one, few, many) => {
+    const a = n % 10, b = n % 100;
+    return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? few : many;
+  };
+  const hash = s => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
+
+  const fmtT = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
+  const fmtDur = d => {
+    const h = Math.floor(d / 60), m = d % 60;
+    return [h && `${h} ч`, m && `${m} мин`].filter(Boolean).join(' ') || '0 мин';
+  };
+  const fmtDateLong = d =>
+    `${WD_LONG[wdi(d)]}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''}`;
+  const tzLabel = () => {
+    const off = -new Date().getTimezoneOffset(), a = Math.abs(off);
+    return `GMT${off >= 0 ? '+' : '-'}${pad(Math.floor(a / 60))}${a % 60 ? ':' + pad(a % 60) : ''}`;
+  };
+  const hourPx = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour')) || 48;
+
+  function parseTime(s) {
+    const m = String(s).trim().replace(/[.\-\s]/g, ':').match(/^(\d{1,2})(?::?(\d{2}))?$/);
+    if (!m) return null;
+    const h = +m[1], mm = m[2] ? +m[2] : 0;
+    if (h === 24 && mm === 0) return 1440;
+    if (h > 23 || mm > 59) return null;
+    return h * 60 + mm;
+  }
+
+  function normUrl(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = 'https://' + s;
+    try {
+      const u = new URL(s);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+      if (!u.hostname.includes('.') && u.hostname !== 'localhost') return null;
+      return u.href;
+    } catch { return null; }
+  }
+  function prettyUrl(u) {
+    try {
+      const x = new URL(u);
+      const s = x.host.replace(/^www\./, '') + (x.pathname !== '/' ? x.pathname : '') + x.search;
+      return s.length > 52 ? s.slice(0, 51) + '…' : s;
+    } catch { return u; }
+  }
+  function confName(u) {
+    try {
+      const h = new URL(u).hostname;
+      if (h === 'meet.google.com') return 'Google Meet';
+      if (h === 'zoom.us' || h.endsWith('.zoom.us')) return 'Zoom';
+      if (h.startsWith('teams.')) return 'Microsoft Teams';
+      if (h.startsWith('telemost.yandex')) return 'Яндекс Телемост';
+      if (h.includes('jitsi') || h === 'meet.jit.si') return 'Jitsi';
+    } catch { /* not a url */ }
+    return null;
+  }
+  function linkify(text) {
+    return esc(text).replace(/https?:\/\/[^\s<]+/g, m => {
+      const trail = (m.match(/[.,;:!?)]+$/) || [''])[0];
+      const url = trail ? m.slice(0, -trail.length) : m;
+      return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${trail}`;
+    });
+  }
+
+  // ============ Участники ============
+  function parsePerson(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    const m = s.match(/^(.*?)\s*<([^>]+)>$/);
+    if (m) return { name: m[1].trim().replace(/^"|"$/g, ''), email: m[2].trim() };
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) || /^@\w{3,}$/.test(s)) return { name: '', email: s }; // email или @username
+    return { name: s, email: '' };
+  }
+  const personLabel = p => p.name || p.email;
+  const samePerson = (a, b) =>
+    (a.email && b.email) ? a.email.toLowerCase() === b.email.toLowerCase()
+      : (!a.email && !b.email && a.name.toLowerCase() === b.name.toLowerCase());
+  function initials(s) {
+    const clean = s.replace(/^@/, '').replace(/[@<].*$/, '').trim();
+    const parts = clean.split(/[\s._-]+/).filter(Boolean);
+    return ((parts[0]?.[0] || '?') + (parts[1]?.[0] || '')).toUpperCase();
+  }
+  function avatar(p, size) {
+    const label = personLabel(p) || '?';
+    return `<span class="avatar" aria-hidden="true" style="--a:${AV_COLORS[hash(label.toLowerCase()) % AV_COLORS.length]};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px">${esc(initials(label))}</span>`;
+  }
+  // С сервером справочники участников и команд приходят готовыми (отдельные таблицы в БД),
+  // в локальном режиме собираются из сохранённых броней.
+  function knownPeople() {
+    if (store.remote) return state.people;
+    const out = [];
+    const add = p => { if (p && personLabel(p) && !out.some(x => samePerson(x, p))) out.push({ name: p.name || '', email: p.email || '' }); };
+    add(me());
+    state.events.forEach(e => { add(e.author); e.participants.forEach(add); });
+    return out;
+  }
+  function knownTeams() {
+    if (store.remote) return state.teams;
+    const out = [];
+    state.events.forEach(e => { if (e.team && !out.some(t => t.toLowerCase() === e.team.toLowerCase())) out.push(e.team); });
+    return out;
+  }
+  const matches = (p, s) => p.name.toLowerCase().includes(s) || p.email.toLowerCase().includes(s);
+
+  // ============ Telegram Mini App ============
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const inTg = !!(tg && tg.initData);
+  function me() {
+    const sp = state.me && state.me.person;
+    if (sp) return { id: sp.id, name: sp.name, email: sp.email };
+    const u = inTg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+    if (!u) return null;
+    return { name: [u.first_name, u.last_name].filter(Boolean).join(' '), email: u.username ? '@' + u.username : '' };
+  }
+  function syncTgBack() {
+    if (!inTg) return;
+    if (layers.length || app.classList.contains('drawer-open')) tg.BackButton.show();
+    else tg.BackButton.hide();
+  }
+
+  // ============ Хранилище ============
+  const colorOf = id => (COLORS.find(c => c.id === id) || COLORS.find(c => c.id === DEFAULT_COLOR)).c;
+  const validEvent = e => e && typeof e.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date)
+    && Number.isFinite(e.start) && Number.isFinite(e.end) && e.end > e.start;
+  const normalizeEvent = e => ({
+    ...e,
+    title: String(e.title || ''),
+    description: String(e.description || ''),
+    links: Array.isArray(e.links) ? e.links.filter(u => normUrl(u)) : [],
+    participants: Array.isArray(e.participants) ? e.participants.filter(p => p && personLabel(p)) : [],
+    author: e.author && personLabel(e.author) ? e.author : null,
+    team: String(e.team || ''),
+    color: COLORS.some(c => c.id === e.color) ? e.color : DEFAULT_COLOR,
+  });
+
+  // С сервером (node server.js) брони общие и приходят вживую.
+  // Если API нет (открыто как статика), всё хранится в localStorage этого браузера.
+  const store = { remote: false };
+
+  async function api(method, url, body) {
+    const headers = {};
+    if (body) headers['Content-Type'] = 'application/json';
+    if (inTg) headers['X-Telegram-Init-Data'] = tg.initData;
+    let r;
+    try { r = await fetch(url, { method, headers, body: body && JSON.stringify(body), cache: 'no-store' }); }
+    catch { throw new Error('Нет связи с сервером'); }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(data.error || `Ошибка сервера (${r.status})`), { status: r.status, data });
+    return data;
+  }
+
+  function upsertLocal(ev) {
+    const i = state.events.findIndex(e => e.id === ev.id);
+    if (i >= 0) state.events[i] = ev; else state.events.push(ev);
+  }
+  // при пересечении на сервере бросает ошибку со status 409 и data.conflict
+  async function putEvent(ev) {
+    if (store.remote) ev = normalizeEvent((await api('PUT', 'api/events/' + encodeURIComponent(ev.id), ev)).event);
+    upsertLocal(ev);
+    if (!store.remote) saveEvents();
+    return ev;
+  }
+  async function removeEvent(id) {
+    if (store.remote) await api('DELETE', 'api/events/' + encodeURIComponent(id)).catch(e => { if (e.status !== 404) throw e; });
+    state.events = state.events.filter(e => e.id !== id);
+    if (!store.remote) saveEvents();
+  }
+
+  // пока открыт попап или редактор, сетку не перерисовываем — иначе пропадёт черновик
+  let staleView = false;
+  function refresh() {
+    if (layers.length) { staleView = true; renderSidebar(); } else render();
+  }
+
+  async function connect() {
+    try {
+      state.me = (await api('GET', 'api/me')).user;
+    } catch (e) {
+      if (e.status !== 401 || !e.data.auth) {
+        state.events = loadEvents(); // сервера нет — работаем локально
+        app.hidden = false;
+        render();
+        return;
+      }
+      // внутри Telegram входим по подписанным данным Mini App, в браузере — через бота
+      if (!inTg) { showLogin(); return; }
+      try { state.me = (await api('POST', 'api/auth/webapp', { initData: tg.initData })).user; }
+      catch { showLogin(); return; }
+    }
+    await startRemote();
+  }
+
+  async function startRemote() {
+    store.remote = true;
+    hideLogin();
+    renderUser();
+    try {
+      await Promise.all([loadRemoteEvents(), loadDirectory()]);
+    } catch (e) { snackbar(e.message); }
+    render();
+    listen();
+    if (state.me && !state.me.nameConfirmed) askName(true);
+    else openLinkedEvent();
+  }
+
+  // ссылка из уведомления бота: ?event=<id> — сразу открываем бронь
+  function openLinkedEvent() {
+    const id = new URLSearchParams(location.search).get('event');
+    if (!id) return;
+    history.replaceState(null, '', location.pathname);
+    const ev = state.events.find(e => e.id === id);
+    if (!ev) { snackbar('Эта бронь уже удалена'); return; }
+    setCursor(parseYmd(ev.date));
+    render();
+    openDetails(id, main.querySelector(`[data-id="${CSS.escape(id)}"]`) || $('#periodTitle'));
+  }
+
+  // При первом входе человек выбирает, как его показывать: как в Telegram или своим именем
+  function askName(first) {
+    const u = state.me, tgName = u.tgName || '';
+    const own = !tgName || (u.name !== tgName);
+    const el = document.createElement('div');
+    el.className = 'name-card';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-labelledby', 'nameT');
+    el.innerHTML = `
+      <h2 id="nameT">Как вас показывать?</h2>
+      <p class="sub">Это имя коллеги увидят в бронях и в списке участников. Поменять его можно в меню профиля.</p>
+      ${tgName ? `<label class="name-opt"><input type="radio" name="nm" value="tg"${own ? '' : ' checked'}>
+        <span><b>Как в Telegram</b><small>${esc(tgName)}</small></span></label>` : ''}
+      <label class="name-opt"><input type="radio" name="nm" value="own"${own ? ' checked' : ''}>
+        <span><b>Другое имя</b><input class="f-input" maxlength="80" placeholder="Например, Анна Смирнова" value="${own ? esc(u.name) : ''}"></span></label>
+      <div class="auth-err" role="alert" hidden></div>
+      <div class="name-actions">
+        ${first ? '' : '<button type="button" class="btn-text" data-act="cancel">Отмена</button>'}
+        <button type="button" class="btn-filled" data-act="save">${first ? 'Продолжить' : 'Сохранить'}</button>
+      </div>`;
+    const L = pushLayer(el, { scrim: true, dismiss: !first });
+    L.wrap.classList.add('center');
+    L.locked = first;
+    const input = $('.f-input', el), err = $('.auth-err', el), btn = $('[data-act=save]', el);
+    const pick = v => { const r = $(`input[value=${v}]`, el); if (r) r.checked = true; };
+    input.addEventListener('focus', () => pick('own'));
+    el.addEventListener('change', e => { if (e.target.value === 'own') input.focus(); });
+    async function save() {
+      const name = $('input[name=nm]:checked', el).value === 'tg' ? tgName : input.value.trim();
+      if (!name) { err.textContent = 'Введите имя'; err.hidden = false; input.focus(); return; }
+      btn.disabled = true;
+      try {
+        state.me = (await api('PUT', 'api/me', { name })).user;
+        L.locked = false;
+        closeLayer(L);
+        renderUser();
+        if (first) openLinkedEvent();
+      } catch (e) { err.textContent = e.message; err.hidden = false; btn.disabled = false; }
+    }
+    el.addEventListener('click', e => {
+      const a = e.target.closest('[data-act]')?.dataset.act;
+      if (a === 'save') save();
+      else if (a === 'cancel') closeLayer(L);
+    });
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
+    (own ? input : btn).focus();
+  }
+  async function loadRemoteEvents() {
+    state.events = (await api('GET', 'api/events')).events.filter(validEvent).map(normalizeEvent);
+  }
+  async function loadDirectory() {
+    const d = await api('GET', 'api/directory');
+    state.people = d.people;
+    state.teams = d.teams.map(t => t.name);
+  }
+
+  // ============ Вход через Telegram-бота ============
+  // Сайт получает одноразовый код, человек открывает бота по ссылке и подтверждает вход кнопкой,
+  // а страница тем временем опрашивает сервер. Сессия хранится в cookie на год.
+  const login = { code: '', timer: 0, refresh: 0 };
+  async function newLoginCode() {
+    const btn = $('#tgLogin');
+    try {
+      const r = await api('POST', 'api/auth/start');
+      login.code = r.code;
+      btn.href = r.url;
+      btn.removeAttribute('aria-disabled');
+      $('#authBot').textContent = '@' + r.bot;
+      clearTimeout(login.refresh);
+      login.refresh = setTimeout(() => { if (!login.timer) newLoginCode(); }, r.ttl - 30000);
+      $('#authErr').hidden = true;
+    } catch (e) {
+      btn.setAttribute('aria-disabled', 'true');
+      $('#authErr').textContent = e.message;
+      $('#authErr').hidden = false;
+    }
+  }
+  function showLogin() {
+    $('#auth').hidden = false;
+    app.hidden = true;
+    newLoginCode();
+  }
+  function hideLogin() {
+    $('#auth').hidden = true;
+    app.hidden = false;
+    clearInterval(login.timer);
+    clearTimeout(login.refresh);
+    login.timer = 0;
+  }
+  async function pollLogin() {
+    if (!login.code) return;
+    try {
+      const r = await fetch('api/auth/poll', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: login.code }),
+      });
+      if (r.status === 202) return;
+      if (r.status === 200) { state.me = (await r.json()).user; await startRemote(); return; }
+      // код устарел — выдаём новый, человек нажмёт кнопку ещё раз
+      clearInterval(login.timer);
+      login.timer = 0;
+      $('#authWait').hidden = true;
+      $('#authErr').textContent = 'Ссылка для входа устарела — нажмите кнопку ещё раз.';
+      $('#authErr').hidden = false;
+      newLoginCode();
+    } catch { /* сеть моргнула — следующая попытка через пару секунд */ }
+  }
+  $('#tgLogin').addEventListener('click', e => {
+    if (!login.code) { e.preventDefault(); return; }
+    $('#authWait').hidden = false;
+    $('#authErr').hidden = true;
+    clearInterval(login.timer);
+    login.timer = setInterval(pollLogin, 2000);
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && login.timer) pollLogin(); });
+
+  async function logout() {
+    try { await api('POST', 'api/auth/logout'); } catch { /* всё равно перезагрузим */ }
+    location.reload();
+  }
+
+  // поток изменений с сервера; при обрыве переподключается и забирает список заново
+  async function listen() {
+    for (let first = true; ; first = false) {
+      try {
+        const headers = inTg ? { 'X-Telegram-Init-Data': tg.initData } : {};
+        const r = await fetch('api/stream', { headers, cache: 'no-store' });
+        if (r.status === 401) { showLogin(); return; }
+        if (!r.ok || !r.body) throw new Error();
+        if (!first) {
+          await Promise.all([loadRemoteEvents(), loadDirectory()]);
+          refresh();
+        }
+        const reader = r.body.getReader(), dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            const data = buf.slice(0, i).split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('\n');
+            buf = buf.slice(i + 2);
+            if (data) onServerMessage(JSON.parse(data));
+          }
+        }
+      } catch { /* переподключимся */ }
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+  function onServerMessage(msg) {
+    if (msg.type === 'put' && validEvent(msg.event)) {
+      const old = state.events.find(e => e.id === msg.event.id);
+      if (old && old.updatedAt === msg.event.updatedAt) return; // своё изменение уже применено
+      upsertLocal(normalizeEvent(msg.event));
+    } else if (msg.type === 'delete') {
+      if (!state.events.some(e => e.id === msg.id)) return;
+      state.events = state.events.filter(e => e.id !== msg.id);
+    } else if (msg.type === 'directory') {
+      clearTimeout(dirTimer);
+      dirTimer = setTimeout(() => loadDirectory().catch(() => {}), 300);
+      return;
+    } else if (msg.type === 'names') {
+      // кто-то сменил имя — оно есть и в бронях, и в справочнике
+      Promise.all([loadRemoteEvents(), loadDirectory()]).then(refresh, () => {});
+      return;
+    } else return;
+    refresh();
+  }
+  let dirTimer = 0;
+
+  function loadEvents() {
+    let raw = null;
+    try { raw = localStorage.getItem(STORE_KEY); } catch { /* storage недоступен */ }
+    if (raw === null) {
+      const seed = seedEvents();
+      saveEvents(seed);
+      return seed;
+    }
+    try {
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.filter(validEvent).map(normalizeEvent) : [];
+    } catch { return []; }
+  }
+  function saveEvents(list = state.events) {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(list)); } catch { /* storage недоступен */ }
+  }
+
+  function seedEvents() {
+    const ws = startOfWeek(today());
+    const P = (name, email) => ({ name, email });
+    const at = (day, from, to, rest) => ({
+      id: uid(), date: ymd(addDays(ws, day)), start: from, end: to,
+      description: '', links: [], participants: [], color: DEFAULT_COLOR, createdAt: Date.now(), ...rest,
+    });
+    return [
+      at(0, 600, 630, {
+        title: 'Планёрка HR-команды', color: 'peacock',
+        participants: [P('Анна Смирнова', 'a.smirnova@company.ru'), P('Дмитрий Ковалёв', 'd.kovalev@company.ru'), P('Мария Ли', 'm.li@company.ru')],
+        description: 'Статус по открытым вакансиям и приоритеты на неделю.',
+      }),
+      at(1, 660, 750, {
+        title: 'Собеседование: Senior .NET разработчик', color: 'grape',
+        links: ['https://meet.google.com/abc-defg-hij'],
+        participants: [P('Анна Смирнова', 'a.smirnova@company.ru'), P('Игорь Петров', 'i.petrov@company.ru')],
+        description: 'Техническое интервью, 90 минут.\nРезюме кандидата — в ATS.',
+      }),
+      at(2, 840, 900, {
+        title: 'Демо продукта для команды', color: 'sage',
+        links: ['https://zoom.us/j/1234567890', 'https://example.com/demo-slides'],
+        participants: [P('Мария Ли', 'm.li@company.ru'), P('Игорь Петров', 'i.petrov@company.ru'), P('Ольга Ким', 'o.kim@company.ru'), P('Дмитрий Ковалёв', 'd.kovalev@company.ru')],
+      }),
+      at(wdi(today()), 900, 960, {
+        title: 'Синк по онбордингу новичков', color: 'tangerine',
+        participants: [P('Ольга Ким', 'o.kim@company.ru'), P('Анна Смирнова', 'a.smirnova@company.ru')],
+        description: 'Чек-лист первого дня и доступы.',
+      }),
+      at(4, 1020, 1080, { title: 'Ретроспектива спринта', color: 'lavender' }),
+    ];
+  }
+
+  // ============ Состояние ============
+  const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; } })();
+  const savePrefs = () => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* storage недоступен */ } };
+  const mq = matchMedia('(max-width: 767px)');
+  const isMobile = () => mq.matches;
+
+  const app = $('#app');
+  const main = $('#main');
+  const state = {
+    view: VIEWS[prefs.view] ? prefs.view : (isMobile() ? 'day' : 'week'),
+    cursor: today(),
+    miniMonth: null,
+    events: [],
+    tgScroll: null,
+    me: null,     // вошедший пользователь (с сервером)
+    people: [],   // справочник участников
+    teams: [],    // справочник команд
+  };
+  let pendingAnim = 0;
+
+  const eventsOn = key => state.events.filter(e => e.date === key);
+  const isPast = e => { const t = ymd(new Date()); return e.date < t || (e.date === t && e.end <= nowMin()); };
+  const findConflict = f => state.events.find(e => e.id !== f.id && e.date === f.date && e.start < f.end && f.start < e.end);
+
+  function findFreeSlot(date, dur, from, excludeId) {
+    const evs = state.events.filter(e => e.date === date && e.id !== excludeId).sort((a, b) => a.start - b.start);
+    let t = from;
+    if (date === ymd(new Date())) t = Math.max(t, ceilTo(nowMin(), STEP));
+    for (const e of evs) {
+      if (e.end <= t) continue;
+      if (e.start >= t + dur) break;
+      t = Math.max(t, e.end);
+    }
+    return t + dur <= 1440 ? { start: t, end: t + dur } : null;
+  }
+
+  function defaultDraft(d) {
+    const date = d < today() ? today() : d;
+    const key = ymd(date);
+    const start = key === ymd(new Date()) ? ceilTo(nowMin() + 1, 30) : 600;
+    const slot = findFreeSlot(key, 60, start, null) || findFreeSlot(key, 30, start, null)
+      || { start: Math.min(start, 1380), end: Math.min(start, 1380) + 60 };
+    return { date: key, ...slot };
+  }
+
+  function setCursor(d) {
+    state.cursor = d;
+    state.miniMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+  }
+  function setView(v) {
+    state.view = v;
+    prefs.view = v;
+    savePrefs();
+    render();
+  }
+  function navigate(dir) {
+    const c = state.cursor;
+    const d = state.view === 'day' ? addDays(c, dir)
+      : state.view === 'month' ? new Date(c.getFullYear(), c.getMonth() + dir, 1)
+        : addDays(c, 7 * dir);
+    pendingAnim = dir;
+    setCursor(d);
+    render();
+  }
+
+  // ============ Слои (попапы, меню, диалоги) ============
+  const layers = [];
+  function pushLayer(el, { scrim = false, dismiss = true, onClose } = {}) {
+    const wrap = document.createElement('div');
+    wrap.className = 'layer' + (scrim ? ' has-scrim' : '');
+    wrap.style.zIndex = 100 + layers.length;
+    wrap.appendChild(el);
+    const L = { wrap, el, onClose };
+    if (dismiss) wrap.addEventListener('pointerdown', e => { if (e.target === wrap) closeLayer(L); });
+    document.body.appendChild(wrap);
+    layers.push(L);
+    syncTgBack();
+    return L;
+  }
+  function closeLayer(L) {
+    const i = layers.indexOf(L);
+    if (i < 0) return;
+    layers.splice(i).reverse().forEach(x => {
+      // боковая панель редактора уезжает обратно вправо
+      if (x.el.classList.contains('dlg') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        x.wrap.classList.add('closing');
+        setTimeout(() => x.wrap.remove(), 200);
+      } else x.wrap.remove();
+      if (x.onClose) x.onClose();
+    });
+    syncTgBack();
+    if (!layers.length && staleView) { staleView = false; render(); }
+  }
+  function closeTop() {
+    if (layers.length) { const top = layers[layers.length - 1]; if (!top.locked) closeLayer(top); }
+    else if (app.classList.contains('drawer-open')) setDrawer(false);
+  }
+
+  function placeBelow(el, r) {
+    const vw = innerWidth, vh = innerHeight, w = el.offsetWidth, h = el.offsetHeight;
+    let top = r.bottom + 4;
+    if (top + h > vh - 8) top = r.top - h - 4 >= 8 ? r.top - h - 4 : Math.max(8, vh - h - 8);
+    el.style.left = clamp(r.left, 8, vw - w - 8) + 'px';
+    el.style.top = top + 'px';
+  }
+  function placeBeside(el, r) {
+    const vw = innerWidth, vh = innerHeight, w = el.offsetWidth, h = el.offsetHeight, gap = 8;
+    let left = r.right + gap;
+    if (left + w > vw - 8) left = r.left - w - gap;
+    if (left < 8) left = (vw - w) / 2;
+    el.style.left = left + 'px';
+    el.style.top = clamp(r.top, 8, Math.max(8, vh - h - 8)) + 'px';
+  }
+
+  function openMenu(anchor, items, onPick, { selected, className = '', onClose } = {}) {
+    const el = document.createElement('div');
+    el.className = 'menu ' + className;
+    el.setAttribute('role', 'listbox');
+    el.innerHTML = items.map((it, i) =>
+      `<button type="button" class="menu-item${it.value === selected ? ' sel' : ''}" data-i="${i}" role="option" aria-selected="${it.value === selected}"><span>${esc(it.label)}</span>${it.hint ? `<small>${esc(it.hint)}</small>` : ''}</button>`).join('');
+    const L = pushLayer(el, { onClose });
+    el.addEventListener('mousedown', e => e.preventDefault());
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-i]');
+      if (!b) return;
+      closeLayer(L);
+      onPick(items[+b.dataset.i].value);
+    });
+    placeBelow(el, anchor.getBoundingClientRect());
+    // прокрутить к выбранному (или ближайшему) пункту
+    let idx = items.findIndex(it => it.value === selected);
+    if (idx < 0 && typeof selected === 'number') idx = items.findIndex(it => it.value > selected);
+    const target = el.children[Math.max(idx, 0)];
+    if (target) el.scrollTop = target.offsetTop - el.clientHeight / 2 + target.offsetHeight / 2;
+    return L;
+  }
+
+  function miniCalHTML(month, selected, { dots = false } = {}) {
+    const start = startOfWeek(month);
+    const tKey = ymd(today()), sKey = selected ? ymd(selected) : '';
+    const busy = dots ? new Set(state.events.map(e => e.date)) : null;
+    let html = `<div class="mini-h"><span>${MONTHS[month.getMonth()]} ${month.getFullYear()}</span><span>
+      <button class="icon-btn sm" type="button" data-mnav="-1" aria-label="Предыдущий месяц">${icon('left', 20)}</button>
+      <button class="icon-btn sm" type="button" data-mnav="1" aria-label="Следующий месяц">${icon('right', 20)}</button></span></div>
+      <div class="mini-grid">${WD_LETTER.map(w => `<span class="mini-wd">${w}</span>`).join('')}`;
+    for (let i = 0; i < 42; i++) {
+      const d = addDays(start, i), key = ymd(d);
+      const cls = ['mini-d'];
+      if (d.getMonth() !== month.getMonth()) cls.push('other');
+      if (key === tKey) cls.push('today'); else if (key === sKey) cls.push('sel');
+      if (busy && busy.has(key)) cls.push('has');
+      html += `<button type="button" class="${cls.join(' ')}" data-day="${key}" aria-label="${d.getDate()} ${MONTHS_GEN[d.getMonth()]}">${d.getDate()}</button>`;
+    }
+    return html + '</div>';
+  }
+
+  function openDatePicker(anchor, selected, onPick) {
+    const el = document.createElement('div');
+    el.className = 'menu menu-cal';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Выбор даты');
+    let month = new Date(selected.getFullYear(), selected.getMonth(), 1);
+    const draw = () => { el.innerHTML = miniCalHTML(month, selected, { dots: true }); };
+    draw();
+    const L = pushLayer(el);
+    el.addEventListener('mousedown', e => e.preventDefault());
+    el.addEventListener('click', e => {
+      const nav = e.target.closest('[data-mnav]');
+      if (nav) { month = new Date(month.getFullYear(), month.getMonth() + Number(nav.dataset.mnav), 1); draw(); return; }
+      const day = e.target.closest('[data-day]');
+      if (day) { closeLayer(L); onPick(parseYmd(day.dataset.day)); }
+    });
+    placeBelow(el, anchor.getBoundingClientRect());
+  }
+
+  // ============ Snackbar ============
+  let snackTimer = 0;
+  function snackbar(msg, action, fn) {
+    const s = $('#snackbar');
+    s.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action)}</button>` : ''}`;
+    const hide = () => s.classList.remove('show');
+    if (action) s.querySelector('button').onclick = () => { hide(); fn(); };
+    s.classList.add('show');
+    clearTimeout(snackTimer);
+    snackTimer = setTimeout(hide, action ? 6000 : 3000);
+  }
+
+  // ============ Рендер: шапка и сайдбар ============
+  function periodTitle() {
+    const c = state.cursor, y = c.getFullYear(), m = c.getMonth();
+    if (state.view === 'day') return `${c.getDate()} ${MONTHS_GEN[m]} ${y} г.`;
+    if (state.view === 'week') {
+      const s = startOfWeek(c), e = addDays(s, 6);
+      if (s.getMonth() === e.getMonth()) return `${MONTHS[s.getMonth()]} ${s.getFullYear()}`;
+      if (s.getFullYear() === e.getFullYear()) return `${cap(MONTHS_SHORT[s.getMonth()])} – ${MONTHS_SHORT[e.getMonth()]} ${e.getFullYear()}`;
+      return `${cap(MONTHS_SHORT[s.getMonth()])} ${s.getFullYear()} – ${cap(MONTHS_SHORT[e.getMonth()])} ${e.getFullYear()}`;
+    }
+    return `${MONTHS[m]} ${y}`;
+  }
+  function shortTitle() {
+    const c = state.cursor;
+    return MONTHS[c.getMonth()] + (c.getFullYear() !== new Date().getFullYear() ? ` ${c.getFullYear()}` : '');
+  }
+
+  function renderTopbar() {
+    $('#periodTitle').innerHTML = `<span class="hide-m">${esc(periodTitle())}</span><span class="hide-d">${esc(shortTitle())}</span><span class="hide-d">${icon('caret', 20)}</span>`;
+    $('#viewBtnLabel').textContent = VIEWS[state.view].label;
+    $$('.logo-num').forEach(t => { t.textContent = new Date().getDate(); });
+  }
+
+  function renderUser() {
+    const b = $('#userBtn'), u = state.me;
+    b.hidden = !u;
+    if (!u) return;
+    b.innerHTML = avatar({ name: u.name, email: u.username }, 32);
+    b.title = u.name;
+  }
+  function openUserMenu() {
+    const u = state.me;
+    if (!u) return;
+    const el = document.createElement('div');
+    el.className = 'pop user-pop';
+    el.innerHTML = `
+      <div class="user-head">${avatar({ name: u.name, email: u.username }, 48)}
+        <div style="min-width:0"><div class="user-n">${esc(u.name)}</div>${u.username ? `<div class="pp-e">@${esc(u.username)}</div>` : ''}
+        ${u.team ? `<div class="pp-e">Команда: ${esc(u.team)}</div>` : ''}</div></div>
+      <button type="button" class="menu-item" data-act="name">${icon('edit', 20)}<span>Изменить имя</span><span class="spacer"></span></button>
+      ${inTg ? '' : `<button type="button" class="menu-item" data-act="logout">${icon('logout', 20)}<span>Выйти</span><span class="spacer"></span></button>`}`;
+    const L = pushLayer(el);
+    el.addEventListener('click', e => {
+      const a = e.target.closest('[data-act]')?.dataset.act;
+      if (a) closeLayer(L);
+      if (a === 'logout') logout();
+      else if (a === 'name') askName(false);
+    });
+    const r = $('#userBtn').getBoundingClientRect();
+    el.style.top = r.bottom + 8 + 'px';
+    el.style.right = innerWidth - r.right + 'px';
+  }
+
+  function renderSidebar() {
+    if (!state.miniMonth) state.miniMonth = new Date(state.cursor.getFullYear(), state.cursor.getMonth(), 1);
+    $('#miniCal').innerHTML = miniCalHTML(state.miniMonth, state.cursor, { dots: true });
+    $$('.views-nav [data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
+    renderRoom();
+  }
+
+  function renderRoom() {
+    const key = ymd(new Date()), m = nowMin();
+    const evs = eventsOn(key).sort((a, b) => a.start - b.start);
+    const cur = evs.find(e => e.start <= m && m < e.end);
+    const head = `<div class="room-h">${icon('room', 18)}${esc(ROOM_NAME)}</div>`;
+    let html;
+    if (cur) {
+      let until = cur.end;
+      for (const e of evs) if (e.start <= until && e.end > until) until = e.end;
+      html = `<div class="room busy">${head}<div class="room-s"><span class="pulse"></span>Занят до ${fmtT(until)}</div>
+        <button type="button" class="room-sub" data-id="${cur.id}">${esc(cur.title)}</button></div>`;
+    } else {
+      const next = evs.find(e => e.start > m);
+      html = `<div class="room free">${head}<div class="room-s"><span class="pulse"></span>${next ? `Свободен до ${fmtT(next.start)}` : 'Свободен до конца дня'}</div>
+        ${next ? `<button type="button" class="room-sub" data-id="${next.id}">Далее: ${esc(next.title)}</button>` : ''}</div>`;
+    }
+    $('#roomStatus').innerHTML = html;
+  }
+
+  // ============ Рендер: день / неделя ============
+  function layoutDay(evs) {
+    const sorted = [...evs].sort((a, b) => a.start - b.start || b.end - a.end);
+    const out = [];
+    let cluster = [], colsEnd = [], clusterEnd = -1;
+    const flush = () => { cluster.forEach(x => { x.n = colsEnd.length; }); out.push(...cluster); cluster = []; colsEnd = []; };
+    for (const e of sorted) {
+      if (cluster.length && e.start >= clusterEnd) { flush(); clusterEnd = -1; }
+      let col = colsEnd.findIndex(end => end <= e.start);
+      if (col < 0) { col = colsEnd.length; colsEnd.push(e.end); } else colsEnd[col] = e.end;
+      cluster.push({ e, col });
+      clusterEnd = Math.max(clusterEnd, e.end);
+    }
+    if (cluster.length) flush();
+    return out;
+  }
+
+  function eventBlock({ e, col, n }, H) {
+    const dur = e.end - e.start;
+    const top = e.start / 60 * H, hgt = Math.max(dur / 60 * H - 2, 14);
+    const short = dur < 45;
+    const title = esc(e.title) || '(Без названия)';
+    const time = `${fmtT(e.start)} – ${fmtT(e.end)}`;
+    const body = short
+      ? `<div class="ev-title">${title}<span class="ev-time">, ${fmtT(e.start)}</span></div>`
+      : `<div class="ev-title">${title}</div><div class="ev-time">${time}</div>${(e.team || e.participants.length) && hgt > 70
+        ? `<div class="ev-meta">${e.team ? `<span class="ev-team">${esc(e.team)}</span>` : ''}${e.participants.length ? `${icon('people', 14)}${e.participants.length}` : ''}</div>` : ''}`;
+    const cls = short ? ' ev-short' : dur < 75 ? ' ev-mid' : '';
+    return `<div class="ev${cls}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0"
+      aria-label="${esc(e.title)}, ${time}"
+      style="top:${top}px;height:${hgt}px;left:calc(${col / n * 100}% + 1px);width:calc(${100 / n}% - var(--ev-gap));--ev:${colorOf(e.color)}">${body}</div>`;
+  }
+
+  function renderTimeGrid(days) {
+    const H = hourPx();
+    const tKey = ymd(today()), nm = nowMin();
+    let head = `<div class="tg-head"><div class="tg-tz">${tzLabel()}</div>`;
+    let cols = '';
+    for (const d of days) {
+      const key = ymd(d), isT = key === tKey;
+      head += `<div class="tg-dh${isT ? ' is-today' : ''}"><span class="tg-wd">${WD_SHORT[wdi(d)]}</span>
+        <button type="button" class="tg-dn" data-goto="${key}" aria-label="${fmtDateLong(d)}">${d.getDate()}</button></div>`;
+      cols += `<div class="tg-col" data-date="${key}">${layoutDay(eventsOn(key)).map(x => eventBlock(x, H)).join('')}${isT ? `<div class="now-line" style="top:${nm / 60 * H}px"></div>` : ''}</div>`;
+    }
+    head += '</div>';
+    let times = '<div class="tg-times">';
+    for (let i = 1; i < 24; i++) times += `<span style="top:${i * H}px">${pad(i)}:00</span>`;
+    times += '</div>';
+    main.innerHTML = `<div class="tg${days.length === 1 ? ' tg-single' : ''}" style="--cols:${days.length}">
+      <div class="tg-scroll">${head}<div class="tg-body">${times}${cols}</div></div></div>`;
+    const sc = $('.tg-scroll', main);
+    if (state.tgScroll == null) {
+      const h = nm / 60;
+      state.tgScroll = Math.max(0, (h < 9.5 ? 7.5 : Math.min(h - 2, 14)) * H);
+    }
+    sc.scrollTop = state.tgScroll;
+    sc.addEventListener('scroll', () => { state.tgScroll = sc.scrollTop; }, { passive: true });
+  }
+
+  // ============ Рендер: месяц ============
+  function renderMonth() {
+    const c = state.cursor, first = new Date(c.getFullYear(), c.getMonth(), 1);
+    const start = startOfWeek(first);
+    const weeks = Math.ceil((wdi(first) + new Date(c.getFullYear(), c.getMonth() + 1, 0).getDate()) / 7);
+    const tKey = ymd(today());
+    let html = `<div class="mv"><div class="mv-head">${WD_SHORT.map(w => `<div>${w}</div>`).join('')}</div><div class="mv-grid" style="--weeks:${weeks}">`;
+    for (let i = 0; i < weeks * 7; i++) {
+      const d = addDays(start, i), key = ymd(d);
+      const evs = eventsOn(key).sort((a, b) => a.start - b.start);
+      const label = d.getDate() === 1 ? `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}` : d.getDate();
+      html += `<div class="mc${d.getMonth() !== c.getMonth() ? ' is-other' : ''}" data-date="${key}">
+        <button type="button" class="mc-dn${key === tKey ? ' is-today' : ''}" data-goto="${key}" aria-label="${fmtDateLong(d)}">${label}</button>
+        <div class="mc-evs">${evs.map(e => `<div class="chip${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" style="--ev:${colorOf(e.color)}"><span class="dot"></span><span class="chip-t">${fmtT(e.start)}</span><span class="chip-title">${esc(e.title) || '(Без названия)'}</span></div>`).join('')}</div></div>`;
+    }
+    main.innerHTML = html + '</div></div>';
+    fitMonth();
+  }
+
+  // Прячет события, которые не влезают в ячейку, и показывает «Ещё N»
+  function fitMonth() {
+    $$('.mc', main).forEach(cell => {
+      const box = $('.mc-evs', cell);
+      const chips = $$('.chip', box);
+      $('.mc-more', box)?.remove();
+      chips.forEach(ch => { ch.hidden = false; });
+      if (box.scrollHeight <= box.clientHeight + 1) return;
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'mc-more';
+      more.dataset.goto = cell.dataset.date;
+      box.appendChild(more);
+      let hidden = 0;
+      for (let i = chips.length - 1; i >= 0; i--) {
+        chips[i].hidden = true;
+        hidden++;
+        more.textContent = `Ещё ${hidden}`;
+        if (box.scrollHeight <= box.clientHeight + 1) break;
+      }
+    });
+  }
+
+  // ============ Рендер: расписание ============
+  function renderSchedule() {
+    const from = ymd(state.cursor), to = ymd(addDays(state.cursor, 180));
+    const evs = state.events.filter(e => e.date >= from && e.date <= to)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+    if (!evs.length) {
+      main.innerHTML = `<div class="sv"><div class="empty">
+        <svg viewBox="0 0 120 96" width="120" height="96" aria-hidden="true"><rect x="14" y="14" width="92" height="74" rx="10" fill="var(--sel)"/><rect x="14" y="14" width="92" height="20" rx="10" fill="var(--primary)"/><rect x="14" y="26" width="92" height="8" fill="var(--primary)"/><circle cx="40" cy="58" r="6" fill="var(--primary)" opacity=".5"/><circle cx="60" cy="58" r="6" fill="var(--primary)" opacity=".5"/><circle cx="80" cy="58" r="6" fill="var(--primary)" opacity=".5"/></svg>
+        <div class="empty-t">Ничего не запланировано</div>
+        <div class="empty-s">Начиная с ${state.cursor.getDate()} ${MONTHS_GEN[state.cursor.getMonth()]} зал полностью свободен.</div>
+        <button type="button" class="btn-filled" data-act="create">${icon('add', 18)}Забронировать</button></div></div>`;
+      return;
+    }
+    const tKey = ymd(today());
+    const byDay = new Map();
+    evs.forEach(e => { if (!byDay.has(e.date)) byDay.set(e.date, []); byDay.get(e.date).push(e); });
+    let html = '<div class="sv">', lastMonth = '';
+    for (const [key, list] of byDay) {
+      const d = parseYmd(key), mk = key.slice(0, 7);
+      if (mk !== lastMonth) { html += `<div class="sv-month">${MONTHS[d.getMonth()]} ${d.getFullYear()}</div>`; lastMonth = mk; }
+      html += `<div class="sc-day${key === tKey ? ' is-today' : ''}">
+        <button type="button" class="sc-date" data-goto="${key}" aria-label="${fmtDateLong(d)}"><span class="sc-dn">${d.getDate()}</span><span class="sc-wd">${MONTHS_SHORT[d.getMonth()]}, ${WD_SHORT[wdi(d)]}</span></button>
+        <div class="sc-list">${list.map(e => {
+          const pp = e.participants;
+          const people = pp.length ? `<span class="sc-people" title="${pp.length} ${plural(pp.length, 'участник', 'участника', 'участников')}">${pp.slice(0, 3).map(p => avatar(p, 24)).join('')}${pp.length > 3 ? `<span class="more">+${pp.length - 3}</span>` : ''}</span>` : '';
+          return `<div class="sc-ev${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" style="--ev:${colorOf(e.color)}">
+            <span class="dot"></span><span class="sc-time">${fmtT(e.start)} – ${fmtT(e.end)}</span>
+            <span class="sc-title">${esc(e.title) || '(Без названия)'}</span>${people}</div>`;
+        }).join('')}</div></div>`;
+    }
+    main.innerHTML = html + '</div>';
+  }
+
+  function renderMain() {
+    if (state.view === 'month') renderMonth();
+    else if (state.view === 'schedule') renderSchedule();
+    else if (state.view === 'day') renderTimeGrid([state.cursor]);
+    else renderTimeGrid(Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(state.cursor), i)));
+    if (pendingAnim) {
+      main.firstElementChild?.classList.add(pendingAnim > 0 ? 'anim-next' : 'anim-prev');
+      pendingAnim = 0;
+    }
+  }
+
+  function render() {
+    renderTopbar();
+    renderSidebar();
+    renderMain();
+  }
+
+  // ============ Карточка брони ============
+  function openDetails(id, anchor) {
+    const ev = state.events.find(x => x.id === id);
+    if (!ev) return;
+    const mobile = isMobile();
+    const d = parseYmd(ev.date);
+    const conf = ev.links.map(u => ({ u, name: confName(u) })).find(x => x.name);
+    const n = ev.participants.length;
+    const el = document.createElement('div');
+    el.className = mobile ? 'sheet' : 'pop';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', ev.title || 'Бронь');
+    el.innerHTML = `
+      <div class="pop-actions">
+        <button type="button" class="icon-btn" data-act="edit" aria-label="Изменить" title="Изменить">${icon('edit', 20)}</button>
+        <button type="button" class="icon-btn" data-act="delete" aria-label="Удалить" title="Удалить">${icon('delete', 20)}</button>
+        <button type="button" class="icon-btn" data-act="close" aria-label="Закрыть" title="Закрыть">${icon('close', 20)}</button>
+      </div>
+      <div class="pop-row"><span class="sq" style="--ev:${colorOf(ev.color)}"></span><div class="pop-main">
+        <h2>${esc(ev.title) || '(Без названия)'}</h2>
+        <div class="sub">${fmtDateLong(d)} · ${fmtT(ev.start)} – ${fmtT(ev.end)}</div></div></div>
+      <div class="pop-row">${icon('room', 20)}<div class="pop-main">${esc(ROOM_NAME)}</div></div>
+      ${ev.author ? `<div class="pop-row">${icon('person', 20)}<div class="pop-main"><div class="pp-k">Автор</div>
+        <div class="pp-inline">${avatar(ev.author, 24)}<span class="pp-n">${esc(personLabel(ev.author))}</span></div></div></div>` : ''}
+      ${ev.team ? `<div class="pop-row">${icon('team', 20)}<div class="pop-main"><div class="pp-k">Команда</div><div>${esc(ev.team)}</div></div></div>` : ''}
+      ${ev.createdBy && ev.createdBy.name && (!ev.author || ev.author.name !== ev.createdBy.name)
+        ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main pp-e">Забронировал(а): ${esc(ev.createdBy.name)}</div></div>` : ''}
+      ${conf ? `<div class="pop-row"><span class="ic-sp"></span><a class="join-btn" href="${esc(conf.u)}" target="_blank" rel="noopener noreferrer">${icon('video', 18)}Подключиться: ${esc(conf.name)}</a></div>` : ''}
+      ${ev.links.length ? `<div class="pop-row">${icon('link', 20)}<div class="pop-main links">${ev.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(u))}</a>`).join('')}</div></div>` : ''}
+      ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}</div>
+        <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div></li>`).join('')}</ul></div></div>` : ''}
+      ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}`;
+    const L = pushLayer(el, { scrim: mobile });
+    if (!mobile) placeBeside(el, anchor.getBoundingClientRect());
+    el.addEventListener('click', e => {
+      const a = e.target.closest('[data-act]')?.dataset.act;
+      if (a === 'close') closeLayer(L);
+      else if (a === 'edit') { closeLayer(L); openEditor(ev); }
+      else if (a === 'delete') { closeLayer(L); deleteEvent(ev.id); }
+    });
+  }
+
+  async function deleteEvent(id) {
+    const removed = state.events.find(e => e.id === id);
+    if (!removed) return;
+    try { await removeEvent(id); } catch (e) { snackbar(e.message); return; }
+    render();
+    snackbar('Бронь удалена', 'Отменить', async () => {
+      const busy = 'Не удалось восстановить: время уже занято';
+      if (findConflict(removed)) { snackbar(busy); return; }
+      try { await putEvent(removed); render(); } catch (e) { snackbar(e.status === 409 ? busy : e.message); }
+    });
+  }
+
+  // ============ Редактор брони ============
+  function makeGhost(col) {
+    const g = document.createElement('div');
+    g.className = 'ghost';
+    col.appendChild(g);
+    return g;
+  }
+  function paintGhost(g, start, end, title) {
+    const H = hourPx();
+    g.style.top = start / 60 * H + 'px';
+    g.style.height = Math.max((end - start) / 60 * H - 2, 14) + 'px';
+    g.innerHTML = `<div class="ev-title">${esc(title) || '(Без названия)'}</div><div class="ev-time">${fmtT(start)} – ${fmtT(end)}</div>`;
+  }
+
+  function openCreate() {
+    openEditor(defaultDraft(state.cursor));
+  }
+
+  // Выпадающие подсказки под полем ввода: стрелки, Enter/Tab — выбрать, Esc — закрыть
+  function suggester(input, list, { items, render, pick, onFocus = false }) {
+    let cur = [], idx = -1;
+    const hide = () => { list.hidden = true; cur = []; idx = -1; };
+    const paint = () => $$('li', list).forEach((li, i) => li.classList.toggle('active', i === idx));
+    function show() {
+      const s = input.value.trim().toLowerCase();
+      if (!s && !onFocus) { hide(); return; }
+      cur = items(s).slice(0, 6);
+      if (!cur.length) { hide(); return; }
+      idx = s ? 0 : -1;
+      list.innerHTML = cur.map((x, i) => `<li role="option" data-si="${i}">${render(x)}</li>`).join('');
+      paint();
+      list.hidden = false;
+    }
+    list.addEventListener('mousedown', e => e.preventDefault());
+    list.addEventListener('click', e => {
+      const li = e.target.closest('[data-si]');
+      if (li) { const x = cur[+li.dataset.si]; hide(); pick(x); }
+    });
+    input.addEventListener('input', show);
+    if (onFocus) input.addEventListener('focus', show);
+    input.addEventListener('blur', hide);
+    return {
+      // true — клавишу обработали подсказки
+      key(e) {
+        if (list.hidden) return false;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + cur.length) % cur.length;
+          paint();
+          return true;
+        }
+        if (e.key === 'Escape') { e.stopPropagation(); hide(); return true; }
+        if ((e.key === 'Enter' || e.key === 'Tab') && idx >= 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          const x = cur[idx];
+          hide();
+          pick(x);
+          return true;
+        }
+        return false;
+      },
+    };
+  }
+  const personItem = p => `${avatar(p, 28)}<div><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}${p.team ? ' · ' + esc(p.team) : ''}</div>` : ''}</div>`;
+
+  function openEditor(src, ghost) {
+    const isNew = !src.id;
+    const self = me();
+    const f = {
+      id: src.id || null,
+      title: src.title || '',
+      date: src.date, start: src.start, end: src.end,
+      description: src.description || '',
+      links: [...(src.links || [])],
+      participants: (src.participants || (isNew && self ? [self] : [])).map(p => ({ ...p })),
+      author: src.author ? { ...src.author } : (isNew && self ? self : null),
+      team: src.team || (isNew && state.me ? state.me.team || '' : ''),
+      color: src.color || DEFAULT_COLOR,
+    };
+
+    const el = document.createElement('div');
+    el.className = 'dlg';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', isNew ? 'Новая бронь' : 'Изменение брони');
+    el.innerHTML = `
+      <div class="dlg-bar">
+        <button type="button" class="icon-btn" data-act="cancel" aria-label="Закрыть" title="Закрыть">${icon('close')}</button>
+        <div class="dlg-bar-title">${isNew ? 'Новая бронь' : 'Изменить бронь'}<span class="hide-m"> · ${esc(ROOM_NAME)}</span></div>
+        <button type="button" class="btn-filled hide-d" data-act="save">Сохранить</button>
+      </div>
+      <div class="dlg-body">
+        <div class="f-row"><span></span><input class="f-title" type="text" placeholder="Тема встречи" maxlength="200" autocomplete="off" enterkeyhint="done" aria-label="Тема встречи"></div>
+        <div class="f-row">${icon('time')}<div class="f-when">
+          <button type="button" class="f-chip f-date" data-pick="date" aria-label="Дата"></button>
+          <div class="f-times">
+            <input class="f-chip f-time" data-pick="start" aria-label="Начало" autocomplete="off" inputmode="numeric">
+            <span>–</span>
+            <input class="f-chip f-time" data-pick="end" aria-label="Окончание" autocomplete="off" inputmode="numeric">
+            <span class="f-dur"></span>
+          </div></div></div>
+        <div class="f-error" role="alert" hidden></div>
+        <div class="f-row">${icon('person')}<div class="f-field">
+          <label class="f-label" for="fAuthor">Автор</label>
+          <div class="f-person"><span class="f-person-av"></span><input id="fAuthor" class="f-input a-input" type="text" placeholder="Кто проводит встречу" autocomplete="off" maxlength="200"></div>
+          <ul class="sugg a-sugg" role="listbox" hidden></ul>
+        </div></div>
+        <div class="f-row">${icon('team')}<div class="f-field">
+          <label class="f-label" for="fTeam">Команда</label>
+          <input id="fTeam" class="f-input t-input" type="text" placeholder="Например, HR или Backend" autocomplete="off" maxlength="80">
+          <ul class="sugg t-sugg" role="listbox" hidden></ul>
+        </div></div>
+        <div class="f-row">${icon('people')}<div class="f-field">
+          <div class="f-label">Участники</div>
+          <div class="chips-input"><input class="p-input" type="text" placeholder="Добавьте участников" autocomplete="off" enterkeyhint="enter" aria-label="Участники"></div>
+          <ul class="sugg p-sugg" role="listbox" hidden></ul>
+          <div class="f-hint">Имя или email. Enter или запятая — добавить</div>
+        </div></div>
+        <div class="f-row">${icon('link')}<div class="f-field">
+          <div class="links-edit"></div>
+          <button type="button" class="btn-text btn-add" data-act="add-link">${icon('add', 18)}Добавить ссылку</button>
+        </div></div>
+        <div class="f-row">${icon('notes')}<textarea class="f-desc" placeholder="Добавьте описание" rows="3" aria-label="Описание"></textarea></div>
+        <div class="f-row">${icon('palette')}<div class="colors" role="radiogroup" aria-label="Цвет"></div></div>
+      </div>
+      <div class="dlg-foot hide-m">
+        ${isNew ? '' : '<button type="button" class="btn-text danger" data-act="delete">Удалить</button><span class="spacer"></span>'}
+        <button type="button" class="btn-text" data-act="cancel">Отмена</button>
+        <button type="button" class="btn-filled" data-act="save">Сохранить</button>
+      </div>`;
+
+    const L = pushLayer(el, { scrim: true, dismiss: false, onClose: () => ghost && ghost.remove() });
+    const q = s => $(s, el);
+    const titleIn = q('.f-title'), dateBtn = q('[data-pick=date]');
+    const startIn = q('[data-pick=start]'), endIn = q('[data-pick=end]'), durEl = q('.f-dur');
+    const errEl = q('.f-error'), chipsBox = q('.chips-input'), pIn = q('.p-input'), sugg = q('.p-sugg');
+    const aIn = q('.a-input'), aAv = q('.f-person-av'), tIn = q('.t-input');
+    const linksBox = q('.links-edit'), descIn = q('.f-desc'), colorsBox = q('.colors');
+    titleIn.value = f.title;
+    descIn.value = f.description;
+
+    // --- дата и время ---
+    function showErr(msg) {
+      errEl._key = '';
+      errEl.innerHTML = `${icon('warn', 18)}<div>${esc(msg)}</div>`;
+      errEl.hidden = false;
+    }
+    function checkConflict() {
+      const c = findConflict(f);
+      if (!c) { errEl.hidden = true; errEl._key = ''; return null; }
+      // не перерисовываем тот же текст — иначе теряется клик по кнопке внутри
+      const key = `${c.id}|${f.date}|${f.start}|${f.end}`;
+      if (errEl._key === key && !errEl.hidden) return c;
+      errEl._key = key;
+      const slot = findFreeSlot(f.date, f.end - f.start, f.start, f.id);
+      errEl._slot = slot;
+      errEl.innerHTML = `${icon('warn', 18)}<div>Зал уже занят: <b>${esc(c.title) || '(Без названия)'}</b>, ${fmtT(c.start)} – ${fmtT(c.end)}.
+        ${slot ? `<button type="button" class="btn-link" data-act="use-slot">Ближайшее свободное время: ${fmtT(slot.start)} – ${fmtT(slot.end)}</button>` : 'В этот день подходящего свободного окна нет.'}</div>`;
+      errEl.hidden = false;
+      return c;
+    }
+    function syncGhost() {
+      if (!ghost) return;
+      const same = ghost.parentElement && ghost.parentElement.dataset.date === f.date;
+      ghost.hidden = !same;
+      if (same) paintGhost(ghost, f.start, f.end, titleIn.value.trim());
+    }
+    function syncWhen() {
+      dateBtn.textContent = fmtDateLong(parseYmd(f.date));
+      startIn.value = fmtT(f.start);
+      endIn.value = f.end === 1440 ? '24:00' : fmtT(f.end);
+      durEl.textContent = fmtDur(f.end - f.start);
+      checkConflict();
+      syncGhost();
+    }
+    function setTime(which, v) {
+      if (which === 'start') {
+        const dur = f.end - f.start;
+        f.start = clamp(v, 0, 1440 - STEP);
+        f.end = Math.min(1440, f.start + dur);
+      } else if (v > f.start) {
+        f.end = Math.min(v, 1440);
+      }
+      syncWhen();
+    }
+    function commitTyped(inp) {
+      const which = inp.dataset.pick;
+      const v = parseTime(inp.value);
+      if (v === (which === 'start' ? f.start : f.end)) return;
+      if (v == null || (which === 'end' && v <= f.start)) { syncWhen(); return; }
+      setTime(which, v);
+    }
+    let timeMenu = null;
+    function openTimeMenu(which) {
+      if (timeMenu) closeLayer(timeMenu);
+      const items = [];
+      if (which === 'start') for (let m = 0; m < 1440; m += STEP) items.push({ value: m, label: fmtT(m) });
+      else for (let m = f.start + STEP; m <= 1440; m += STEP) items.push({ value: m, label: m === 1440 ? '24:00' : fmtT(m), hint: fmtDur(m - f.start) });
+      timeMenu = openMenu(which === 'start' ? startIn : endIn, items, v => setTime(which, v), {
+        selected: which === 'start' ? f.start : f.end,
+        className: 'menu-time',
+        onClose: () => { timeMenu = null; },
+      });
+    }
+    [startIn, endIn].forEach(inp => {
+      inp.readOnly = isMobile(); // на телефоне — только список, без клавиатуры
+      inp.addEventListener('click', () => openTimeMenu(inp.dataset.pick));
+      inp.addEventListener('focus', () => { if (!isMobile()) inp.select(); });
+      inp.addEventListener('change', () => commitTyped(inp));
+      inp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commitTyped(inp); if (timeMenu) closeLayer(timeMenu); }
+        else if (e.key === 'ArrowDown' && !timeMenu) { e.preventDefault(); openTimeMenu(inp.dataset.pick); }
+      });
+    });
+    dateBtn.addEventListener('click', () => openDatePicker(dateBtn, parseYmd(f.date), d => { f.date = ymd(d); syncWhen(); }));
+    titleIn.addEventListener('input', syncGhost);
+
+    // --- участники ---
+    function renderChips() {
+      $$('.pchip', chipsBox).forEach(x => x.remove());
+      f.participants.forEach((p, i) => {
+        pIn.insertAdjacentHTML('beforebegin',
+          `<span class="pchip" title="${esc(p.email || p.name)}">${avatar(p, 22)}<span class="pchip-n">${esc(personLabel(p))}</span><button type="button" data-rm="${i}" aria-label="Убрать ${esc(personLabel(p))}">${icon('close', 14)}</button></span>`);
+      });
+      pIn.placeholder = f.participants.length ? 'Ещё участник' : 'Добавьте участников';
+    }
+    function addPeople(text) {
+      String(text).split(/[,;\n]+/).forEach(t => {
+        let p = parsePerson(t);
+        if (!p || f.participants.some(x => samePerson(x, p))) return;
+        const known = knownPeople().find(x => samePerson(x, p)); // уже есть в справочнике — берём его запись
+        if (known) p = { id: known.id, name: known.name, email: known.email };
+        f.participants.push(p);
+      });
+      renderChips();
+    }
+    // разбиваем ввод по запятой до того, как подсказки прочитают поле
+    pIn.addEventListener('input', () => {
+      if (/[,;]/.test(pIn.value)) {
+        const parts = pIn.value.split(/[,;]/);
+        const rest = parts.pop();
+        addPeople(parts.join(','));
+        pIn.value = rest;
+      }
+    });
+    const pSugg = suggester(pIn, sugg, {
+      items: s => knownPeople().filter(p => !f.participants.some(x => samePerson(x, p)) && matches(p, s)),
+      render: personItem,
+      pick: p => { f.participants.push({ id: p.id, name: p.name, email: p.email }); pIn.value = ''; renderChips(); pIn.focus(); },
+    });
+    pIn.addEventListener('keydown', e => {
+      if (pSugg.key(e)) return;
+      if (e.key === 'Enter' || (e.key === 'Tab' && pIn.value.trim())) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (pIn.value.trim()) { addPeople(pIn.value); pIn.value = ''; }
+      } else if (e.key === 'Backspace' && !pIn.value && f.participants.length) {
+        f.participants.pop();
+        renderChips();
+      }
+    });
+    pIn.addEventListener('blur', () => {
+      if (pIn.value.trim()) { addPeople(pIn.value); pIn.value = ''; }
+    });
+    pIn.addEventListener('paste', e => {
+      const t = e.clipboardData && e.clipboardData.getData('text');
+      if (t && /[,;\n]/.test(t)) { e.preventDefault(); addPeople(t); }
+    });
+
+    // --- автор ---
+    function syncAuthor() {
+      aIn.value = f.author ? personLabel(f.author) : '';
+      aAv.innerHTML = f.author ? avatar(f.author, 24) : icon('person', 20);
+    }
+    // текст, набранный вручную, превращаем в человека (или находим его в справочнике)
+    function commitAuthor() {
+      const t = aIn.value.trim();
+      if (f.author && t === personLabel(f.author)) return;
+      const p = parsePerson(t);
+      f.author = p ? (knownPeople().find(x => samePerson(x, p)) || p) : null;
+      syncAuthor();
+    }
+    function setAuthor(p) {
+      f.author = { id: p.id, name: p.name, email: p.email };
+      if (!tIn.value.trim() && p.team) { f.team = p.team; tIn.value = p.team; }
+      syncAuthor();
+    }
+    const aSugg = suggester(aIn, q('.a-sugg'), {
+      items: s => knownPeople().filter(p => matches(p, s)),
+      render: personItem,
+      pick: setAuthor,
+    });
+    aIn.addEventListener('keydown', e => {
+      if (aSugg.key(e)) return;
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); commitAuthor(); }
+    });
+    aIn.addEventListener('blur', commitAuthor);
+    aIn.addEventListener('focus', () => aIn.select());
+
+    // --- команда ---
+    const tSugg = suggester(tIn, q('.t-sugg'), {
+      items: s => knownTeams().filter(t => t.toLowerCase().includes(s) && t !== tIn.value.trim()),
+      render: t => `${icon('team', 20)}<div class="pp-n">${esc(t)}</div>`,
+      pick: t => { tIn.value = t; f.team = t; },
+      onFocus: true,
+    });
+    tIn.addEventListener('input', () => { f.team = tIn.value; });
+    tIn.addEventListener('keydown', e => {
+      if (tSugg.key(e)) return;
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); tIn.blur(); }
+    });
+
+    // --- ссылки ---
+    function renderLinks() {
+      linksBox.innerHTML = f.links.map((u, i) =>
+        `<div class="link-row"><input class="f-input" type="url" inputmode="url" placeholder="https://…" value="${esc(u)}" data-li="${i}" autocomplete="off" aria-label="Ссылка ${i + 1}">
+          <button type="button" class="icon-btn sm" data-rmlink="${i}" aria-label="Удалить ссылку">${icon('close', 18)}</button></div>`).join('');
+    }
+    linksBox.addEventListener('input', e => {
+      const i = e.target.dataset.li;
+      if (i != null) f.links[+i] = e.target.value;
+    });
+
+    // --- цвет ---
+    function renderColors() {
+      colorsBox.innerHTML = COLORS.map(c =>
+        `<button type="button" class="color" role="radio" aria-checked="${c.id === f.color}" style="--c:${c.c}" data-color="${c.id}" title="${c.name}" aria-label="${c.name}">${c.id === f.color ? icon('check', 16) : ''}</button>`).join('');
+      if (ghost) ghost.style.setProperty('--ev', colorOf(f.color));
+    }
+
+    // --- сохранение ---
+    let saving = false;
+    async function save() {
+      if (saving) return;
+      f.title = titleIn.value.trim();
+      f.description = descIn.value.trim();
+      if (pIn.value.trim()) { addPeople(pIn.value); pIn.value = ''; }
+      commitAuthor();
+      f.team = tIn.value.trim();
+      if (!f.title) { showErr('Укажите тему встречи'); titleIn.focus(); return; }
+      if (f.end <= f.start) { showErr('Окончание должно быть позже начала'); return; }
+      if (isNew && (f.date < ymd(new Date()) || (f.date === ymd(new Date()) && f.end <= nowMin()))) {
+        showErr('Это время уже прошло — выберите другое');
+        return;
+      }
+      if (checkConflict()) return;
+      const links = [];
+      for (const raw of f.links) {
+        const u = normUrl(raw);
+        if (u === null) { showErr(`Некорректная ссылка: ${raw}`); return; }
+        if (u && !links.includes(u)) links.push(u);
+      }
+      const ev = {
+        id: f.id || uid(),
+        title: f.title, date: f.date, start: f.start, end: f.end,
+        description: f.description, links, participants: f.participants, color: f.color,
+        author: f.author, team: f.team,
+        createdAt: src.createdAt || Date.now(), updatedAt: Date.now(),
+      };
+      const saveBtns = $$('[data-act=save]', el);
+      saving = true;
+      saveBtns.forEach(b => { b.disabled = true; });
+      try {
+        await putEvent(ev);
+      } catch (e) {
+        saving = false;
+        saveBtns.forEach(b => { b.disabled = false; });
+        // кто-то занял это время раньше — показываем ту бронь и ближайшее свободное окно
+        if (e.status === 409 && e.data.conflict) { upsertLocal(normalizeEvent(e.data.conflict)); renderSidebar(); checkConflict(); }
+        else showErr(e.message);
+        return;
+      }
+      closeLayer(L);
+      setCursor(parseYmd(ev.date));
+      render();
+      snackbar(isNew ? `Зал забронирован: ${fmtDateLong(parseYmd(ev.date))}, ${fmtT(ev.start)} – ${fmtT(ev.end)}` : 'Изменения сохранены');
+    }
+
+    el.addEventListener('click', e => {
+      const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'cancel') { closeLayer(L); return; }
+      if (act === 'save') { save(); return; }
+      if (act === 'delete') { closeLayer(L); deleteEvent(f.id); return; }
+      if (act === 'use-slot' && errEl._slot) { f.start = errEl._slot.start; f.end = errEl._slot.end; syncWhen(); return; }
+      if (act === 'add-link') {
+        f.links.push('');
+        renderLinks();
+        $$('.f-input', linksBox).pop().focus();
+        return;
+      }
+      const rm = e.target.closest('[data-rm]');
+      if (rm) { f.participants.splice(+rm.dataset.rm, 1); renderChips(); return; }
+      const rml = e.target.closest('[data-rmlink]');
+      if (rml) { f.links.splice(+rml.dataset.rmlink, 1); renderLinks(); return; }
+      const col = e.target.closest('[data-color]');
+      if (col) { f.color = col.dataset.color; renderColors(); return; }
+      if (e.target === chipsBox) pIn.focus();
+    });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+      else if (e.key === 'Enter' && e.target === titleIn) { e.preventDefault(); save(); }
+    });
+
+    renderChips();
+    syncAuthor();
+    tIn.value = f.team;
+    renderLinks();
+    renderColors();
+    syncWhen();
+    if (isNew) setTimeout(() => titleIn.focus(), 60);
+  }
+
+  // ============ Взаимодействие с сеткой ============
+  let drag = null, lastPointer = 'mouse', suppressClick = false;
+  const minuteAt = (col, y) => (y - col.getBoundingClientRect().top) / hourPx() * 60;
+
+  main.addEventListener('pointerdown', e => {
+    lastPointer = e.pointerType;
+    const col = e.target.closest('.tg-col');
+    if (!col || e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('.ev')) return;
+    e.preventDefault();
+    const anchor = clamp(floorTo(minuteAt(col, e.clientY), STEP), 0, 1440 - STEP);
+    drag = { col, anchor, start: anchor, end: anchor + STEP, y: e.clientY, moved: false, ghost: null, id: e.pointerId };
+    col.setPointerCapture(e.pointerId);
+  });
+  main.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moved && Math.abs(e.clientY - drag.y) < 5) return;
+    drag.moved = true;
+    const m = clamp(minuteAt(drag.col, e.clientY), 0, 1440);
+    if (m >= drag.anchor) { drag.start = drag.anchor; drag.end = clamp(ceilTo(m, STEP), drag.anchor + STEP, 1440); }
+    else { drag.start = floorTo(m, STEP); drag.end = drag.anchor + STEP; }
+    if (!drag.ghost) drag.ghost = makeGhost(drag.col);
+    paintGhost(drag.ghost, drag.start, drag.end, '');
+  });
+  main.addEventListener('pointerup', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    let { start, end } = d;
+    if (!d.moved) { start = clamp(floorTo(d.anchor, 30), 0, 1410); end = Math.min(start + 60, 1440); }
+    const g = d.ghost || makeGhost(d.col);
+    paintGhost(g, start, end, '');
+    openEditor({ date: d.col.dataset.date, start, end }, g);
+  });
+  main.addEventListener('pointercancel', () => { if (drag && drag.ghost) drag.ghost.remove(); drag = null; });
+
+  main.addEventListener('click', e => {
+    if (suppressClick) return;
+    if (e.target.closest('[data-act="create"]')) { openCreate(); return; }
+    const go = e.target.closest('[data-goto]');
+    if (go) { setCursor(parseYmd(go.dataset.goto)); setView('day'); return; }
+    const evEl = e.target.closest('[data-id]');
+    if (evEl) { openDetails(evEl.dataset.id, evEl); return; }
+    const col = e.target.closest('.tg-col');
+    if (col && lastPointer !== 'mouse') {
+      const start = clamp(floorTo(minuteAt(col, e.clientY), 30), 0, 1410);
+      const g = makeGhost(col);
+      paintGhost(g, start, start + 60, '');
+      openEditor({ date: col.dataset.date, start, end: start + 60 }, g);
+      return;
+    }
+    const mc = e.target.closest('.mc');
+    if (mc) {
+      const d = parseYmd(mc.dataset.date);
+      if (isMobile()) { setCursor(d); setView('day'); } else openEditor(defaultDraft(d));
+    }
+  });
+  main.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset && e.target.dataset.id) {
+      e.preventDefault();
+      openDetails(e.target.dataset.id, e.target);
+    }
+  });
+
+  // свайп влево/вправо — переключение периода
+  let swipe = null;
+  main.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) { swipe = null; return; }
+    swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+  }, { passive: true });
+  main.addEventListener('touchend', e => {
+    if (!swipe) return;
+    const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - swipe.t < 600) {
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 350);
+      navigate(dx < 0 ? 1 : -1);
+    }
+    swipe = null;
+  }, { passive: true });
+
+  // ============ Шапка / сайдбар ============
+  function setDrawer(open) {
+    app.classList.toggle('drawer-open', open);
+    syncTgBack();
+  }
+
+  $('#menuBtn').addEventListener('click', () => {
+    if (isMobile()) { setDrawer(!app.classList.contains('drawer-open')); return; }
+    app.classList.toggle('sb-collapsed');
+    prefs.sidebar = app.classList.contains('sb-collapsed') ? 'collapsed' : 'open';
+    savePrefs();
+    if (state.view === 'month') requestAnimationFrame(() => setTimeout(fitMonth, 220));
+  });
+  $('#drawerScrim').addEventListener('click', () => setDrawer(false));
+  const goToday = () => { setCursor(today()); render(); };
+  $('#todayBtn').addEventListener('click', goToday);
+  $('#todayIconBtn').addEventListener('click', goToday);
+  $$('[data-nav]').forEach(b => b.addEventListener('click', () => navigate(Number(b.dataset.nav))));
+  $('#periodTitle').addEventListener('click', e => {
+    openDatePicker(e.currentTarget, state.cursor, d => { setCursor(d); render(); });
+  });
+  $('#viewBtn').addEventListener('click', e => {
+    openMenu(e.currentTarget, Object.entries(VIEWS).map(([v, x]) => ({ value: v, label: x.label, hint: x.key })),
+      v => setView(v), { selected: state.view });
+  });
+  $('#createBtn').addEventListener('click', openCreate);
+  $('#fab').addEventListener('click', openCreate);
+
+  $('#sidebar').addEventListener('click', e => {
+    const nav = e.target.closest('[data-mnav]');
+    if (nav) {
+      state.miniMonth = new Date(state.miniMonth.getFullYear(), state.miniMonth.getMonth() + Number(nav.dataset.mnav), 1);
+      $('#miniCal').innerHTML = miniCalHTML(state.miniMonth, state.cursor, { dots: true });
+      return;
+    }
+    const day = e.target.closest('[data-day]');
+    if (day) { setCursor(parseYmd(day.dataset.day)); render(); setDrawer(false); return; }
+    const v = e.target.closest('[data-view]');
+    if (v) { setDrawer(false); setView(v.dataset.view); return; }
+    const evEl = e.target.closest('[data-id]');
+    if (evEl) { setDrawer(false); openDetails(evEl.dataset.id, evEl); }
+  });
+
+  // ============ Горячие клавиши (как в Google Календаре) ============
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (layers.length || app.classList.contains('drawer-open')) { e.preventDefault(); closeTop(); }
+      return;
+    }
+    if (layers.length || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const actions = {
+      KeyT: goToday, KeyD: () => setView('day'), KeyW: () => setView('week'), KeyM: () => setView('month'),
+      KeyA: () => setView('schedule'), KeyJ: () => navigate(1), KeyN: () => navigate(1),
+      KeyK: () => navigate(-1), KeyP: () => navigate(-1), KeyC: openCreate,
+    };
+    const fn = actions[e.code];
+    if (fn) { e.preventDefault(); fn(); }
+  });
+
+  // ============ Старт ============
+  $$('[data-icon]').forEach(i => { i.outerHTML = icon(i.dataset.icon, Number(i.dataset.size) || 24); });
+  if (prefs.sidebar === 'collapsed' || (!prefs.sidebar && innerWidth < 1100)) app.classList.add('sb-collapsed');
+
+  if (inTg) {
+    tg.ready();
+    tg.expand();
+    try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch { /* старый клиент */ }
+    const applyTheme = () => { document.documentElement.dataset.theme = tg.colorScheme === 'dark' ? 'dark' : 'light'; };
+    applyTheme();
+    tg.onEvent('themeChanged', applyTheme);
+    tg.BackButton.onClick(closeTop);
+  }
+
+  $('#userBtn').addEventListener('click', openUserMenu);
+  render();
+  connect();
+
+  mq.addEventListener('change', () => { setDrawer(false); state.tgScroll = null; render(); });
+  let resizeRaf = 0;
+  addEventListener('resize', () => {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => { if (state.view === 'month') fitMonth(); });
+  });
+
+  // обновление линии «сейчас» и статуса зала
+  let lastDay = ymd(new Date());
+  const tick = () => {
+    const k = ymd(new Date());
+    if (k !== lastDay) { lastDay = k; render(); return; }
+    const nl = $('.now-line', main);
+    if (nl) nl.style.top = nowMin() / 60 * hourPx() + 'px';
+    renderRoom();
+  };
+  setInterval(tick, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+
+  // синхронизация между вкладками в локальном режиме
+  addEventListener('storage', e => {
+    if (store.remote || e.key !== STORE_KEY) return;
+    state.events = loadEvents();
+    render();
+  });
+})();

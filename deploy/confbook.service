@@ -1,0 +1,18 @@
+# systemd-юнит Переговорки: /etc/systemd/system/confbook.service
+# USER — пользователь, под которым работает hr-ats; настройки — в ~/confbook/.env
+[Unit]
+Description=Переговорка (confbook) — бронирование конференц-зала
+After=network-online.target postgresql.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=USER
+WorkingDirectory=/home/USER/confbook
+ExecStart=/usr/bin/env node server.js
+Environment=NODE_ENV=production
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
