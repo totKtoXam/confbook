@@ -1461,9 +1461,14 @@
             <small>Участник входит без подтверждения, остальным доступ закрыт. Вышел из группы — доступ закрывается, брони остаются.</small></span>
             <span class="spacer"></span><input type="checkbox" class="switch" data-f="access"${s.groupAccess ? ' checked' : ''}></label>
           <label class="menu-item adm-switch"><span>Блокировать тех, кого нет в группе
-            <small>Проверка каждые 30 минут. Кого нет в группе — блокируется, его будущие брони отменяются.
-              Вернётся в группу — доступ откроется сам. Администраторов не трогает.</small></span>
+            <small>Кого нет в группе — блокируется, его будущие брони отменяются. Ждущих проверки — тоже.
+              Вернётся в группу — доступ откроется сам, а ждавший проверки снова попадёт на неё
+              (при «Пускать только участников группы» — сразу получит доступ). Администраторов не трогает.</small></span>
             <span class="spacer"></span><input type="checkbox" class="switch" data-f="sweep"${s.groupSweep ? ' checked' : ''}></label>
+          <label class="menu-item adm-switch"><span>Как часто сверять</span><span class="spacer"></span>
+            <select class="menu-select" data-f="every" aria-label="Как часто сверять с группой">
+              ${s.sweepSteps.map(m => `<option value="${m}"${s.sweepEvery === m ? ' selected' : ''}>${everyText(m)}</option>`).join('')}
+            </select></label>
           ${botNote(s)}
           ${sweepNote(s)}
           <div class="auth-err" data-err="group" role="alert" hidden></div>
@@ -1509,6 +1514,11 @@
       }
       return `<div class="adm-note warn">${icon('warn', 18)}<span>Бот не видит эту группу — добавьте его туда.</span></div>`;
     }
+    function everyText(m) {
+      if (m === 1440) return 'раз в сутки';
+      if (m === 60) return 'каждый час';
+      return m < 60 ? `каждые ${m} минут` : `каждые ${m / 60} ${m / 60 < 5 ? 'часа' : 'часов'}`;
+    }
     // Итог последней сверки с группой
     function sweepNote(s) {
       if (!s.groupSweep) return '';
@@ -1528,6 +1538,7 @@
       await api('PUT', 'api/admin/settings', {
         groupChatId: field('chat').value.trim(), groupTopicId: field('topic').value.trim(), groupNotify: field('notify').checked,
         groupAccess: field('access').checked, textConfirm: field('confirm').checked, groupSweep: field('sweep').checked,
+        sweepEvery: Number(field('every').value),
       });
     }
     async function settingsAction(act, btn) {
@@ -1575,7 +1586,7 @@
     const CHECK_WHO = { true: ['in', 'check', 'в группе'], false: ['out', 'close', 'нет в группе'], null: ['unk', 'help', 'Telegram не ответил'] };
     async function showLog() {
       body.innerHTML = `<div class="adm-tools">
-          <p class="f-hint">Сверки с группой — раз в 30 минут и по кнопке «Сверить», а ещё случаи, когда человек вернулся в группу
+          <p class="f-hint">Сверки с группой — по расписанию из настроек и по кнопке «Сверить», а ещё случаи, когда человек вернулся в группу
             и доступ открылся сразу. История хранится целиком.</p>
           <div class="adm-filters" role="group" aria-label="Фильтр">
             <button type="button" class="f-chip" data-lf="all">Все</button>

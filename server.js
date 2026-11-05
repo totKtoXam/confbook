@@ -139,8 +139,11 @@ const NOT_MEMBER_TEXT = 'Переговорка доступна только у
 const NOT_MEMBER = { error: NOT_MEMBER_TEXT, blocked: true };
 const LEFT_GROUP_TEXT = 'Вас нет в рабочей группе Telegram, поэтому доступ к Переговорке закрыт. Вернётесь в группу — доступ откроется сам.';
 // Почему закрыт доступ: заблокировал администратор или проверка группы
-const blockedText = u => (u.byGroup ? LEFT_GROUP_TEXT : 'Доступ к Переговорке закрыт администратором.');
-const blockedBody = u => ({ error: u.byGroup ? LEFT_GROUP_TEXT : BLOCKED.error, blocked: true });
+// ждал проверки и доступ не по группе: вернувшись в группу, снова попадёт на проверку, а не сразу в Переговорку
+const PENDING_LEFT_TEXT = 'Вас нет в рабочей группе Telegram, поэтому заявка на доступ к Переговорке закрыта. Вступите в группу — заявка снова попадёт на проверку администратору.';
+const leftText = u => (u.blockedFrom === 'pending' && !gateOn() ? PENDING_LEFT_TEXT : LEFT_GROUP_TEXT);
+const blockedText = u => (u.byGroup ? leftText(u) : 'Доступ к Переговорке закрыт администратором.');
+const blockedBody = u => ({ error: u.byGroup ? leftText(u) : BLOCKED.error, blocked: true });
 const gateOn = () => settings.group_access === '1' && !!settings.group_chat_id && !!bot;
 const members = new Map(); // id -> { ok, exp }
 const isMemberStatus = m => ['creator', 'administrator', 'member'].includes(m.status) || (m.status === 'restricted' && m.is_member);
@@ -193,8 +196,7 @@ async function touchUser(from) {
   const r = await db.upsertTgUser(from);
   // заблокированный проверкой группы вернулся в неё — не ждём следующей проверки
   if (r.status === 'blocked' && r.byGroup && sweepOn() && await inGroup(r.id, false)) {
-    await reopenAccess(r.id, 'login', r.name);
-    r.status = 'approved';
+    r.status = await reopenAccess(r.id, 'login', r.name) || r.status;
     r.byGroup = false;
   }
   if (r.created) {
@@ -614,18 +616,20 @@ async function doBlock(userId, by, opts = {}) {
   if (!cancelled) return 0;
   const admin = by ? await db.getUser(by) : null;
   for (const c of cancelled) afterCancel(c.event, c.notify, admin, reason);
-  kick(userId, opts.byGroup ? LEFT_GROUP_TEXT : undefined);
+  kick(userId, opts.byGroup ? opts.text || LEFT_GROUP_TEXT : undefined);
   broadcast({ type: 'users' });
   return cancelled.length;
 }
 
 // ============ Проверка участников группы ============
-// Если администратор включил: раз в 30 минут всех подтверждённых сверяем с группой. Кого нет — блокируем
-// с отменой будущих броней, вернувшихся — разблокируем. Администраторов не трогаем.
+// Если администратор включил: с заданной периодичностью (по умолчанию раз в 30 минут) всех подтверждённых
+// и ждущих проверки сверяем с группой. Кого нет — блокируем с отменой будущих броней, вернувшихся — разблокируем:
+// подтверждённый снова подтверждён, ждавший проверки снова ждёт её (при доступе по группе — подтверждён). Администраторов не трогаем.
 // Telegram не отдаёт ботам список участников, поэтому спрашиваем про каждого по очереди.
 // Итог последней проверки лежит в настройках: перезапуск сервера расписание не сбивает.
 // Каждая проверка пишется в журнал (group_checks) — администратор смотрит его в админке.
-const SWEEP_EVERY = 30 * 60000;
+const SWEEP_STEPS = [10, 15, 30, 60, 120, 360, 720, 1440]; // минуты, из чего выбирает администратор
+const sweepEvery = () => (SWEEP_STEPS.includes(Number(settings.group_sweep_every)) ? Number(settings.group_sweep_every) : 30);
 const LEFT_GROUP = 'вышел из рабочей группы';
 const sweepOn = () => settings.group_sweep === '1' && !!settings.group_chat_id && !!bot;
 const lastSweep = () => { try { return JSON.parse(settings.group_sweep_last || 'null'); } catch { return null; } };
@@ -634,7 +638,7 @@ let sweeping = null;
 // Запускает проверку, если пора, или сразу (force — администратор by нажал «Сверить»).
 // Идущую вторую не запускает — возвращает её же.
 function sweepGroup(force = false, by = null) {
-  if (!sweeping && sweepOn() && (force || Date.now() - (lastSweep()?.at || 0) >= SWEEP_EVERY)) {
+  if (!sweeping && sweepOn() && (force || Date.now() - (lastSweep()?.at || 0) >= sweepEvery() * 60000)) {
     sweeping = runSweep(force, by).finally(() => { sweeping = null; });
   }
   return sweeping || Promise.resolve(lastSweep());
@@ -657,19 +661,22 @@ async function runSweep(manual, by) {
       if (ok === null) { res.failed++; continue; }
       res.checked++;
       if (u.status === 'approved') active++;
-      if (ok && u.status === 'blocked') { await reopenAccess(u.id); res.unblocked.push(u.name); }
-      else if (!ok && u.status === 'approved') (isAdmin(u.id) ? res.skipped : gone).push(u);
+      if (ok && u.status === 'blocked') { if (await reopenAccess(u.id)) res.unblocked.push(u.name); }
+      else if (!ok && u.status !== 'blocked') (isAdmin(u.id) ? res.skipped : gone).push(u);
     }
     res.skipped = res.skipped.map(u => u.name);
-    // половины людей нет в группе — скорее ошибка в id группы, чем массовый уход
-    if (gone.length >= 3 && gone.length * 2 > active) {
-      res.error = `Не нашёл в группе ${gone.length} из ${active} — похоже на ошибку в id группы. Никого не заблокировал.`;
+    // половины подтверждённых нет в группе — скорее ошибка в id группы, чем массовый уход.
+    // Ждущих проверки не считаем: среди них чужих много, это нормально
+    const left = gone.filter(u => u.status === 'approved').length;
+    if (left >= 3 && left * 2 > active) {
+      res.error = `Не нашёл в группе ${left} из ${active} — похоже на ошибку в id группы. Никого не заблокировал.`;
     } else {
       for (const u of gone) {
-        const n = await doBlock(u.id, null, { byGroup: true, reason: LEFT_GROUP });
+        const text = leftText({ blockedFrom: u.status });
+        const n = await doBlock(u.id, null, { byGroup: true, reason: LEFT_GROUP, text });
         res.cancelled += n;
-        res.blocked.push(u.name);
-        bot.notify(u.id, '⛔ ' + LEFT_GROUP_TEXT + (n ? `\nВаши будущие брони отменены: ${n}.` : ''));
+        res.blocked.push(u.status === 'pending' ? `${u.name} (ждал(а) проверки)` : u.name);
+        bot.notify(u.id, '⛔ ' + text + (n ? `\nВаши будущие брони отменены: ${n}.` : ''));
       }
     }
   }
@@ -693,14 +700,19 @@ async function runSweep(manual, by) {
 
 // Снимает блокировку, которую поставила проверка группы. kind — почему не дождались сверки:
 // join — Telegram сообщил о вступлении, login — человек зашёл, и бот проверил его сам; такое тоже пишем в журнал
+// Возвращает новый статус ('approved' или снова 'pending') или null, если блокировки уже нет.
 async function reopenAccess(userId, kind, name) {
-  await db.setUserStatus(userId, 'approved', null);
+  const status = await db.reopenGroupBlock(userId, !gateOn());
+  if (!status) return null;
   if (kind) {
     db.addGroupCheck({ kind, checked: 1, unblocked: [name], results: [{ id: userId, name, ok: true }] })
       .catch(e => console.error('Журнал проверки группы:', e.message));
   }
   broadcast({ type: 'users' });
-  bot?.notify(userId, '✅ Вы снова в рабочей группе — доступ к Переговорке открыт.');
+  bot?.notify(userId, status === 'pending'
+    ? '✅ Вы снова в рабочей группе — заявка на доступ к Переговорке снова ждёт проверки администратора.'
+    : '✅ Вы снова в рабочей группе — доступ к Переговорке открыт.');
+  return status;
 }
 
 setInterval(() => sweepGroup().catch(e => console.error('Проверка группы:', e.message)), 60000).unref();
@@ -837,7 +849,7 @@ async function adminSettings() {
     groupChatId: settings.group_chat_id || '', groupTopicId: settings.group_topic_id || '',
     groupNotify: settings.group_notify === '1', groupAccess: settings.group_access === '1',
     textConfirm: settings.text_confirm === '1', botInGroup: await botGroupStatus(),
-    groupSweep: settings.group_sweep === '1', sweepLast: lastSweep(), sweeping: !!sweeping,
+    groupSweep: settings.group_sweep === '1', sweepEvery: sweepEvery(), sweepSteps: SWEEP_STEPS, sweepLast: lastSweep(), sweeping: !!sweeping,
     groupPeople: await db.countGroupPeople(),
   };
 }
@@ -896,6 +908,8 @@ async function handleAdmin(req, res, url, user) {
       return send(res, 400, { error: 'id группы — число вида -1001234567890 (или @имя публичной группы)' });
     }
     if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число' });
+    const every = b.sweepEvery === undefined ? sweepEvery() : Number(b.sweepEvery);
+    if (!SWEEP_STEPS.includes(every)) return send(res, 400, { error: 'Периодичность сверки — одно из значений списка' });
     if ((b.groupNotify || b.groupAccess || b.groupSweep) && !chatId) return send(res, 400, { error: 'Укажите id группы' });
     // доступ и проверку по группе включаем, только если бот видит группу, а сам администратор в ней есть — иначе он себя запрёт
     if ((b.groupAccess || b.groupSweep) && bot) {
@@ -910,6 +924,7 @@ async function handleAdmin(req, res, url, user) {
     await db.setSettings({
       group_chat_id: chatId, group_topic_id: topicId, group_notify: b.groupNotify ? '1' : '0',
       group_access: b.groupAccess ? '1' : '0', text_confirm: b.textConfirm ? '1' : '0', group_sweep: b.groupSweep ? '1' : '0',
+      group_sweep_every: String(every),
     }, user.id);
     settings = await db.getSettings();
     members.clear();

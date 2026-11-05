@@ -135,6 +135,8 @@ alter table users add column if not exists remind_min int not null default 15;
 alter table users add column if not exists is_admin boolean not null default false;
 -- заблокирован проверкой группы (а не администратором): вернётся в группу — разблокируется сам
 alter table users add column if not exists blocked_by_group boolean not null default false;
+-- кем был до блокировки проверкой группы: ждавший проверки, вернувшись в группу, снова ждёт её (если доступ не по группе)
+alter table users add column if not exists blocked_from text;
 -- участник рабочей группы (импорт администратора или вступление): виден в подсказках, даже если не входил;
 -- tg_id — Telegram id того, кто ещё не входил (известен по вступлению в группу), для упоминания без @username
 alter table people add column if not exists in_group boolean not null default false;
@@ -504,7 +506,7 @@ async function upsertTgUser(u) {
       insert into users (id, first_name, last_name, username) values ($1, $2, $3, $4)
       on conflict (id) do update set first_name = excluded.first_name, last_name = excluded.last_name,
         username = excluded.username, last_seen_at = now()
-      returning display_name, status, blocked_by_group, (xmax = 0) as created`,
+      returning display_name, status, blocked_by_group, blocked_from, (xmax = 0) as created`,
       [u.id, u.first_name || '', u.last_name || '', u.username || ''])).rows[0];
     const name = row.display_name || [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : '');
     const email = u.username ? '@' + u.username : '';
@@ -520,7 +522,7 @@ async function upsertTgUser(u) {
          on conflict (key) do update set name = excluded.name, email = excluded.email, tg_user_id = excluded.tg_user_id`,
         [name, email, u.id, 'tg:' + u.id]);
     }
-    return { id: u.id, name, created: row.created, status: row.status, byGroup: row.blocked_by_group };
+    return { id: u.id, name, created: row.created, status: row.status, byGroup: row.blocked_by_group, blockedFrom: row.blocked_from };
   });
 }
 
@@ -540,7 +542,7 @@ async function revokeSession(token) {
 
 const USER_SELECT = `
   select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify, u.status,
-         u.remind_min, u.is_admin, u.blocked_by_group, p.id as person_id, p.name as person_name, p.email as person_email,
+         u.remind_min, u.is_admin, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
   left join people p on p.tg_user_id = u.id
@@ -559,6 +561,7 @@ const toUser = r => {
     username: r.username,
     status: r.status,
     byGroup: r.blocked_by_group,
+    blockedFrom: r.blocked_from,
     appointed: r.is_admin,
     person: r.person_id ? { id: r.person_id, name: r.person_name, email: r.person_email } : null,
     team: r.team,
@@ -673,16 +676,16 @@ async function setAppointed(id, on) {
 
 async function setUserStatus(id, status, by) {
   const r = await pool.query(
-    `update users set status = $2, status_at = now(), status_by = $3, blocked_by_group = false where id = $1 returning id`,
+    `update users set status = $2, status_at = now(), status_by = $3, blocked_by_group = false, blocked_from = null where id = $1 returning id`,
     [id, status, by]);
   return r.rowCount > 0;
 }
 
-// Кого проверять по группе: подтверждённых и заблокированных проверкой (вдруг вернулись)
+// Кого проверять по группе: подтверждённых, ждущих проверки и заблокированных проверкой (вдруг вернулись)
 async function listGroupCheck() {
   const r = await pool.query(`
     select id, status, blocked_by_group, coalesce(nullif(display_name, ''), nullif(trim(first_name || ' ' || last_name), ''), '@' || username) as name
-    from users where status = 'approved' or (status = 'blocked' and blocked_by_group) order by id`);
+    from users where status in ('approved', 'pending') or (status = 'blocked' and blocked_by_group) order by id`);
   return r.rows.map(x => ({ id: Number(x.id), name: x.name, status: x.status, byGroup: x.blocked_by_group }));
 }
 
@@ -692,7 +695,8 @@ async function listGroupCheck() {
 async function blockUser(id, by, { byGroup = false, reason = 'пользователь заблокирован' } = {}) {
   return tx(async c => {
     const r = await c.query(
-      `update users set status = 'blocked', status_at = now(), status_by = $2, blocked_by_group = $3 where id = $1 returning id`,
+      `update users set status = 'blocked', status_at = now(), status_by = $2, blocked_by_group = $3,
+         blocked_from = case when $3 then status end where id = $1 returning id`,
       [id, by, byGroup]);
     if (!r.rows[0]) return null;
     await c.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [id]);
@@ -710,6 +714,16 @@ async function blockUser(id, by, { byGroup = false, reason = 'пользоват
     }
     return cancelled;
   });
+}
+
+// Снимает блокировку проверки группы: подтверждённый снова подтверждён, ждавший проверки — снова ждёт,
+// если keepPending (доступ не по группе), иначе тоже подтверждён. Возвращает новый статус или null, если снимать нечего.
+async function reopenGroupBlock(id, keepPending) {
+  const r = await pool.query(`
+    update users set status = case when blocked_from = 'pending' and $2 then 'pending' else 'approved' end,
+      status_at = now(), status_by = null, blocked_by_group = false, blocked_from = null
+    where id = $1 and status = 'blocked' and blocked_by_group returning status`, [id, keepPending]);
+  return r.rows[0]?.status || null;
 }
 
 // ============ Участники группы ============
@@ -837,7 +851,7 @@ module.exports = {
   createCancelRequest, getCancelRequest, decideCancelRequest, setRsvp,
   upsertTgUser, getUser, setDisplayName, setNotify, setRemind, createSession, revokeSession, sessionUser,
   takeDueReminders, listAppointed, setAppointed,
-  listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, getSettings, setSettings,
+  listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, reopenGroupBlock, getSettings, setSettings,
   markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,
   addNotifications, listNotifications, readNotifications,
   SESSION_DAYS, ROOM_TZ,
