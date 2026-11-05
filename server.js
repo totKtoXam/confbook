@@ -193,7 +193,7 @@ async function touchUser(from) {
   const r = await db.upsertTgUser(from);
   // заблокированный проверкой группы вернулся в неё — не ждём следующей проверки
   if (r.status === 'blocked' && r.byGroup && sweepOn() && await inGroup(r.id, false)) {
-    await reopenAccess(r.id);
+    await reopenAccess(r.id, 'login', r.name);
     r.status = 'approved';
     r.byGroup = false;
   }
@@ -250,7 +250,7 @@ const botHandlers = {
     if (!ok && gateOn() && !isRoot(id)) kick(id, NOT_MEMBER_TEXT);
     if (ok && sweepOn()) {
       const u = await db.getUser(id);
-      if (u?.status === 'blocked' && u.byGroup) await reopenAccess(id);
+      if (u?.status === 'blocked' && u.byGroup) await reopenAccess(id, 'join', u.name);
     }
   },
   async onText(msg) {
@@ -600,22 +600,25 @@ async function doBlock(userId, by, opts = {}) {
 // с отменой будущих броней, вернувшихся — разблокируем. Администраторов не трогаем.
 // Telegram не отдаёт ботам список участников, поэтому спрашиваем про каждого по очереди.
 // Итог последней проверки лежит в настройках: перезапуск сервера расписание не сбивает.
+// Каждая проверка пишется в журнал (group_checks) — администратор смотрит его в админке.
 const SWEEP_EVERY = 30 * 60000;
 const LEFT_GROUP = 'вышел из рабочей группы';
 const sweepOn = () => settings.group_sweep === '1' && !!settings.group_chat_id && !!bot;
 const lastSweep = () => { try { return JSON.parse(settings.group_sweep_last || 'null'); } catch { return null; } };
 let sweeping = null;
 
-// Запускает проверку, если пора (или force). Идущую вторую не запускает — возвращает её же.
-function sweepGroup(force = false) {
+// Запускает проверку, если пора, или сразу (force — администратор by нажал «Сверить»).
+// Идущую вторую не запускает — возвращает её же.
+function sweepGroup(force = false, by = null) {
   if (!sweeping && sweepOn() && (force || Date.now() - (lastSweep()?.at || 0) >= SWEEP_EVERY)) {
-    sweeping = runSweep().finally(() => { sweeping = null; });
+    sweeping = runSweep(force, by).finally(() => { sweeping = null; });
   }
   return sweeping || Promise.resolve(lastSweep());
 }
 
-async function runSweep() {
+async function runSweep(manual, by) {
   const res = { at: Date.now(), checked: 0, blocked: [], unblocked: [], skipped: [], cancelled: 0, failed: 0, error: '' };
+  const results = [];
   const before = lastSweep();
   const st = await botGroupStatus();
   if (!['creator', 'administrator', 'member', 'restricted'].includes(st)) {
@@ -625,6 +628,7 @@ async function runSweep() {
     let active = 0;
     for (const u of await db.listGroupCheck()) {
       const ok = await groupMember(u.id);
+      results.push({ id: u.id, name: u.name, ok });
       await new Promise(r => setTimeout(r, 50)); // не упираемся в лимиты Telegram
       if (ok === null) { res.failed++; continue; }
       res.checked++;
@@ -647,6 +651,8 @@ async function runSweep() {
   }
   await db.setSettings({ group_sweep_last: JSON.stringify(res) }, null);
   settings.group_sweep_last = JSON.stringify(res);
+  await db.addGroupCheck({ ...res, kind: manual ? 'manual' : 'auto', by, results, ms: Date.now() - res.at })
+    .catch(e => console.error('Журнал проверки группы:', e.message));
   if (res.blocked.length || res.unblocked.length) broadcast({ type: 'users' });
   // администраторам — только если что-то поменялось или появилась новая ошибка
   if (res.blocked.length || res.unblocked.length || (res.error && res.error !== before?.error)) {
@@ -661,9 +667,14 @@ async function runSweep() {
   return res;
 }
 
-// Снимает блокировку, которую поставила проверка группы
-async function reopenAccess(userId) {
+// Снимает блокировку, которую поставила проверка группы. kind — почему не дождались сверки:
+// join — Telegram сообщил о вступлении, login — человек зашёл, и бот проверил его сам; такое тоже пишем в журнал
+async function reopenAccess(userId, kind, name) {
   await db.setUserStatus(userId, 'approved', null);
+  if (kind) {
+    db.addGroupCheck({ kind, checked: 1, unblocked: [name], results: [{ id: userId, name, ok: true }] })
+      .catch(e => console.error('Журнал проверки группы:', e.message));
+  }
   broadcast({ type: 'users' });
   bot?.notify(userId, '✅ Вы снова в рабочей группе — доступ к Переговорке открыт.');
 }
@@ -890,8 +901,14 @@ async function handleAdmin(req, res, url, user) {
 
   if (url.pathname === '/api/admin/group-sweep' && req.method === 'POST') {
     if (!sweepOn()) return send(res, 400, { error: 'Сначала включите проверку и сохраните настройки' });
-    await sweepGroup(true);
+    await sweepGroup(true, user?.id);
     return send(res, 200, await adminSettings());
+  }
+
+  if (url.pathname === '/api/admin/group-checks' && req.method === 'GET') {
+    return send(res, 200, await db.listGroupChecks({
+      before: Number(url.searchParams.get('before')) || 0, changes: url.searchParams.get('changes') === '1',
+    }));
   }
 
   if (url.pathname === '/api/admin/group-test' && req.method === 'POST') {

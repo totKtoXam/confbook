@@ -282,6 +282,14 @@
     return data;
   }
 
+  // Кнопка ждёт ответа сервера: крутится индикатор, нажать второй раз нельзя
+  function setBusy(btn, on) {
+    if (!btn) return;
+    btn.disabled = on;
+    btn.classList.toggle('loading', on);
+    if (on) btn.setAttribute('aria-busy', 'true'); else btn.removeAttribute('aria-busy');
+  }
+
   function upsertLocal(ev) {
     const i = state.events.findIndex(e => e.id === ev.id);
     if (i >= 0) state.events[i] = ev; else state.events.push(ev);
@@ -414,14 +422,14 @@
     async function save() {
       const name = $('input[name=nm]:checked', el).value === 'tg' ? tgName : input.value.trim();
       if (!name) { err.textContent = 'Введите имя'; err.hidden = false; input.focus(); return; }
-      btn.disabled = true;
+      setBusy(btn, true);
       try {
         state.me = (await api('PUT', 'api/me', { name })).user;
         L.locked = false;
         closeLayer(L);
         renderUser();
         if (first) openLinkedEvent();
-      } catch (e) { err.textContent = e.message; err.hidden = false; btn.disabled = false; }
+      } catch (e) { err.textContent = e.message; err.hidden = false; setBusy(btn, false); }
     }
     el.addEventListener('click', e => {
       const a = e.target.closest('[data-act]')?.dataset.act;
@@ -1042,7 +1050,8 @@
   }
 
   // ============ Администрирование ============
-  // Панель администратора: пользователи (подтвердить, заблокировать, разблокировать) и настройки бота и группы.
+  // Панель администратора: пользователи (подтвердить, заблокировать, разблокировать), настройки бота и группы
+  // и журнал сверок с группой.
   // На компьютере — панель справа, на телефоне — на весь экран.
   let adminView = null;
   const USER_ST = { pending: 'Ждёт проверки', approved: 'Подтверждён', blocked: 'Заблокирован' };
@@ -1063,11 +1072,12 @@
       <div class="adm-tabs" role="tablist">
         <button type="button" role="tab" data-tab="users">Пользователи<span class="badge warn" data-pending hidden></span></button>
         <button type="button" role="tab" data-tab="settings">Настройки</button>
+        <button type="button" role="tab" data-tab="log">Журнал</button>
       </div>
       <div class="dlg-body adm-body"></div>`;
     const L = pushLayer(el, { scrim: true, dismiss: false, onClose: () => { adminView = null; } });
     const body = $('.adm-body', el);
-    const v = { tab, users: null, filter: 'all', q: '' };
+    const v = { tab, users: null, filter: 'all', q: '', log: [], logChanges: false };
 
     function syncTabs() {
       $$('[data-tab]', el).forEach(b => {
@@ -1118,7 +1128,7 @@
           </div><div class="adm-act">${acts}</div></li>`;
       }).join('') : '<li class="adm-empty">Никого не нашлось</li>';
     }
-    async function userAction(id, action) {
+    async function userAction(id, action, btn) {
       const u = v.users.find(x => x.id === id);
       if (!u) return;
       if (action === 'block') {
@@ -1155,11 +1165,12 @@
         });
         return;
       }
+      setBusy(btn, true);
       try {
         v.users = (await api('POST', `api/admin/users/${id}`, { action })).users;
         renderList();
         snackbar(action === 'approve' ? `${u.name} подтверждён` : `${u.name} разблокирован`);
-      } catch (e) { snackbar(e.message); }
+      } catch (e) { setBusy(btn, false); snackbar(e.message); }
     }
 
     // --- настройки ---
@@ -1201,7 +1212,8 @@
           ${sweepNote(s)}
           <div class="auth-err" data-err="group" role="alert" hidden></div>
           <div class="adm-btns">
-            ${s.groupSweep ? '<button type="button" class="btn-outline" data-act="sweep" title="Сверить пользователей с группой прямо сейчас">Сверить</button>' : ''}
+            ${s.groupSweep ? `<button type="button" class="btn-text" data-act="log" title="Все сверки с группой">Журнал</button>
+              <button type="button" class="btn-outline" data-act="sweep" title="Сверить пользователей с группой прямо сейчас">Сверить</button>` : ''}
             <button type="button" class="btn-outline" data-act="test" title="Отправить проверочное сообщение в группу">Проверить</button>
             <button type="button" class="btn-filled" data-act="save-group">Сохранить</button>
           </div>
@@ -1263,7 +1275,7 @@
       });
     }
     async function settingsAction(act, btn) {
-      btn.disabled = true;
+      setBusy(btn, true);
       try {
         if (act === 'save-group') { err('group'); await saveGroup(); snackbar('Настройки сохранены'); showSettings(); }
         else if (act === 'people') {
@@ -1299,23 +1311,90 @@
           });
         }
       } catch (e) { err(act === 'token' || act === 'people' ? act : 'group', e.message); }
-      finally { btn.disabled = false; }
+      finally { setBusy(btn, false); }
+    }
+
+    // --- журнал сверок с группой ---
+    const CHECK_KIND = { auto: 'По расписанию', manual: 'Вручную', join: 'Вступил в группу', login: 'Зашёл — бот проверил сам' };
+    const CHECK_WHO = { true: ['in', 'check', 'в группе'], false: ['out', 'close', 'нет в группе'], null: ['unk', 'help', 'Telegram не ответил'] };
+    async function showLog() {
+      body.innerHTML = `<div class="adm-tools">
+          <p class="f-hint">Сверки с группой — раз в 30 минут и по кнопке «Сверить», а ещё случаи, когда человек вернулся в группу
+            и доступ открылся сразу. История хранится целиком.</p>
+          <div class="adm-filters" role="group" aria-label="Фильтр">
+            <button type="button" class="f-chip" data-lf="all">Все</button>
+            <button type="button" class="f-chip" data-lf="changes">С изменениями и ошибками</button>
+          </div>
+        </div><ul class="adm-log"><li class="adm-empty">Загрузка…</li></ul>
+        <div class="adm-more" hidden><button type="button" class="btn-outline" data-more>Показать ещё</button></div>`;
+      v.log = [];
+      syncLogFilter();
+      await loadLog();
+    }
+    function syncLogFilter() {
+      $$('[data-lf]', body).forEach(b => {
+        const on = (b.dataset.lf === 'changes') === v.logChanges;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on);
+      });
+    }
+    async function loadLog(btn) {
+      const before = v.log.length ? v.log[v.log.length - 1].id : 0, changes = v.logChanges;
+      setBusy(btn, true);
+      let r;
+      try { r = await api('GET', `api/admin/group-checks?before=${before}${changes ? '&changes=1' : ''}`); }
+      catch (e) { setBusy(btn, false); snackbar(e.message); return; }
+      setBusy(btn, false);
+      // пока грузилось, могли переключить вкладку или фильтр
+      if (v.tab !== 'log' || changes !== v.logChanges) return;
+      v.log.push(...r.checks);
+      const list = $('.adm-log', body);
+      list.innerHTML = v.log.length ? v.log.map(logItem).join('')
+        : `<li class="adm-empty">${changes ? 'Изменений и ошибок не было' : 'Сверок ещё не было'}</li>`;
+      $('.adm-more', body).hidden = !r.more;
+    }
+    function logItem(c) {
+      const line = (cls, ic, text) => `<div class="log-s ${cls}">${icon(ic, 16)}<span>${text}</span></div>`;
+      const names = a => esc(a.join(', '));
+      const sweep = c.kind === 'auto' || c.kind === 'manual';
+      const lines = [
+        c.error && line('warn', 'warn', esc(c.error)),
+        c.blocked.length && line('bad', 'close', `Заблокированы — нет в группе: ${names(c.blocked)}${c.cancelled ? `. Отменено их броней: ${c.cancelled}` : ''}`),
+        c.unblocked.length && line('ok', 'check', `Вернулись в группу, доступ открыт: ${names(c.unblocked)}`),
+        c.skipped.length && line('warn', 'shield', `Администраторы не в группе — не тронуты: ${names(c.skipped)}`),
+        c.failed && line('warn', 'help', `Telegram не ответил про ${c.failed}`),
+      ].filter(Boolean);
+      if (!lines.length) lines.push(line('ok', 'check', 'Все на месте'));
+      const meta = [CHECK_KIND[c.kind] || c.kind, c.kind === 'manual' && c.byName && esc(c.byName),
+        sweep && `проверено ${c.checked}`, c.ms >= 1000 && `${(c.ms / 1000).toFixed(1)} с`].filter(Boolean).join(' · ');
+      const who = sweep && c.results.length ? `<details><summary>Кого проверили (${c.results.length})</summary><div class="log-who">${
+        c.results.map(x => { const [cls, ic, t] = CHECK_WHO[x.ok]; return `<span class="${cls}" title="${t}">${icon(ic, 14)}${esc(x.name)}</span>`; }).join('')
+      }</div></details>` : '';
+      return `<li><div class="log-h"><b>${fmtWhen(c.at)}</b><span>${meta}</span></div>${lines.join('')}${who}</li>`;
     }
 
     function show() {
       syncTabs();
-      if (v.tab === 'users') showUsers(); else showSettings();
+      if (v.tab === 'users') showUsers(); else if (v.tab === 'log') showLog(); else showSettings();
     }
     el.addEventListener('click', e => {
       const t = e.target.closest('[data-tab]');
       if (t && t.dataset.tab !== v.tab) { v.tab = t.dataset.tab; show(); return; }
       const a = e.target.closest('[data-act]');
       if (a?.dataset.act === 'close') { closeLayer(L); return; }
+      if (a?.dataset.act === 'log') { v.tab = 'log'; show(); return; }
       if (a) { settingsAction(a.dataset.act, a); return; }
+      const lf = e.target.closest('[data-lf]');
+      if (lf) {
+        if ((lf.dataset.lf === 'changes') !== v.logChanges) { v.logChanges = !v.logChanges; v.log = []; syncLogFilter(); loadLog(); }
+        return;
+      }
+      const more = e.target.closest('[data-more]');
+      if (more) { loadLog(more); return; }
       const f = e.target.closest('[data-filter]');
       if (f) { v.filter = f.dataset.filter; renderList(); return; }
       const u = e.target.closest('[data-uact]');
-      if (u) userAction(Number(u.dataset.uid), u.dataset.uact);
+      if (u) userAction(Number(u.dataset.uid), u.dataset.uact, u);
     });
     adminView = {
       close() { closeLayer(L); },
@@ -1622,21 +1701,22 @@
       else if (a === 'delete') { closeLayer(L); cancelEvent(ev); }
       else if (a === 'ask') { closeLayer(L); askCancel(ev); }
       const rsvp = e.target.closest('[data-rsvp]');
-      if (rsvp && !rsvp.classList.contains('on')) {
+      if (rsvp && !rsvp.classList.contains('on') && !rsvp.disabled) {
         haptic();
+        setBusy(rsvp, true);
         try {
           const r = await api('POST', `api/events/${encodeURIComponent(id)}/rsvp`, { answer: rsvp.dataset.rsvp });
           reopen(r.event);
           snackbar(rsvp.dataset.rsvp === 'accepted' ? 'Отметили: вы придёте' : 'Отметили: вы не придёте — автор узнает');
-        } catch (err) { snackbar(err.message); }
+        } catch (err) { setBusy(rsvp, false); snackbar(err.message); }
       }
       const keep = e.target.closest('[data-keep]');
       if (keep) {
-        keep.disabled = true;
+        setBusy(keep, true);
         try {
           reopen((await api('POST', `api/cancel-requests/${keep.dataset.keep}`, { approve: false })).event);
           snackbar('Бронь оставлена — мы сообщим об этом в Telegram');
-        } catch (err) { keep.disabled = false; snackbar(err.message); }
+        } catch (err) { setBusy(keep, false); snackbar(err.message); }
       }
       const approve = e.target.closest('[data-approve]');
       if (approve) {
@@ -1719,11 +1799,11 @@
       sync();
       if (btn.disabled || busy) return;
       busy = true;
-      btn.disabled = true;
+      setBusy(btn, true);
       try {
         await o.onSubmit({ confirm: m ? m.value.trim() : undefined, reason: r ? r.value.trim() : undefined });
         closeLayer(L);
-      } catch (e) { err.textContent = e.message; err.hidden = false; busy = false; sync(); }
+      } catch (e) { err.textContent = e.message; err.hidden = false; busy = false; setBusy(btn, false); sync(); }
     }
     el.addEventListener('input', sync);
     el.addEventListener('click', e => {
@@ -2105,12 +2185,12 @@
       };
       const saveBtns = $$('[data-act=save]', el);
       saving = true;
-      saveBtns.forEach(b => { b.disabled = true; });
+      saveBtns.forEach(b => setBusy(b, true));
       try {
         await putEvent(ev);
       } catch (e) {
         saving = false;
-        saveBtns.forEach(b => { b.disabled = false; });
+        saveBtns.forEach(b => setBusy(b, false));
         // кто-то занял это время раньше — показываем ту бронь и ближайшее свободное окно
         if (e.status === 409 && e.data.conflict) { upsertLocal(normalizeEvent(e.data.conflict)); renderSidebar(); checkConflict(); }
         else showErr(e.message);

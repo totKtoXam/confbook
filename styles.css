@@ -890,7 +890,22 @@ label.menu-item { cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .loading::after { animation: spin 1.6s linear infinite !important; }
 }
+
+/* кнопка ждёт ответа сервера: вместо надписи крутится индикатор, ширина не меняется */
+.loading { position: relative; pointer-events: none; color: transparent !important; }
+.loading > * { visibility: hidden; }
+.loading::after {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px;
+  border-radius: 50%; border: 2px solid var(--ld, var(--primary)); border-right-color: transparent;
+  animation: spin .7s linear infinite;
+}
+.btn-filled.loading { --ld: var(--on-primary); }
+.btn-filled.danger.loading { --ld: var(--surface); }
+.btn-text.danger.loading { --ld: var(--err); }
+.btn-outline.loading, .rsvp button.loading { --ld: var(--text2); }
+.btn-filled.loading:disabled { opacity: .85; cursor: progress; }
 
 /* ============ Отметки на бронях ============ */
 /* моя и «приду» — сплошная заливка; позвали, но не ответил — бледная с пунктиром и «?»;
@@ -1043,6 +1058,26 @@ label.menu-item { cursor: pointer; }
 .adm-note.warn { background: color-mix(in srgb, #e2a300 16%, transparent); }
 .adm-note .ic { flex: none; margin-top: 1px; }
 .adm-sec pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--field); font-size: 13px; line-height: 1.5; }
+
+/* журнал сверок с группой */
+.adm-log { list-style: none; margin: 0; padding: 0; }
+.adm-log > li { padding: 10px 4px; border-bottom: 1px solid var(--line-soft); }
+.log-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.log-h b { font-size: 14px; }
+.log-h span { font-size: 12px; color: var(--text3); }
+.log-s { display: flex; gap: 6px; align-items: flex-start; margin-top: 4px; font-size: 13px; line-height: 1.45; color: var(--text2); }
+.log-s .ic { flex: none; margin-top: 1px; }
+.log-s.ok .ic { color: var(--ok); }
+.log-s.warn .ic { color: #e2a300; }
+.log-s.bad .ic { color: var(--err); }
+.adm-log details { margin-top: 4px; font-size: 13px; }
+.adm-log summary { cursor: pointer; color: var(--primary); font-weight: 600; padding: 2px 0; }
+.log-who { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; color: var(--text2); }
+.log-who span { display: inline-flex; align-items: center; gap: 4px; }
+.log-who .in .ic { color: var(--ok); }
+.log-who .out .ic { color: var(--err); }
+.log-who .unk .ic { color: var(--text3); }
+.adm-more { display: flex; justify-content: center; padding: 12px 0; }
 
 /* выбор в строке меню (за сколько напоминать) */
 .menu-select {

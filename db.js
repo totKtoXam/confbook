@@ -149,6 +149,24 @@ create table if not exists reminders (
   primary key (booking_id, user_id, starts_at)
 );
 
+-- журнал сверок с группой: плановые и по кнопке «Сверить», а ещё разблокировки при вступлении в группу и при входе.
+-- results — кого проверили: [{ id, name, ok }], ok = null — Telegram не ответил
+create table if not exists group_checks (
+  id         bigserial primary key,
+  at         timestamptz not null default now(),
+  kind       text not null,
+  by_user    bigint,
+  checked    int not null default 0,
+  failed     int not null default 0,
+  cancelled  int not null default 0,
+  blocked    jsonb not null default '[]',
+  unblocked  jsonb not null default '[]',
+  skipped    jsonb not null default '[]',
+  results    jsonb not null default '[]',
+  error      text not null default '',
+  ms         int not null default 0
+);
+
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
 exception when duplicate_object then null; end $$;
@@ -488,7 +506,7 @@ async function upsertTgUser(u) {
          on conflict (key) do update set name = excluded.name, email = excluded.email, tg_user_id = excluded.tg_user_id`,
         [name, email, u.id, 'tg:' + u.id]);
     }
-    return { id: u.id, created: row.created, status: row.status, byGroup: row.blocked_by_group };
+    return { id: u.id, name, created: row.created, status: row.status, byGroup: row.blocked_by_group };
   });
 }
 
@@ -722,6 +740,34 @@ async function countGroupPeople() {
   return Number((await pool.query('select count(*) as n from people where in_group')).rows[0].n);
 }
 
+// ============ Журнал сверок с группой ============
+async function addGroupCheck(r) {
+  await pool.query(`
+    insert into group_checks (kind, by_user, checked, failed, cancelled, blocked, unblocked, skipped, results, error, ms)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+  [r.kind, r.by || null, r.checked || 0, r.failed || 0, r.cancelled || 0, JSON.stringify(r.blocked || []),
+    JSON.stringify(r.unblocked || []), JSON.stringify(r.skipped || []), JSON.stringify(r.results || []), r.error || '', r.ms || 0]);
+}
+
+// Записи журнала, новые сверху, страницами. changes — только те, где кого-то заблокировали, разблокировали или была ошибка.
+async function listGroupChecks({ before = 0, changes = false, limit = 30 } = {}) {
+  const r = await pool.query(`
+    select g.*, extract(epoch from g.at) * 1000 as at_ms,
+           coalesce(nullif(u.display_name, ''), nullif(trim(u.first_name || ' ' || u.last_name), ''), '@' || u.username) as by_name
+    from group_checks g left join users u on u.id = g.by_user
+    where ($1 = 0 or g.id < $1)
+      and (not $2 or g.error <> '' or g.blocked <> '[]' or g.unblocked <> '[]' or g.failed > 0)
+    order by g.id desc limit $3`, [before, changes, limit + 1]);
+  return {
+    checks: r.rows.slice(0, limit).map(x => ({
+      id: Number(x.id), at: Math.round(x.at_ms), kind: x.kind, byName: x.by_name || '',
+      checked: x.checked, failed: x.failed, cancelled: x.cancelled,
+      blocked: x.blocked, unblocked: x.unblocked, skipped: x.skipped, results: x.results, error: x.error, ms: x.ms,
+    })),
+    more: r.rows.length > limit,
+  };
+}
+
 // ============ Настройки ============
 async function getSettings() {
   const r = await pool.query('select key, value from settings');
@@ -746,6 +792,6 @@ module.exports = {
   upsertTgUser, getUser, setDisplayName, setNotify, setRemind, createSession, revokeSession, sessionUser,
   takeDueReminders, listAppointed, setAppointed,
   listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, getSettings, setSettings,
-  markGroupMember, importGroupPeople, countGroupPeople,
+  markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,
   SESSION_DAYS, ROOM_TZ,
 };
