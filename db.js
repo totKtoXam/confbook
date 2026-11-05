@@ -12,6 +12,10 @@ const pool = new Pool({
 
 const SESSION_DAYS = 365;
 
+// Часовой пояс зала: время брони хранится местным, поэтому «уже прошла» считаем по местным часам
+const ROOM_TZ = /^[\w/+-]{1,64}$/.test(process.env.ROOM_TZ || '') ? process.env.ROOM_TZ : 'Asia/Almaty';
+const NOT_ENDED = `(b.day + make_interval(mins => b.end_min)) > (now() at time zone '${ROOM_TZ}')`;
+
 // ============ Схема ============
 // Справочники people и teams пополняются при каждом сохранении брони и при входе через Telegram,
 // поэтому подсказки в форме читаются из них напрямую, без distinct по истории броней.
@@ -83,6 +87,48 @@ alter table users add column if not exists display_name text not null default ''
 alter table users add column if not exists name_confirmed boolean not null default false;
 -- присылать ли сообщения бота о новых встречах
 alter table users add column if not exists notify boolean not null default true;
+
+-- Модерация: кто входил до её появления, уже подтверждён; новые ждут решения администратора,
+-- но доступ у них есть сразу. Заблокированных не пускает ни сайт, ни бот.
+alter table users add column if not exists status text not null default 'approved';
+alter table users alter column status set default 'pending';
+alter table users add column if not exists status_at timestamptz;
+alter table users add column if not exists status_by bigint;
+
+-- Ничего не удаляется: сессии отзываются, брони отменяются, убранные участники помечаются
+alter table sessions add column if not exists revoked_at timestamptz;
+alter table bookings add column if not exists deleted_at timestamptz;
+alter table bookings add column if not exists deleted_by bigint;
+alter table bookings add column if not exists delete_reason text not null default '';
+create index if not exists bookings_live_day on bookings(day) where deleted_at is null;
+
+-- ответ на приглашение: pending — ещё не ответил, accepted — придёт, declined — не придёт.
+-- У тех, кого добавили до появления ответов, считаем «придёт».
+alter table booking_participants add column if not exists status text not null default 'accepted';
+alter table booking_participants alter column status set default 'pending';
+alter table booking_participants add column if not exists responded_at timestamptz;
+alter table booking_participants add column if not exists removed_at timestamptz;
+
+-- просьба отменить чужую бронь: pending → approved (отменили) | rejected (оставили) | void (бронь отменили иначе)
+create table if not exists cancel_requests (
+  id            serial primary key,
+  booking_id    text not null references bookings(id),
+  requested_by  bigint not null references users(id),
+  reason        text not null,
+  status        text not null default 'pending',
+  decided_by    bigint,
+  decided_at    timestamptz,
+  created_at    timestamptz not null default now()
+);
+create index if not exists cancel_requests_open on cancel_requests(booking_id) where status = 'pending';
+
+-- настройки, которые меняет администратор: токен бота, группа для уведомлений
+create table if not exists settings (
+  key         text primary key,
+  value       text not null default '',
+  updated_at  timestamptz not null default now(),
+  updated_by  bigint
+);
 
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
@@ -158,19 +204,30 @@ async function directory() {
 }
 
 // ============ Брони ============
+// Имя пользователя для подписей: выбранное, иначе из Telegram, иначе @username
+const userName = a => `coalesce(nullif(${a}.display_name, ''), nullif(trim(${a}.first_name || ' ' || ${a}.last_name), ''), '@' || ${a}.username)`;
+
 const BOOKING_SELECT = `
   select b.id, b.title, to_char(b.day, 'YYYY-MM-DD') as date, b.start_min, b.end_min,
          b.description, b.links, b.color,
          extract(epoch from b.created_at) * 1000 as created_at,
          extract(epoch from b.updated_at) * 1000 as updated_at,
-         a.id as author_id, a.name as author_name, a.email as author_email,
+         b.deleted_at is not null as deleted,
+         a.id as author_id, a.name as author_name, a.email as author_email, a.tg_user_id as author_tg,
          coalesce(t.name, '') as team,
-         u.id as cb_id, u.first_name as cb_first, u.last_name as cb_last, u.display_name as cb_shown,
+         u.id as cb_id, ${userName('u')} as cb_name,
          coalesce((
-           select json_agg(json_build_object('id', p.id, 'name', p.name, 'email', p.email) order by bp.pos)
+           select json_agg(json_build_object('id', p.id, 'name', p.name, 'email', p.email,
+                                             'tg', p.tg_user_id, 'status', bp.status) order by bp.pos)
            from booking_participants bp join people p on p.id = bp.person_id
-           where bp.booking_id = b.id
-         ), '[]') as participants
+           where bp.booking_id = b.id and bp.removed_at is null
+         ), '[]') as participants,
+         coalesce((
+           select json_agg(json_build_object('id', r.id, 'by', r.requested_by, 'byName', ${userName('ru')},
+                                             'reason', r.reason, 'at', round(extract(epoch from r.created_at) * 1000)) order by r.id)
+           from cancel_requests r join users ru on ru.id = r.requested_by
+           where r.booking_id = b.id and r.status = 'pending'
+         ), '[]') as requests
   from bookings b
   left join people a on a.id = b.author_id
   left join teams t on t.id = b.team_id
@@ -180,35 +237,58 @@ const toEvent = r => ({
   id: r.id, title: r.title, date: r.date, start: r.start_min, end: r.end_min,
   description: r.description, links: r.links, color: r.color,
   participants: r.participants,
-  author: r.author_id ? { id: r.author_id, name: r.author_name, email: r.author_email } : null,
+  author: r.author_id
+    ? { id: r.author_id, name: r.author_name, email: r.author_email, userId: r.author_tg ? Number(r.author_tg) : null }
+    : null,
   team: r.team,
-  createdBy: r.cb_id ? { id: Number(r.cb_id), name: r.cb_shown || [r.cb_first, r.cb_last].filter(Boolean).join(' ') } : null,
+  createdBy: r.cb_id ? { id: Number(r.cb_id), name: r.cb_name } : null,
+  requests: r.requests,
   createdAt: Math.round(r.created_at), updatedAt: Math.round(r.updated_at),
+  ...(r.deleted ? { deleted: true } : {}),
 });
 
 async function listBookings() {
-  const r = await pool.query(BOOKING_SELECT + ' order by b.day, b.start_min');
+  const r = await pool.query(BOOKING_SELECT + ' where b.deleted_at is null order by b.day, b.start_min');
   return r.rows.map(toEvent);
 }
+// Бронь по id, в том числе отменённая (у неё deleted: true)
 async function getBooking(id, c = pool) {
   const r = await c.query(BOOKING_SELECT + ' where b.id = $1', [id]);
   return r.rows[0] ? toEvent(r.rows[0]) : null;
 }
 
-// Сохраняет бронь. Возвращает { event } или { conflict } — если время уже занято.
+// Кому из участников и автора брони писать в Telegram: тем, кто входил через бота, не выключил уведомления
+// и не заблокирован. Тот, кто сам сделал изменение, не уведомляется.
+async function audience(c, bookingId, exceptUserId) {
+  const r = await c.query(`
+    select distinct u.id from bookings b
+    join people p on p.id = b.author_id
+      or p.id in (select person_id from booking_participants where booking_id = b.id and removed_at is null)
+    join users u on u.id = p.tg_user_id
+    where b.id = $1 and u.notify and u.status <> 'blocked' and u.id is distinct from $2`, [bookingId, exceptUserId]);
+  return r.rows.map(x => Number(x.id));
+}
+
+// Сохраняет бронь. Возвращает { conflict } — если время уже занято, иначе { event, created, moved, notify }.
+// Ответы участников сохраняются; при переносе на другое время все, кроме сохранившего и автора, отвечают заново.
 async function saveBooking(b, userId) {
   return tx(async c => {
     // брони одного дня сохраняются строго по очереди — два человека не займут одно время
     await c.query('select pg_advisory_xact_lock(hashtext($1))', ['confbook:' + b.date]);
     const clash = await c.query(
-      'select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min order by start_min limit 1',
+      `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null
+       order by start_min limit 1`,
       [b.id, b.date, b.start, b.end]);
     if (clash.rows[0]) return { conflict: await getBooking(clash.rows[0].id, c) };
 
-    const prev = (await c.query('select author_id, team_id from bookings where id = $1 for update', [b.id])).rows[0];
-    const prevPeople = prev
-      ? (await c.query('select person_id from booking_participants where booking_id = $1', [b.id])).rows.map(r => r.person_id)
-      : [];
+    const prev = (await c.query(
+      `select author_id, team_id, to_char(day, 'YYYY-MM-DD') as date, start_min, end_min from bookings where id = $1 for update`,
+      [b.id])).rows[0];
+    const moved = !!prev && (prev.date !== b.date || prev.start_min !== b.start || prev.end_min !== b.end);
+    const prevStatus = new Map(prev
+      ? (await c.query('select person_id, status from booking_participants where booking_id = $1 and removed_at is null', [b.id]))
+        .rows.map(r => [r.person_id, r.status])
+      : []);
     const authorId = b.author ? await resolvePerson(c, b.author) : null;
     const teamId = await resolveTeam(c, b.team);
     const ids = [];
@@ -216,6 +296,9 @@ async function saveBooking(b, userId) {
       const id = await resolvePerson(c, p);
       if (id && !ids.includes(id)) ids.push(id);
     }
+    const saverPerson = userId
+      ? (await c.query('select id from people where tg_user_id = $1', [userId])).rows[0]?.id
+      : null;
 
     await c.query(`
       insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by)
@@ -225,15 +308,29 @@ async function saveBooking(b, userId) {
         description = excluded.description, links = excluded.links, color = excluded.color,
         author_id = excluded.author_id, team_id = excluded.team_id, updated_at = now()`,
       [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId]);
-    await c.query('delete from booking_participants where booking_id = $1', [b.id]);
+
+    // сохранивший точно придёт; автор — тоже, пока сам не ответит иначе
+    const status = ids.map(id => {
+      if (id === saverPerson) return 'accepted';
+      if (prevStatus.has(id) && !moved) return prevStatus.get(id);
+      return id === authorId ? 'accepted' : 'pending';
+    });
     if (ids.length) {
-      await c.query(
-        'insert into booking_participants (booking_id, person_id, pos) select $1, unnest($2::int[]), generate_subscripts($2::int[], 1)',
-        [b.id, ids]);
+      await c.query(`
+        insert into booking_participants (booking_id, person_id, pos, status)
+        select $1, x.id, x.pos, x.status from unnest($2::int[], $3::text[]) with ordinality as x(id, status, pos)
+        on conflict (booking_id, person_id) do update set
+          pos = excluded.pos, removed_at = null, status = excluded.status,
+          responded_at = case when booking_participants.removed_at is null and booking_participants.status = excluded.status
+                              then booking_participants.responded_at end`,
+        [b.id, ids, status]);
     }
+    await c.query(
+      'update booking_participants set removed_at = now() where booking_id = $1 and removed_at is null and not (person_id = any($2::int[]))',
+      [b.id, ids]);
 
     // счётчики для сортировки подсказок: считаем только новых участников, автора и команду этой брони
-    const fresh = ids.filter(id => !prevPeople.includes(id));
+    const fresh = ids.filter(id => !prevStatus.has(id));
     if (authorId && (!prev || prev.author_id !== authorId) && !fresh.includes(authorId)) fresh.push(authorId);
     if (fresh.length) await c.query('update people set use_count = use_count + 1, last_used_at = now() where id = any($1)', [fresh]);
     if (teamId && (!prev || prev.team_id !== teamId)) {
@@ -243,35 +340,115 @@ async function saveBooking(b, userId) {
     if (teamId && authorId) {
       await c.query('update users set team_id = $2 where id = (select tg_user_id from people where id = $1)', [authorId, teamId]);
     }
-    // кого уведомить в Telegram: новых участников и нового автора, кроме того, кто сохраняет
-    const added = ids.filter(id => !prevPeople.includes(id));
-    if (authorId && (!prev || prev.author_id !== authorId) && !added.includes(authorId)) added.push(authorId);
-    const notify = added.length
+
+    // Кому писать в Telegram: новым участникам и новому автору — приглашение,
+    // остальным, кого попросили ответить заново, — что встречу перенесли.
+    const kinds = new Map();
+    ids.forEach((id, i) => {
+      if (!prevStatus.has(id)) kinds.set(id, { kind: 'invite', rsvp: status[i] === 'pending' });
+      else if (moved && status[i] === 'pending') kinds.set(id, { kind: 'moved', rsvp: true });
+    });
+    if (authorId && (!prev || prev.author_id !== authorId) && !kinds.has(authorId)) {
+      kinds.set(authorId, { kind: 'invite', rsvp: false });
+    }
+    const notify = kinds.size
       ? (await c.query(
-        `select p.tg_user_id, p.id = $3 as author from people p join users u on u.id = p.tg_user_id
-         where p.id = any($1) and u.notify and p.tg_user_id is distinct from $2`,
-        [added, userId, authorId])).rows.map(r => ({ tgId: Number(r.tg_user_id), author: r.author }))
+        `select p.id, p.tg_user_id from people p join users u on u.id = p.tg_user_id
+         where p.id = any($1) and u.notify and u.status <> 'blocked' and p.tg_user_id is distinct from $2`,
+        [[...kinds.keys()], userId])).rows
+        .map(r => ({ tgId: Number(r.tg_user_id), author: r.id === authorId, ...kinds.get(r.id) }))
       : [];
-    return { event: await getBooking(b.id, c), notify };
+    return { event: await getBooking(b.id, c), created: !prev, moved, notify };
   });
 }
 
-async function deleteBooking(id) {
-  const r = await pool.query('delete from bookings where id = $1', [id]);
-  return r.rowCount > 0;
+// Отмена брони — запись остаётся с отметкой, кто, когда и почему отменил.
+// Висящие просьбы об отмене закрываются. Возвращает { event, notify } или null, если бронь уже отменена.
+async function cancelBookingTx(c, id, userId, reason) {
+  const r = await c.query(
+    `update bookings set deleted_at = now(), deleted_by = $2, delete_reason = $3
+     where id = $1 and deleted_at is null returning id`, [id, userId, reason || '']);
+  if (!r.rows[0]) return null;
+  await c.query(
+    `update cancel_requests set status = 'void', decided_by = $2, decided_at = now() where booking_id = $1 and status = 'pending'`,
+    [id, userId]);
+  return { event: await getBooking(id, c), notify: await audience(c, id, userId) };
+}
+
+function cancelBooking(id, userId, reason) {
+  return tx(c => cancelBookingTx(c, id, userId, reason));
+}
+
+// ============ Просьбы об отмене ============
+// Один человек — одна открытая просьба на бронь. Возвращает { request } или { exists } / { gone }.
+async function createCancelRequest(bookingId, userId, reason) {
+  return tx(async c => {
+    const b = (await c.query(
+      `select deleted_at, not ${NOT_ENDED} as past from bookings b where id = $1 for update`, [bookingId])).rows[0];
+    if (!b || b.deleted_at) return { gone: true };
+    if (b.past) return { past: true };
+    const open = (await c.query(
+      `select id from cancel_requests where booking_id = $1 and requested_by = $2 and status = 'pending'`,
+      [bookingId, userId])).rows[0];
+    if (open) return { exists: open.id };
+    const r = (await c.query(
+      'insert into cancel_requests (booking_id, requested_by, reason) values ($1, $2, $3) returning id',
+      [bookingId, userId, reason])).rows[0];
+    return { request: { id: r.id, bookingId, by: userId, reason } };
+  });
+}
+
+async function getCancelRequest(id) {
+  const r = (await pool.query(
+    `select r.id, r.booking_id, r.requested_by, r.reason, r.status, ${userName('u')} as by_name
+     from cancel_requests r join users u on u.id = r.requested_by where r.id = $1`, [id])).rows[0];
+  return r && { id: r.id, bookingId: r.booking_id, by: Number(r.requested_by), byName: r.by_name, reason: r.reason, status: r.status };
+}
+
+// Решение по просьбе. approve — бронь отменяется с причиной из просьбы.
+// Возвращает { request, event, notify } или { stale: status }, если по просьбе уже решили.
+async function decideCancelRequest(id, deciderId, approve) {
+  return tx(async c => {
+    const r = (await c.query(
+      `select r.id, r.booking_id, r.requested_by, r.reason, r.status, ${userName('u')} as by_name
+       from cancel_requests r join users u on u.id = r.requested_by where r.id = $1 for update of r`, [id])).rows[0];
+    if (!r) return null;
+    if (r.status !== 'pending') return { stale: r.status };
+    const request = { id: r.id, bookingId: r.booking_id, by: Number(r.requested_by), byName: r.by_name, reason: r.reason };
+    await c.query(
+      'update cancel_requests set status = $2, decided_by = $3, decided_at = now() where id = $1',
+      [id, approve ? 'approved' : 'rejected', deciderId]);
+    if (!approve) return { request, event: await getBooking(r.booking_id, c) };
+    const res = await cancelBookingTx(c, r.booking_id, deciderId, `по просьбе ${r.by_name}: ${r.reason}`);
+    if (!res) return { stale: 'void' };
+    return { request, ...res, notify: res.notify.filter(x => x !== request.by) };
+  });
+}
+
+// ============ Ответ на приглашение ============
+// answer: accepted | declined. Возвращает бронь или null, если человек в ней не участвует.
+async function setRsvp(bookingId, userId, answer) {
+  const r = await pool.query(`
+    update booking_participants bp set status = $3, responded_at = now()
+    from people p, bookings b
+    where p.id = bp.person_id and p.tg_user_id = $2 and bp.booking_id = $1 and bp.removed_at is null
+      and b.id = bp.booking_id and b.deleted_at is null
+    returning bp.booking_id`, [bookingId, userId, answer]);
+  return r.rows[0] ? getBooking(bookingId) : null;
 }
 
 // ============ Пользователи и сессии ============
 // Пользователь Telegram заводится в users и в справочнике people (если его уже вписывали по @username — связываем).
+// Возвращает { id, created, status }: created — вошёл впервые (его нужно показать администратору).
 async function upsertTgUser(u) {
   return tx(async c => {
-    const { display_name: shown } = (await c.query(`
+    const row = (await c.query(`
       insert into users (id, first_name, last_name, username) values ($1, $2, $3, $4)
       on conflict (id) do update set first_name = excluded.first_name, last_name = excluded.last_name,
         username = excluded.username, last_seen_at = now()
-      returning display_name`,
+      returning display_name, status, (xmax = 0) as created`,
       [u.id, u.first_name || '', u.last_name || '', u.username || ''])).rows[0];
-    const name = shown || [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : '');
+    const name = row.display_name || [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : '');
     const email = u.username ? '@' + u.username : '';
     let p = (await c.query('select id from people where tg_user_id = $1', [u.id])).rows[0];
     if (!p && email) {
@@ -285,7 +462,7 @@ async function upsertTgUser(u) {
          on conflict (key) do update set name = excluded.name, email = excluded.email, tg_user_id = excluded.tg_user_id`,
         [name, email, u.id, 'tg:' + u.id]);
     }
-    return u.id;
+    return { id: u.id, created: row.created, status: row.status };
   });
 }
 
@@ -299,12 +476,12 @@ async function createSession(userId) {
   return { token, maxAge: SESSION_DAYS * 86400 };
 }
 
-async function deleteSession(token) {
-  await pool.query('delete from sessions where token_hash = $1', [hashToken(token)]);
+async function revokeSession(token) {
+  await pool.query('update sessions set revoked_at = now() where token_hash = $1 and revoked_at is null', [hashToken(token)]);
 }
 
 const USER_SELECT = `
-  select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify,
+  select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify, u.status,
          p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
@@ -321,6 +498,7 @@ const toUser = r => {
     nameConfirmed: r.name_confirmed,
     notify: r.notify,
     username: r.username,
+    status: r.status,
     person: r.person_id ? { id: r.person_id, name: r.person_name, email: r.person_email } : null,
     team: r.team,
   };
@@ -353,19 +531,94 @@ async function sessionUser(token) {
   const h = hashToken(token);
   const r = await pool.query(
     `update sessions set expires_at = now() + make_interval(days => $2::int)
-     where token_hash = $1 and expires_at > now() returning user_id`, [h, SESSION_DAYS]);
+     where token_hash = $1 and expires_at > now() and revoked_at is null returning user_id`, [h, SESSION_DAYS]);
   if (!r.rows[0]) return null;
   pool.query('update users set last_seen_at = now() where id = $1', [r.rows[0].user_id]).catch(() => {});
   return getUser(r.rows[0].user_id);
 }
 
-async function cleanup() {
-  await pool.query('delete from sessions where expires_at < now()');
+// ============ Администрирование ============
+// Все пользователи: сначала ждущие проверки, затем по последнему входу
+async function listUsers() {
+  const r = await pool.query(`
+    select u.id, u.first_name, u.last_name, u.username, u.display_name, u.status, u.notify,
+           extract(epoch from u.created_at) * 1000 as created_at,
+           extract(epoch from u.last_seen_at) * 1000 as last_seen_at,
+           extract(epoch from u.status_at) * 1000 as status_at,
+           coalesce(t.name, '') as team,
+           (select count(*) from bookings b
+            where b.deleted_at is null and ${NOT_ENDED}
+              and (b.created_by = u.id or b.author_id = p.id)) as upcoming
+    from users u
+    left join people p on p.tg_user_id = u.id
+    left join teams t on t.id = u.team_id
+    order by u.status = 'pending' desc, u.last_seen_at desc`);
+  return r.rows.map(x => ({
+    id: Number(x.id),
+    name: x.display_name || [x.first_name, x.last_name].filter(Boolean).join(' ') || (x.username ? '@' + x.username : ''),
+    username: x.username, status: x.status, notify: x.notify, team: x.team,
+    upcoming: Number(x.upcoming),
+    createdAt: Math.round(x.created_at), lastSeenAt: Math.round(x.last_seen_at),
+    statusAt: x.status_at ? Math.round(x.status_at) : null,
+  }));
+}
+
+async function countPendingUsers() {
+  return Number((await pool.query(`select count(*) as n from users where status = 'pending'`)).rows[0].n);
+}
+
+async function setUserStatus(id, status, by) {
+  const r = await pool.query(
+    'update users set status = $2, status_at = now(), status_by = $3 where id = $1 returning id', [id, status, by]);
+  return r.rowCount > 0;
+}
+
+// Блокировка: сессии отзываются, будущие брони, которые человек создал или в которых он автор, отменяются,
+// его открытые просьбы об отмене закрываются. Возвращает [{ event, notify }] по отменённым броням.
+async function blockUser(id, by) {
+  return tx(async c => {
+    const r = await c.query(
+      `update users set status = 'blocked', status_at = now(), status_by = $2 where id = $1 returning id`, [id, by]);
+    if (!r.rows[0]) return null;
+    await c.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [id]);
+    await c.query(
+      `update cancel_requests set status = 'void', decided_by = $2, decided_at = now() where requested_by = $1 and status = 'pending'`,
+      [id, by]);
+    const own = await c.query(`
+      select b.id from bookings b left join people p on p.id = b.author_id
+      where b.deleted_at is null and ${NOT_ENDED} and (b.created_by = $1 or p.tg_user_id = $1)
+      order by b.day, b.start_min`, [id]);
+    const cancelled = [];
+    for (const { id: bid } of own.rows) {
+      const res = await cancelBookingTx(c, bid, by, 'пользователь заблокирован');
+      if (res) cancelled.push({ ...res, notify: res.notify.filter(x => x !== id) });
+    }
+    return cancelled;
+  });
+}
+
+// ============ Настройки ============
+async function getSettings() {
+  const r = await pool.query('select key, value from settings');
+  return Object.fromEntries(r.rows.map(x => [x.key, x.value]));
+}
+
+async function setSettings(values, by) {
+  await tx(async c => {
+    for (const [key, value] of Object.entries(values)) {
+      await c.query(
+        `insert into settings (key, value, updated_by) values ($1, $2, $3)
+         on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by`,
+        [key, String(value), by]);
+    }
+  });
 }
 
 module.exports = {
   pool, migrate, directory,
-  listBookings, getBooking, saveBooking, deleteBooking,
-  upsertTgUser, getUser, setDisplayName, setNotify, createSession, deleteSession, sessionUser, cleanup,
+  listBookings, getBooking, saveBooking, cancelBooking,
+  createCancelRequest, getCancelRequest, decideCancelRequest, setRsvp,
+  upsertTgUser, getUser, setDisplayName, setNotify, createSession, revokeSession, sessionUser,
+  listUsers, countPendingUsers, setUserStatus, blockUser, getSettings, setSettings,
   SESSION_DAYS,
 };

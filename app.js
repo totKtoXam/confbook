@@ -67,6 +67,11 @@
     calendar: '<path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zM9 14H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2zm-8 4H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2z"/>',
     event: '<path d="M17 12h-5v5h5v-5zM16 1v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-1V1h-2zm3 18H5V8h14v11z"/>',
     bell: '<path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>',
+    star: '<path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>',
+    help: '<path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/>',
+    shield: '<path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>',
+    block: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.9 7.9 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.9 7.9 0 0 1 20 12c0 4.42-3.58 8-8 8z"/>',
+    search: '<path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   };
   const icon = (name, size = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -203,6 +208,30 @@
     if (!u) return null;
     return { name: [u.first_name, u.last_name].filter(Boolean).join(' '), email: u.username ? '@' + u.username : '' };
   }
+  // Как бронь связана со мной: mine — я автор или бронировал; going / invited / declined — я участник
+  // и ответил «приду», ещё не ответил, ответил «не приду»; other — чужая. Без входа все брони «мои».
+  function relation(e) {
+    const u = state.me;
+    if (!u) return 'mine';
+    const p = u.person;
+    const isMe = x => !!(x && ((p && x.id === p.id) || (x.tg && Number(x.tg) === u.id)));
+    if (e.createdBy?.id === u.id || e.author?.userId === u.id || isMe(e.author)) return 'mine';
+    const pp = e.participants.find(isMe);
+    if (!pp) return 'other';
+    return pp.status === 'pending' ? 'invited' : pp.status === 'declined' ? 'declined' : 'going';
+  }
+  const REL = {
+    mine: { icon: 'star', label: 'Моя бронь' },
+    going: { icon: 'check', label: 'Я участник' },
+    invited: { icon: 'help', label: 'Позвали — жду ответа' },
+    declined: { icon: 'close', label: 'Я не приду' },
+    other: { icon: '', label: 'Чужая бронь' },
+  };
+  const relMark = (rel, size = 12) => (REL[rel].icon ? `<span class="ev-mark">${icon(REL[rel].icon, size)}</span>` : '');
+  // менять и отменять бронь могут автор, тот, кто бронировал, и администратор
+  const canEdit = e => !state.me || state.me.admin || e.createdBy?.id === state.me.id || e.author?.userId === state.me.id;
+  const myRequest = e => state.me && (e.requests || []).find(r => Number(r.by) === state.me.id);
+
   function syncTgBack() {
     if (!inTg) return;
     if (layers.length) tg.BackButton.show();
@@ -244,6 +273,7 @@
     try { r = await fetch(url, { method, headers, body: body && JSON.stringify(body), cache: 'no-store' }); }
     catch { throw new Error('Нет связи с сервером'); }
     const data = await r.json().catch(() => ({}));
+    if (r.status === 403 && data.blocked) showBlocked();
     if (!r.ok) throw Object.assign(new Error(data.error || `Ошибка сервера (${r.status})`), { status: r.status, data });
     return data;
   }
@@ -259,8 +289,12 @@
     if (!store.remote) saveEvents();
     return ev;
   }
-  async function removeEvent(id) {
-    if (store.remote) await api('DELETE', 'api/events/' + encodeURIComponent(id)).catch(e => { if (e.status !== 404) throw e; });
+  // Отмена брони: сервер просит ввести тему (confirm) и сохраняет причину; бронь остаётся в базе с отметкой
+  async function removeEvent(id, { confirm, reason } = {}) {
+    if (store.remote) {
+      await api('DELETE', 'api/events/' + encodeURIComponent(id), { confirm, reason })
+        .catch(e => { if (e.status !== 404 && e.status !== 410) throw e; });
+    }
     state.events = state.events.filter(e => e.id !== id);
     if (!store.remote) saveEvents();
   }
@@ -273,8 +307,11 @@
 
   async function connect() {
     try {
-      state.me = (await api('GET', 'api/me')).user;
+      const r = await api('GET', 'api/me');
+      state.me = r.user;
+      state.pendingUsers = r.pendingUsers || 0;
     } catch (e) {
+      if (e.data && e.data.blocked) return;
       if (e.status !== 401 || !e.data.auth) {
         state.events = loadEvents(); // сервера нет — работаем локально
         app.hidden = false;
@@ -284,31 +321,58 @@
       // внутри Telegram входим по подписанным данным Mini App, в браузере — через бота
       if (!inTg) { showLogin(); return; }
       try { state.me = (await api('POST', 'api/auth/webapp', { initData: tg.initData })).user; }
-      catch { showLogin(); return; }
+      catch { if (!blocked) showLogin(); return; }
     }
     await startRemote();
+  }
+
+  // свежие данные о себе: права администратора и сколько пользователей ждут проверки
+  async function loadMe() {
+    const r = await api('GET', 'api/me');
+    state.me = r.user;
+    state.pendingUsers = r.pendingUsers || 0;
+  }
+
+  // Заблокированного пользователя не пускаем дальше экрана входа
+  let blocked = false;
+  function showBlocked() {
+    if (blocked) return;
+    blocked = true;
+    layers.slice().reverse().forEach(L => { L.locked = false; closeLayer(L); });
+    hideLogin();
+    app.hidden = true;
+    $('#auth').hidden = false;
+    $('#tgLogin').hidden = true;
+    $('#authWait').hidden = true;
+    $('#auth p').textContent = 'Доступ к Переговорке закрыт администратором. Если это ошибка — напишите ему.';
   }
 
   async function startRemote() {
     store.remote = true;
     hideLogin();
-    renderUser();
     try {
-      await Promise.all([loadRemoteEvents(), loadDirectory()]);
-    } catch (e) { snackbar(e.message); }
+      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory()]);
+    } catch (e) { if (blocked) return; snackbar(e.message); }
+    renderUser();
     render();
     listen();
     if (state.me && !state.me.nameConfirmed) askName(true);
     else openLinkedEvent();
   }
 
-  // ссылка из уведомления бота: ?event=<id> — сразу открываем бронь
+  // ссылка из сообщения бота: ?event=<id> — сразу открываем бронь, ?admin=users — список пользователей
   function openLinkedEvent() {
-    const id = new URLSearchParams(location.search).get('event');
+    const qs = new URLSearchParams(location.search);
+    const id = qs.get('event');
+    if (qs.has('admin') && state.me && state.me.admin) {
+      history.replaceState(null, '', location.pathname);
+      openAdmin();
+      return;
+    }
     if (!id) return;
     history.replaceState(null, '', location.pathname);
     const ev = state.events.find(e => e.id === id);
-    if (!ev) { snackbar('Эта бронь уже удалена'); return; }
+    if (!ev) { snackbar('Эту бронь отменили'); return; }
     setCursor(parseYmd(ev.date));
     render();
     openDetails(id, main.querySelector(`[data-id="${CSS.escape(id)}"]`) || $('#periodTitle'));
@@ -441,6 +505,7 @@
         const headers = inTg ? { 'X-Telegram-Init-Data': tg.initData } : {};
         const r = await fetch('api/stream', { headers, cache: 'no-store' });
         if (r.status === 401) { showLogin(); return; }
+        if (r.status === 403) { showBlocked(); return; }
         if (!r.ok || !r.body) throw new Error();
         if (!first) {
           await Promise.all([loadRemoteEvents(), loadDirectory()]);
@@ -460,14 +525,16 @@
           }
         }
       } catch { /* переподключимся */ }
+      if (blocked) return;
       await new Promise(r => setTimeout(r, 3000));
     }
   }
   function onServerMessage(msg) {
     if (msg.type === 'put' && validEvent(msg.event)) {
-      const old = state.events.find(e => e.id === msg.event.id);
-      if (old && old.updatedAt === msg.event.updatedAt) return; // своё изменение уже применено
-      upsertLocal(normalizeEvent(msg.event));
+      // ответы участников и просьбы об отмене не меняют updatedAt, поэтому сравниваем бронь целиком
+      const old = state.events.find(e => e.id === msg.event.id), ev = normalizeEvent(msg.event);
+      if (old && JSON.stringify(old) === JSON.stringify(ev)) return; // своё изменение уже применено
+      upsertLocal(ev);
     } else if (msg.type === 'delete') {
       if (!state.events.some(e => e.id === msg.id)) return;
       state.events = state.events.filter(e => e.id !== msg.id);
@@ -478,6 +545,15 @@
     } else if (msg.type === 'names') {
       // кто-то сменил имя — оно есть и в бронях, и в справочнике
       Promise.all([loadRemoteEvents(), loadDirectory()]).then(refresh, () => {});
+      return;
+    } else if (msg.type === 'users') {
+      // новый пользователь или решение по нему — администратору обновляем счётчик и открытый список
+      if (state.me && state.me.admin) {
+        loadMe().then(() => { if (adminView) adminView.reload(); }, () => {});
+      }
+      return;
+    } else if (msg.type === 'blocked') {
+      showBlocked();
       return;
     } else return;
     refresh();
@@ -549,6 +625,7 @@
     events: [],
     tgScroll: null,
     me: null,     // вошедший пользователь (с сервером)
+    pendingUsers: 0, // администратору: сколько новых пользователей ждут проверки
     people: [],   // справочник участников
     teams: [],    // справочник команд
   };
@@ -797,10 +874,12 @@
         <div style="min-width:0"><div class="user-n">${esc(u.name)}</div>${u.username ? `<div class="pp-e">@${esc(u.username)}</div>` : ''}
         ${u.team ? `<div class="pp-e">Команда: ${esc(u.team)}</div>` : ''}</div></div>
       ${item('mine', 'event', 'Мои брони', mine ? `<span class="badge">${mine}</span>` : '')}
+      ${u.admin ? item('admin', 'shield', 'Администрирование', state.pendingUsers ? `<span class="badge warn" title="Ждут проверки">${state.pendingUsers}</span>` : '') : ''}
       ${item('name', 'edit', 'Изменить имя')}
       <label class="menu-item">${icon('bell', 20)}<span>Уведомления в Telegram</span><span class="spacer"></span>
         <input type="checkbox" class="switch" data-act-switch="notify"${u.notify === false ? '' : ' checked'}></label>
-      ${inTg ? '' : item('logout', 'logout', 'Выйти')}`
+      ${inTg ? '' : item('logout', 'logout', 'Выйти')}
+      ${sheet ? legendHTML() : ''}`
       : `<div class="user-head"><div class="pp-e">Брони хранятся только в этом браузере: сервер не подключён.</div></div>`;
     const L = pushLayer(el, { scrim: sheet });
     el.addEventListener('click', e => {
@@ -810,6 +889,7 @@
       if (a === 'logout') logout();
       else if (a === 'name') askName(false);
       else if (a === 'mine') openMine();
+      else if (a === 'admin') openAdmin();
     });
     el.addEventListener('change', async e => {
       const sw = e.target.closest('[data-act-switch="notify"]');
@@ -835,7 +915,12 @@
     return state.events
       .filter(e => (e.date > t || (e.date === t && e.end > m))
         && (isMe(e.author) || e.participants.some(isMe) || (e.createdBy && e.createdBy.id === u.id)))
-      .map(e => ({ e, role: isMe(e.author) ? 'Автор' : e.participants.some(isMe) ? 'Участник' : 'Бронировал(а)' }))
+      .map(e => {
+        const rel = relation(e);
+        const role = isMe(e.author) ? 'Автор' : rel === 'mine' ? 'Бронировал(а)'
+          : rel === 'invited' ? 'Ждут вашего ответа' : rel === 'declined' ? 'Вы не придёте' : 'Участник';
+        return { e, rel, role };
+      })
       .sort((a, b) => a.e.date.localeCompare(b.e.date) || a.e.start - b.e.start);
   }
 
@@ -853,11 +938,11 @@
     let html = `<div class="mine-h"><h2>Мои брони</h2>${sheet ? '' : `<button type="button" class="icon-btn" data-close aria-label="Закрыть">${icon('close')}</button>`}</div>`;
     if (!list.length) html += '<div class="mine-empty">Впереди встреч нет. Здесь появятся брони, где вы автор или участник.</div>';
     let last = '';
-    for (const { e, role } of list) {
+    for (const { e, rel, role } of list) {
       if (e.date !== last) { html += `<div class="mine-day">${dayName(parseYmd(e.date))}</div>`; last = e.date; }
-      html += `<button type="button" class="mine-ev" data-id="${e.id}" style="--ev:${colorOf(e.color)}">
+      html += `<button type="button" class="mine-ev rel-${rel}" data-id="${e.id}" style="--ev:${colorOf(e.color)}">
         <span class="mine-t">${fmtT(e.start)}<small>${fmtT(e.end)}</small></span>
-        <span class="mine-main"><span class="mine-title">${esc(e.title) || '(Без названия)'}</span><small>${role}${e.team ? ` · ${esc(e.team)}` : ''}</small></span></button>`;
+        <span class="mine-main"><span class="mine-title">${relMark(rel, 14)}${esc(e.title) || '(Без названия)'}</span><small>${role}${e.team ? ` · ${esc(e.team)}` : ''}</small></span></button>`;
     }
     el.innerHTML = html;
     const L = pushLayer(el, { scrim: true });
@@ -875,10 +960,209 @@
     });
   }
 
+  // ============ Администрирование ============
+  // Панель администратора: пользователи (подтвердить, заблокировать, разблокировать) и настройки бота и группы.
+  // На компьютере — панель справа, на телефоне — на весь экран.
+  let adminView = null;
+  const USER_ST = { pending: 'Ждёт проверки', approved: 'Подтверждён', blocked: 'Заблокирован' };
+  const fmtWhen = ms => new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+  function openAdmin(tab = 'users') {
+    if (adminView) return;
+    const el = document.createElement('div');
+    el.className = 'dlg admin';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', 'Администрирование');
+    el.innerHTML = `
+      <div class="dlg-bar">
+        <button type="button" class="icon-btn" data-act="close" aria-label="Закрыть" title="Закрыть">${icon('close')}</button>
+        <div class="dlg-bar-title">Администрирование</div>
+      </div>
+      <div class="adm-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="users">Пользователи<span class="badge warn" data-pending hidden></span></button>
+        <button type="button" role="tab" data-tab="settings">Настройки</button>
+      </div>
+      <div class="dlg-body adm-body"></div>`;
+    const L = pushLayer(el, { scrim: true, dismiss: false, onClose: () => { adminView = null; } });
+    const body = $('.adm-body', el);
+    const v = { tab, users: null, filter: 'all', q: '' };
+
+    function syncTabs() {
+      $$('[data-tab]', el).forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === v.tab);
+        b.setAttribute('aria-selected', b.dataset.tab === v.tab);
+      });
+      const pb = $('[data-pending]', el);
+      pb.hidden = !state.pendingUsers;
+      pb.textContent = state.pendingUsers;
+    }
+
+    // --- пользователи ---
+    async function showUsers() {
+      body.innerHTML = `<div class="adm-tools">
+          <label class="adm-search">${icon('search', 20)}<input type="search" placeholder="Имя или @username" aria-label="Поиск" value="${esc(v.q)}"></label>
+          <div class="adm-filters" role="group" aria-label="Фильтр"></div>
+        </div><ul class="adm-list"><li class="adm-empty">Загрузка…</li></ul>`;
+      $('.adm-search input', body).addEventListener('input', e => { v.q = e.target.value.trim().toLowerCase(); renderList(); });
+      try { v.users = (await api('GET', 'api/admin/users')).users; } catch (e) { snackbar(e.message); return; }
+      renderList();
+    }
+    function renderList() {
+      const list = $('.adm-list', body);
+      if (!list || !v.users) return;
+      const count = s => v.users.filter(u => s === 'all' || u.status === s).length;
+      $('.adm-filters', body).innerHTML = [['all', 'Все'], ['pending', 'На проверке'], ['approved', 'Подтверждены'], ['blocked', 'Заблокированы']]
+        .map(([k, label]) => `<button type="button" class="f-chip${v.filter === k ? ' on' : ''}" data-filter="${k}" aria-pressed="${v.filter === k}">${label}<small>${count(k)}</small></button>`).join('');
+      const shown = v.users.filter(u => (v.filter === 'all' || u.status === v.filter)
+        && (!v.q || u.name.toLowerCase().includes(v.q) || (u.username || '').toLowerCase().includes(v.q.replace(/^@/, ''))));
+      list.innerHTML = shown.length ? shown.map(u => {
+        const acts = u.admin ? '' : u.status === 'pending'
+          ? `<button type="button" class="btn-filled sm" data-uact="approve" data-uid="${u.id}">Подтвердить</button>
+             <button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`
+          : u.status === 'blocked'
+            ? `<button type="button" class="btn-outline sm" data-uact="unblock" data-uid="${u.id}">Разблокировать</button>`
+            : `<button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`;
+        return `<li class="adm-u st-${u.status}">${avatar({ name: u.name, email: u.username }, 36)}
+          <div class="adm-main">
+            <div class="adm-n">${esc(u.name)}${u.admin ? `<span class="tag">${icon('shield', 12)}Админ</span>` : ''}</div>
+            <div class="pp-e">${[u.username && '@' + esc(u.username), u.team && esc(u.team), 'заходил ' + fmtWhen(u.lastSeenAt)].filter(Boolean).join(' · ')}</div>
+            <div class="adm-st"><span class="st-dot"></span>${USER_ST[u.status] || u.status}${u.upcoming ? ` · впереди броней: ${u.upcoming}` : ''}</div>
+          </div><div class="adm-act">${acts}</div></li>`;
+      }).join('') : '<li class="adm-empty">Никого не нашлось</li>';
+    }
+    async function userAction(id, action) {
+      const u = v.users.find(x => x.id === id);
+      if (!u) return;
+      if (action === 'block') {
+        const word = u.username ? '@' + u.username : u.name;
+        confirmDialog({
+          title: `Заблокировать ${u.name}?`,
+          html: `Доступ к Переговорке закроется сразу — и в приложении, и в боте.
+            ${u.upcoming ? `<br>Его будущие брони (${u.upcoming}) отменятся, участники получат уведомление.` : ''}
+            <br>Разблокировать можно здесь же, но отменённые брони не вернутся.`,
+          match: word, matchLabel: `Чтобы подтвердить, введите ${u.username ? '@username' : 'имя'}: ${word}`,
+          ok: 'Заблокировать', danger: true,
+          async onSubmit({ confirm }) {
+            const r = await api('POST', `api/admin/users/${id}`, { action, confirm });
+            v.users = r.users;
+            renderList();
+            snackbar(`${u.name} заблокирован${r.cancelled ? `, отменено броней: ${r.cancelled}` : ''}`);
+          },
+        });
+        return;
+      }
+      try {
+        v.users = (await api('POST', `api/admin/users/${id}`, { action })).users;
+        renderList();
+        snackbar(action === 'approve' ? `${u.name} подтверждён` : `${u.name} разблокирован`);
+      } catch (e) { snackbar(e.message); }
+    }
+
+    // --- настройки ---
+    async function showSettings() {
+      body.innerHTML = '<div class="adm-empty">Загрузка…</div>';
+      let s;
+      try { s = await api('GET', 'api/admin/settings'); } catch (e) { snackbar(e.message); return; }
+      body.innerHTML = `
+        <section class="adm-sec">
+          <h3>${icon('telegram', 20)}Бот</h3>
+          <div class="adm-kv"><span>Бот</span><b>${s.bot ? '@' + esc(s.bot) : 'не подключён'}</b></div>
+          <div class="adm-kv"><span>Токен</span><code>${esc(s.botToken) || '—'}</code>${s.tokenFromEnv ? '<small>из .env на сервере</small>' : ''}</div>
+          <details class="adm-token"><summary>Сменить токен</summary>
+            <p class="f-hint">Токен выдаёт @BotFather. После замены вход, приглашения и уведомления пойдут через нового бота —
+              коллегам нужно будет открыть его и нажать «Запустить», чтобы получать сообщения.</p>
+            <input class="f-input" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AA…" data-f="token" aria-label="Новый токен">
+            <div class="auth-err" data-err="token" role="alert" hidden></div>
+            <div class="adm-btns"><button type="button" class="btn-filled" data-act="token">Сохранить токен</button></div>
+          </details>
+        </section>
+        <section class="adm-sec">
+          <h3>${icon('people', 20)}Уведомления в группу</h3>
+          <label class="menu-item adm-switch"><span>Сообщать в группу о новых, перенесённых и отменённых встречах</span>
+            <span class="spacer"></span><input type="checkbox" class="switch" data-f="notify"${s.groupNotify ? ' checked' : ''}></label>
+          <label class="f-label" for="admChat">id группы</label>
+          <input id="admChat" class="f-input" data-f="chat" placeholder="-1001234567890" autocomplete="off" value="${esc(s.groupChatId)}">
+          <label class="f-label" for="admTopic">id темы — необязательно</label>
+          <input id="admTopic" class="f-input" data-f="topic" placeholder="Например, 42" inputmode="numeric" autocomplete="off" value="${esc(s.groupTopicId)}">
+          <p class="f-hint">Добавьте бота в группу и отправьте там <code>/chatid</code> — в нужной теме, если темы включены.
+            Бот ответит id группы и темы.</p>
+          <div class="auth-err" data-err="group" role="alert" hidden></div>
+          <div class="adm-btns">
+            <button type="button" class="btn-outline" data-act="test" title="Отправить проверочное сообщение в группу">Проверить</button>
+            <button type="button" class="btn-filled" data-act="save-group">Сохранить</button>
+          </div>
+        </section>`;
+    }
+    const field = k => $(`[data-f="${k}"]`, body);
+    function err(k, msg) { const e = $(`[data-err="${k}"]`, body); e.textContent = msg || ''; e.hidden = !msg; }
+    async function saveGroup() {
+      await api('PUT', 'api/admin/settings', {
+        groupChatId: field('chat').value.trim(), groupTopicId: field('topic').value.trim(), groupNotify: field('notify').checked,
+      });
+    }
+    async function settingsAction(act, btn) {
+      btn.disabled = true;
+      try {
+        if (act === 'save-group') { err('group'); await saveGroup(); snackbar('Настройки группы сохранены'); }
+        else if (act === 'test') { err('group'); await saveGroup(); await api('POST', 'api/admin/group-test'); snackbar('Проверочное сообщение отправлено в группу'); }
+        else if (act === 'token') {
+          err('token');
+          const token = field('token').value.trim();
+          if (!token) { err('token', 'Вставьте токен'); return; }
+          confirmDialog({
+            title: 'Сменить бота?',
+            html: 'Бот переподключится сразу. Сообщения, которые старый бот уже отправил, останутся у людей, но кнопки в них перестанут работать.',
+            ok: 'Сменить', danger: true,
+            async onSubmit() {
+              const r = await api('POST', 'api/admin/bot-token', { token });
+              snackbar(`Подключён бот @${r.bot}`);
+              showSettings();
+            },
+          });
+        }
+      } catch (e) { err(act === 'token' ? 'token' : 'group', e.message); }
+      finally { btn.disabled = false; }
+    }
+
+    function show() {
+      syncTabs();
+      if (v.tab === 'users') showUsers(); else showSettings();
+    }
+    el.addEventListener('click', e => {
+      const t = e.target.closest('[data-tab]');
+      if (t && t.dataset.tab !== v.tab) { v.tab = t.dataset.tab; show(); return; }
+      const a = e.target.closest('[data-act]');
+      if (a?.dataset.act === 'close') { closeLayer(L); return; }
+      if (a) { settingsAction(a.dataset.act, a); return; }
+      const f = e.target.closest('[data-filter]');
+      if (f) { v.filter = f.dataset.filter; renderList(); return; }
+      const u = e.target.closest('[data-uact]');
+      if (u) userAction(Number(u.dataset.uid), u.dataset.uact);
+    });
+    adminView = {
+      reload() {
+        syncTabs();
+        if (v.tab === 'users' && !layers.some(x => x.el.classList.contains('confirm-card'))) {
+          api('GET', 'api/admin/users').then(r => { v.users = r.users; renderList(); }, () => {});
+        }
+      },
+    };
+    show();
+  }
+
   function renderSidebar() {
     if (!state.miniMonth) state.miniMonth = new Date(state.cursor.getFullYear(), state.cursor.getMonth(), 1);
     $('#miniCal').innerHTML = miniCalHTML(state.miniMonth, state.cursor, { dots: true });
     renderRoom();
+    $('#legend').innerHTML = legendHTML();
+  }
+
+  // Что значат отметки на бронях; без входа отметок нет
+  function legendHTML() {
+    if (!state.me) return '';
+    return `<div class="legend"><div class="legend-h">Отметки</div>${['mine', 'going', 'invited', 'declined', 'other']
+      .map(r => `<div class="legend-i"><span class="legend-sw rel-${r}">${relMark(r, 12)}</span>${REL[r].label}</div>`).join('')}</div>`;
   }
 
   // Статус зала: карточка в боковой панели и плашка в шапке телефона
@@ -919,19 +1203,42 @@
     return out;
   }
 
+  // Подпись брони целиком — для всплывающей подсказки и читалок экрана
+  function eventSummary(e, rel) {
+    const n = e.participants.length;
+    return [
+      e.title || '(Без названия)', `${fmtT(e.start)} – ${fmtT(e.end)}`,
+      e.author && `Автор: ${personLabel(e.author)}`, e.team && `Команда: ${e.team}`,
+      n && `${n} ${plural(n, 'участник', 'участника', 'участников')}`, state.me && REL[rel].label,
+    ].filter(Boolean).join('\n');
+  }
+  // автор · команда · число участников — то, что видно на блоке под темой
+  function eventMeta(e) {
+    const n = e.participants.length;
+    return [
+      e.author && `<span class="ev-who">${esc(personLabel(e.author))}</span>`,
+      e.team && `<span class="ev-team">${esc(e.team)}</span>`,
+      n && `<span class="ev-n">${icon('people', 13)}${n}</span>`,
+    ].filter(Boolean).join('<span class="ev-sep">·</span>');
+  }
+
   function eventBlock({ e, col, n }, H) {
     const dur = e.end - e.start;
     const top = e.start / 60 * H, hgt = Math.max(dur / 60 * H - 2, 14);
     const short = dur < 45;
-    const title = esc(e.title) || '(Без названия)';
+    const rel = relation(e);
+    const title = relMark(rel) + (esc(e.title) || '(Без названия)');
     const time = `${fmtT(e.start)} – ${fmtT(e.end)}`;
+    const meta = eventMeta(e);
+    // высокий блок: тема, время, автор с командой и участниками; средний — время и подпись в одну строку
     const body = short
       ? `<div class="ev-title">${title}<span class="ev-time">, ${fmtT(e.start)}</span></div>`
-      : `<div class="ev-title">${title}</div><div class="ev-time">${time}</div>${(e.team || e.participants.length) && hgt > 70
-        ? `<div class="ev-meta">${e.team ? `<span class="ev-team">${esc(e.team)}</span>` : ''}${e.participants.length ? `${icon('people', 14)}${e.participants.length}` : ''}</div>` : ''}`;
+      : hgt > 62
+        ? `<div class="ev-title">${title}</div><div class="ev-time">${time}</div>${meta ? `<div class="ev-meta">${meta}</div>` : ''}`
+        : `<div class="ev-title">${title}</div><div class="ev-meta"><span class="ev-time">${fmtT(e.start)}</span>${meta ? `<span class="ev-sep">·</span>${meta}` : ''}</div>`;
     const cls = short ? ' ev-short' : dur < 75 ? ' ev-mid' : '';
-    return `<div class="ev${cls}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0"
-      aria-label="${esc(e.title)}, ${time}"
+    return `<div class="ev${cls} rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0"
+      aria-label="${esc(eventSummary(e, rel).replace(/\n/g, ', '))}" title="${esc(eventSummary(e, rel))}"
       style="top:${top}px;height:${hgt}px;left:calc(${col / n * 100}% + 1px);width:calc(${100 / n}% - var(--ev-gap));--ev:${colorOf(e.color)}">${body}</div>`;
   }
 
@@ -974,7 +1281,10 @@
       const label = d.getDate() === 1 ? `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}` : d.getDate();
       html += `<div class="mc${d.getMonth() !== c.getMonth() ? ' is-other' : ''}" data-date="${key}">
         <button type="button" class="mc-dn${key === tKey ? ' is-today' : ''}" data-goto="${key}" aria-label="${fmtDateLong(d)}">${label}</button>
-        <div class="mc-evs">${evs.map(e => `<div class="chip${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" style="--ev:${colorOf(e.color)}"><span class="dot"></span><span class="chip-t">${fmtT(e.start)}</span><span class="chip-title">${esc(e.title) || '(Без названия)'}</span></div>`).join('')}</div></div>`;
+        <div class="mc-evs">${evs.map(e => {
+          const rel = relation(e);
+          return `<div class="chip rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" title="${esc(eventSummary(e, rel))}" style="--ev:${colorOf(e.color)}"><span class="dot"></span><span class="chip-t">${fmtT(e.start)}</span>${relMark(rel, 11)}<span class="chip-title">${esc(e.title) || '(Без названия)'}</span></div>`;
+        }).join('')}</div></div>`;
     }
     main.innerHTML = html + '</div></div>';
     fitMonth();
@@ -1028,9 +1338,10 @@
         <div class="sc-list">${list.map(e => {
           const pp = e.participants;
           const people = pp.length ? `<span class="sc-people" title="${pp.length} ${plural(pp.length, 'участник', 'участника', 'участников')}">${pp.slice(0, 3).map(p => avatar(p, 24)).join('')}${pp.length > 3 ? `<span class="more">+${pp.length - 3}</span>` : ''}</span>` : '';
-          return `<div class="sc-ev${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" style="--ev:${colorOf(e.color)}">
+          const rel = relation(e), meta = eventMeta(e);
+          return `<div class="sc-ev rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" style="--ev:${colorOf(e.color)}">
             <span class="dot"></span><span class="sc-time">${fmtT(e.start)} – ${fmtT(e.end)}</span>
-            <span class="sc-title">${esc(e.title) || '(Без названия)'}</span>${people}</div>`;
+            <span class="sc-title"><span class="sc-t">${relMark(rel, 14)}${esc(e.title) || '(Без названия)'}</span>${meta ? `<span class="sc-meta">${meta}</span>` : ''}</span>${people}</div>`;
         }).join('')}</div></div>`;
     }
     main.innerHTML = html + '</div>';
@@ -1062,19 +1373,44 @@
     const d = parseYmd(ev.date);
     const conf = ev.links.map(u => ({ u, name: confName(u) })).find(x => x.name);
     const n = ev.participants.length;
+    const rel = relation(ev), own = canEdit(ev), past = isPast(ev);
+    const remote = store.remote && !!state.me;
+    const st = s => (s === 'declined' || s === 'pending' ? s : 'accepted');
+    // ответить могут только те, кто есть в Telegram: у гостей без аккаунта статуса нет
+    const counts = { accepted: 0, declined: 0, pending: 0 };
+    ev.participants.forEach(p => { if (p.tg) counts[st(p.status)]++; });
+    const answers = remote && n ? [
+      counts.accepted && `${counts.accepted} ${plural(counts.accepted, 'придёт', 'придут', 'придут')}`,
+      counts.declined && `${counts.declined} не ${plural(counts.declined, 'придёт', 'придут', 'придут')}`,
+      counts.pending && `${counts.pending} не ${plural(counts.pending, 'ответил', 'ответили', 'ответили')}`,
+    ].filter(Boolean).join(' · ') : '';
+    const requests = own ? ev.requests || [] : [];
+    const asked = myRequest(ev);
     const el = document.createElement('div');
     el.className = mobile ? 'sheet' : 'pop';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', ev.title || 'Бронь');
     el.innerHTML = `
       <div class="pop-actions">
-        <button type="button" class="icon-btn" data-act="edit" aria-label="Изменить" title="Изменить">${icon('edit', 20)}</button>
-        <button type="button" class="icon-btn" data-act="delete" aria-label="Удалить" title="Удалить">${icon('delete', 20)}</button>
+        ${own ? `<button type="button" class="icon-btn" data-act="edit" aria-label="Изменить" title="Изменить">${icon('edit', 20)}</button>
+        <button type="button" class="icon-btn" data-act="delete" aria-label="Отменить бронь" title="Отменить бронь">${icon('delete', 20)}</button>` : ''}
         <button type="button" class="icon-btn" data-act="close" aria-label="Закрыть" title="Закрыть">${icon('close', 20)}</button>
       </div>
       <div class="pop-row"><span class="sq" style="--ev:${colorOf(ev.color)}"></span><div class="pop-main">
         <h2>${esc(ev.title) || '(Без названия)'}</h2>
-        <div class="sub">${fmtDateLong(d)} · ${fmtT(ev.start)} – ${fmtT(ev.end)}</div></div></div>
+        <div class="sub">${fmtDateLong(d)} · ${fmtT(ev.start)} – ${fmtT(ev.end)}</div>
+        ${remote ? `<span class="rel-badge rel-${rel}">${relMark(rel, 14)}${REL[rel].label}</span>` : ''}</div></div>
+      ${requests.map(r => `<div class="req">
+        <div class="req-h">${icon('warn', 18)}<span><b>${esc(r.byName)}</b> просит отменить бронь</span></div>
+        <div class="req-r">${esc(r.reason)}</div>
+        <div class="req-a"><button type="button" class="btn-text" data-keep="${r.id}">Оставить</button>
+          <button type="button" class="btn-filled danger" data-approve="${r.id}">Отменить бронь</button></div></div>`).join('')}
+      ${remote && !past && rel !== 'mine' && rel !== 'other' ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
+        <div class="pp-k">${rel === 'invited' ? 'Вас позвали на встречу — вы придёте?' : 'Ваш ответ'}</div>
+        <div class="rsvp" role="group" aria-label="Ответ на приглашение">
+          <button type="button" data-rsvp="accepted" class="${rel === 'going' ? 'on' : ''}" aria-pressed="${rel === 'going'}">${icon('check', 18)}Приду</button>
+          <button type="button" data-rsvp="declined" class="${rel === 'declined' ? 'on' : ''}" aria-pressed="${rel === 'declined'}">${icon('close', 18)}Не приду</button>
+        </div></div></div>` : ''}
       <div class="pop-row">${icon('room', 20)}<div class="pop-main">${esc(ROOM_NAME)}</div></div>
       ${ev.author ? `<div class="pop-row">${icon('person', 20)}<div class="pop-main"><div class="pp-k">Автор</div>
         <div class="pp-inline">${avatar(ev.author, 24)}<span class="pp-n">${esc(personLabel(ev.author))}</span></div></div></div>` : ''}
@@ -1083,29 +1419,143 @@
         ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main pp-e">Забронировал(а): ${esc(ev.createdBy.name)}</div></div>` : ''}
       ${conf ? `<div class="pop-row"><span class="ic-sp"></span><a class="join-btn" href="${esc(conf.u)}" target="_blank" rel="noopener noreferrer">${icon('video', 18)}Подключиться: ${esc(conf.name)}</a></div>` : ''}
       ${ev.links.length ? `<div class="pop-row">${icon('link', 20)}<div class="pop-main links">${ev.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(u))}</a>`).join('')}</div></div>` : ''}
-      ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}</div>
-        <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div></li>`).join('')}</ul></div></div>` : ''}
-      ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}`;
+      ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}${answers ? `<small>${answers}</small>` : ''}</div>
+        <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
+      ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
+      ${remote && !own && !past ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
+        ? `<div class="req-note">${icon('time', 18)}<span>Вы попросили отменить бронь — ждём решения автора.</span></div>`
+        : `<button type="button" class="btn-outline ask-btn" data-act="ask">${icon('delete', 18)}Попросить отменить</button>`}</div></div>` : ''}`;
     const L = pushLayer(el, { scrim: mobile });
     if (!mobile) placeBeside(el, anchor.getBoundingClientRect());
-    el.addEventListener('click', e => {
+    // после ответа или решения карточка открывается заново уже с новыми данными
+    const reopen = fresh => {
+      upsertLocal(normalizeEvent(fresh));
+      closeLayer(L);
+      render();
+      openDetails(id, $(`#main [data-id="${CSS.escape(id)}"]`) || anchor);
+    };
+    el.addEventListener('click', async e => {
       const a = e.target.closest('[data-act]')?.dataset.act;
       if (a === 'close') closeLayer(L);
       else if (a === 'edit') { closeLayer(L); openEditor(ev); }
-      else if (a === 'delete') { closeLayer(L); deleteEvent(ev.id); }
+      else if (a === 'delete') { closeLayer(L); cancelEvent(ev); }
+      else if (a === 'ask') { closeLayer(L); askCancel(ev); }
+      const rsvp = e.target.closest('[data-rsvp]');
+      if (rsvp && !rsvp.classList.contains('on')) {
+        haptic();
+        try {
+          const r = await api('POST', `api/events/${encodeURIComponent(id)}/rsvp`, { answer: rsvp.dataset.rsvp });
+          reopen(r.event);
+          snackbar(rsvp.dataset.rsvp === 'accepted' ? 'Отметили: вы придёте' : 'Отметили: вы не придёте — автор узнает');
+        } catch (err) { snackbar(err.message); }
+      }
+      const keep = e.target.closest('[data-keep]');
+      if (keep) {
+        keep.disabled = true;
+        try {
+          reopen((await api('POST', `api/cancel-requests/${keep.dataset.keep}`, { approve: false })).event);
+          snackbar('Бронь оставлена — мы сообщим об этом в Telegram');
+        } catch (err) { keep.disabled = false; snackbar(err.message); }
+      }
+      const approve = e.target.closest('[data-approve]');
+      if (approve) {
+        const r = requests.find(x => String(x.id) === approve.dataset.approve);
+        closeLayer(L);
+        cancelEvent(ev, r);
+      }
     });
   }
 
-  async function deleteEvent(id) {
-    const removed = state.events.find(e => e.id === id);
-    if (!removed) return;
-    try { await removeEvent(id); } catch (e) { snackbar(e.message); return; }
-    render();
-    snackbar('Бронь удалена', 'Отменить', async () => {
-      const busy = 'Не удалось восстановить: время уже занято';
-      if (findConflict(removed)) { snackbar(busy); return; }
-      try { await putEvent(removed); render(); } catch (e) { snackbar(e.status === 409 ? busy : e.message); }
+  const ST = { accepted: ['check', 'Придёт'], declined: ['close', 'Не придёт'], pending: ['help', 'Ещё не ответил'] };
+  const ppStatus = s => `<span class="pp-st st-${s}" title="${ST[s][1]}" aria-label="${ST[s][1]}">${icon(ST[s][0], 16)}</span>`;
+
+  // Отмена брони — с вводом темы, чтобы не отменить по ошибке. request — отмена по чужой просьбе,
+  // onDone — что закрыть после отмены (например, редактор).
+  function cancelEvent(ev, request, onDone) {
+    confirmDialog({
+      title: 'Отменить бронь?',
+      html: `<b>${esc(ev.title)}</b>, ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}.
+        ${request ? `<br>Просит <b>${esc(request.byName)}</b>: ${esc(request.reason)}` : ''}
+        ${store.remote ? '<br>Участники получат уведомление в Telegram.' : ''}`,
+      match: ev.title, matchLabel: 'Чтобы подтвердить, введите тему встречи',
+      ...(request ? {} : { reason: '', reasonLabel: 'Причина (необязательно)', reasonHint: 'Например, встречу перенесли в онлайн' }),
+      ok: 'Отменить бронь', cancel: 'Не отменять', danger: true,
+      async onSubmit({ confirm, reason }) {
+        if (request) {
+          await api('POST', `api/cancel-requests/${request.id}`, { approve: true, confirm });
+          state.events = state.events.filter(e => e.id !== ev.id);
+        } else await removeEvent(ev.id, { confirm, reason });
+        if (onDone) onDone();
+        render();
+        snackbar('Бронь отменена');
+      },
     });
+  }
+
+  // Чужую бронь нельзя отменить — можно попросить автора, указав причину
+  function askCancel(ev) {
+    confirmDialog({
+      title: 'Попросить отменить бронь',
+      html: `<b>${esc(ev.title)}</b>, ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}.
+        <br>Автор брони получит просьбу в Telegram и решит, отменять ли её. Ответ придёт вам в бота.`,
+      reason: '', reasonLabel: 'Причина', reasonHint: 'Например, на это время назначен звонок с клиентом', reasonRequired: true,
+      ok: 'Отправить',
+      async onSubmit({ reason }) {
+        const r = await api('POST', `api/events/${encodeURIComponent(ev.id)}/cancel-request`, { reason });
+        upsertLocal(normalizeEvent(r.event));
+        render();
+        snackbar(r.delivered ? 'Просьба отправлена автору' : 'Просьба сохранена — автор увидит её в карточке брони');
+      },
+    });
+  }
+
+  // Диалог подтверждения по центру экрана. match — что нужно ввести, чтобы кнопка стала активной;
+  // reason — поле для причины. Ошибку из onSubmit показывает в самом диалоге.
+  function confirmDialog(o) {
+    const el = document.createElement('div');
+    el.className = 'name-card confirm-card';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-labelledby', 'cdT');
+    el.innerHTML = `
+      <h2 id="cdT">${esc(o.title)}</h2>
+      <p class="sub">${o.html || ''}</p>
+      ${o.match != null ? `<label class="f-label" for="cdMatch">${esc(o.matchLabel)}</label>
+        <input id="cdMatch" class="f-input" placeholder="${esc(o.match)}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200">` : ''}
+      ${o.reason !== undefined ? `<label class="f-label" for="cdReason">${esc(o.reasonLabel)}</label>
+        <textarea id="cdReason" class="f-input f-reason" rows="3" maxlength="500" placeholder="${esc(o.reasonHint || '')}">${esc(o.reason)}</textarea>` : ''}
+      <div class="auth-err" role="alert" hidden></div>
+      <div class="name-actions">
+        <button type="button" class="btn-text" data-act="cancel">${esc(o.cancel || 'Отмена')}</button>
+        <button type="button" class="btn-filled${o.danger ? ' danger' : ''}" data-act="ok">${esc(o.ok)}</button>
+      </div>`;
+    const L = pushLayer(el, { scrim: true });
+    L.wrap.classList.add('center');
+    const m = $('#cdMatch', el), r = $('#cdReason', el), err = $('.auth-err', el), btn = $('[data-act=ok]', el);
+    const norm = s => String(s).trim().replace(/\s+/g, ' ').replace(/^@/, '').toLowerCase();
+    const sync = () => { btn.disabled = !!(m && norm(m.value) !== norm(o.match)) || !!(o.reasonRequired && !r.value.trim()); };
+    let busy = false;
+    async function submit() {
+      sync();
+      if (btn.disabled || busy) return;
+      busy = true;
+      btn.disabled = true;
+      try {
+        await o.onSubmit({ confirm: m ? m.value.trim() : undefined, reason: r ? r.value.trim() : undefined });
+        closeLayer(L);
+      } catch (e) { err.textContent = e.message; err.hidden = false; busy = false; sync(); }
+    }
+    el.addEventListener('input', sync);
+    el.addEventListener('click', e => {
+      const a = e.target.closest('[data-act]')?.dataset.act;
+      if (a === 'cancel') closeLayer(L);
+      else if (a === 'ok') submit();
+    });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.target === m || e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+    });
+    sync();
+    setTimeout(() => (m || r || btn).focus(), 60);
+    return L;
   }
 
   // ============ Редактор брони ============
@@ -1235,7 +1685,7 @@
         <div class="f-row">${icon('palette')}<div class="colors" role="radiogroup" aria-label="Цвет"></div></div>
       </div>
       <div class="dlg-foot hide-m">
-        ${isNew ? '' : '<button type="button" class="btn-text danger" data-act="delete">Удалить</button><span class="spacer"></span>'}
+        ${isNew ? '' : '<button type="button" class="btn-text danger" data-act="delete">Отменить бронь</button><span class="spacer"></span>'}
         <button type="button" class="btn-text" data-act="cancel">Отмена</button>
         <button type="button" class="btn-filled" data-act="save">Сохранить</button>
       </div>`;
@@ -1491,7 +1941,7 @@
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'cancel') { closeLayer(L); return; }
       if (act === 'save') { save(); return; }
-      if (act === 'delete') { closeLayer(L); deleteEvent(f.id); return; }
+      if (act === 'delete') { const ev = state.events.find(x => x.id === f.id); if (ev) cancelEvent(ev, null, () => closeLayer(L)); return; }
       if (act === 'use-slot' && errEl._slot) { f.start = errEl._slot.start; f.end = errEl._slot.end; syncWhen(); return; }
       if (act === 'add-link') {
         f.links.push('');
