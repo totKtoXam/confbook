@@ -64,6 +64,9 @@
     view_week: '<path d="M13 5h-2c-.55 0-1 .45-1 1v12c0 .55.45 1 1 1h2c.55 0 1-.45 1-1V6c0-.55-.45-1-1-1zm7 0h-2c-.55 0-1 .45-1 1v12c0 .55.45 1 1 1h2c.55 0 1-.45 1-1V6c0-.55-.45-1-1-1zM6 5H4c-.55 0-1 .45-1 1v12c0 .55.45 1 1 1h2c.55 0 1-.45 1-1V6c0-.55-.45-1-1-1z"/>',
     view_month: '<path d="M3 3v8h8V3H3zm6 6H5V5h4v4zm-6 4v8h8v-8H3zm6 6H5v-4h4v4zm4-16v8h8V3h-8zm6 6h-4V5h4v4zm-6 4v8h8v-8h-8zm6 6h-4v-4h4v4z"/>',
     view_agenda: '<path d="M20 13H3c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h17c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zm0-10H3c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h17c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1z"/>',
+    calendar: '<path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zM9 14H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2zm-8 4H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2z"/>',
+    event: '<path d="M17 12h-5v5h5v-5zM16 1v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-1V1h-2zm3 18H5V8h14v11z"/>',
+    bell: '<path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>',
   };
   const icon = (name, size = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -202,8 +205,16 @@
   }
   function syncTgBack() {
     if (!inTg) return;
-    if (layers.length || app.classList.contains('drawer-open')) tg.BackButton.show();
+    if (layers.length) tg.BackButton.show();
     else tg.BackButton.hide();
+  }
+  // лёгкая отдача в Telegram: selection — переключение, light/medium — нажатие
+  function haptic(kind = 'selection') {
+    try {
+      if (!inTg || !tg.HapticFeedback) return;
+      if (kind === 'selection') tg.HapticFeedback.selectionChanged();
+      else tg.HapticFeedback.impactOccurred(kind);
+    } catch { /* старый клиент */ }
   }
 
   // ============ Хранилище ============
@@ -541,7 +552,7 @@
     people: [],   // справочник участников
     teams: [],    // справочник команд
   };
-  let pendingAnim = 0;
+  let pendingAnim = 0, animSwipe = false;
 
   const eventsOn = key => state.events.filter(e => e.date === key);
   const isPast = e => { const t = ymd(new Date()); return e.date < t || (e.date === t && e.end <= nowMin()); };
@@ -578,12 +589,14 @@
     savePrefs();
     render();
   }
-  function navigate(dir) {
+  // how = 'swipe': новая страница въезжает издалека, продолжая движение пальца
+  function navigate(dir, how) {
     const c = state.cursor;
     const d = state.view === 'day' ? addDays(c, dir)
       : state.view === 'month' ? new Date(c.getFullYear(), c.getMonth() + dir, 1)
         : addDays(c, 7 * dir);
     pendingAnim = dir;
+    animSwipe = how === 'swipe';
     setCursor(d);
     render();
   }
@@ -606,8 +619,8 @@
     const i = layers.indexOf(L);
     if (i < 0) return;
     layers.splice(i).reverse().forEach(x => {
-      // боковая панель редактора уезжает обратно вправо
-      if (x.el.classList.contains('dlg') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // боковая панель редактора уезжает обратно вправо, шторка — вниз
+      if ((x.el.classList.contains('dlg') || x.el.classList.contains('sheet')) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         x.wrap.classList.add('closing');
         setTimeout(() => x.wrap.remove(), 200);
       } else x.wrap.remove();
@@ -618,7 +631,6 @@
   }
   function closeTop() {
     if (layers.length) { const top = layers[layers.length - 1]; if (!top.locked) closeLayer(top); }
-    else if (app.classList.contains('drawer-open')) setDrawer(false);
   }
 
   function placeBelow(el, r) {
@@ -679,23 +691,28 @@
     return html + '</div>';
   }
 
-  function openDatePicker(anchor, selected, onPick) {
+  // На телефоне календарь открывается шторкой снизу, с крупными днями и кнопкой «Сегодня»
+  function openDatePicker(anchor, selected, onPick, { sheet = false } = {}) {
     const el = document.createElement('div');
-    el.className = 'menu menu-cal';
+    el.className = sheet ? 'sheet sheet-cal' : 'menu menu-cal';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Выбор даты');
     let month = new Date(selected.getFullYear(), selected.getMonth(), 1);
-    const draw = () => { el.innerHTML = miniCalHTML(month, selected, { dots: true }); };
+    const draw = () => {
+      el.innerHTML = miniCalHTML(month, selected, { dots: true })
+        + (sheet ? `<div class="pop-actions"><button type="button" class="btn-text" data-today>Сегодня</button></div>` : '');
+    };
     draw();
-    const L = pushLayer(el);
+    const L = pushLayer(el, { scrim: sheet });
     el.addEventListener('mousedown', e => e.preventDefault());
     el.addEventListener('click', e => {
       const nav = e.target.closest('[data-mnav]');
       if (nav) { month = new Date(month.getFullYear(), month.getMonth() + Number(nav.dataset.mnav), 1); draw(); return; }
       const day = e.target.closest('[data-day]');
-      if (day) { closeLayer(L); onPick(parseYmd(day.dataset.day)); }
+      if (day) { closeLayer(L); onPick(parseYmd(day.dataset.day)); return; }
+      if (e.target.closest('[data-today]')) { closeLayer(L); onPick(today()); }
     });
-    placeBelow(el, anchor.getBoundingClientRect());
+    if (!sheet) placeBelow(el, anchor.getBoundingClientRect());
   }
 
   // ============ Snackbar ============
@@ -722,15 +739,41 @@
     }
     return `${MONTHS[m]} ${y}`;
   }
-  function shortTitle() {
+  // короткий заголовок периода для телефона: «5 ноября», «3–9 нояб.», «Ноябрь», «С 5 ноября»
+  function mobileTitle() {
     const c = state.cursor;
-    return MONTHS[c.getMonth()] + (c.getFullYear() !== new Date().getFullYear() ? ` ${c.getFullYear()}` : '');
+    const yr = y => (y !== new Date().getFullYear() ? ` ${y}` : '');
+    if (state.view === 'day') return `${c.getDate()} ${MONTHS_GEN[c.getMonth()]}${yr(c.getFullYear())}`;
+    if (state.view === 'week') {
+      const s = startOfWeek(c), e = addDays(s, 6);
+      return s.getMonth() === e.getMonth()
+        ? `${s.getDate()}–${e.getDate()} ${MONTHS_SHORT[e.getMonth()]}${yr(e.getFullYear())}`
+        : `${s.getDate()} ${MONTHS_SHORT[s.getMonth()]} – ${e.getDate()} ${MONTHS_SHORT[e.getMonth()]}${yr(e.getFullYear())}`;
+    }
+    if (state.view === 'month') return MONTHS[c.getMonth()] + yr(c.getFullYear());
+    return `С ${c.getDate()} ${MONTHS_GEN[c.getMonth()]}`;
+  }
+  // виден ли сегодняшний день в текущем периоде
+  function todayInView() {
+    const t = today(), c = state.cursor;
+    if (state.view === 'week') return sameDay(startOfWeek(t), startOfWeek(c));
+    if (state.view === 'month') return t.getFullYear() === c.getFullYear() && t.getMonth() === c.getMonth();
+    return sameDay(t, c);
   }
 
   function renderTopbar() {
-    $('#periodTitle').innerHTML = `<span class="hide-m">${esc(periodTitle())}</span><span class="hide-d">${esc(shortTitle())}</span><span class="hide-d">${icon('caret', 20)}</span>`;
+    $('#periodTitle').textContent = periodTitle();
     $('#viewBtnLabel').textContent = VIEWS[state.view].label;
-    $$('.logo-num').forEach(t => { t.textContent = new Date().getDate(); });
+    $('#mPeriod').innerHTML = `<span>${esc(mobileTitle())}</span>${icon('caret', 20)}`;
+    const t = new Date(), mt = $('#mToday');
+    mt.textContent = `Сегодня, ${WD_SHORT[wdi(t)].toLowerCase()} ${t.getDate()} ${MONTHS_GEN[t.getMonth()]}`;
+    mt.classList.toggle('away', !todayInView());
+    mt.setAttribute('aria-label', todayInView() ? mt.textContent : 'Вернуться на сегодня');
+    $$('.tb-views [data-view]').forEach(b => {
+      const on = b.dataset.view === state.view;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on);
+    });
   }
 
   function renderUser() {
@@ -740,53 +783,123 @@
     b.innerHTML = avatar({ name: u.name, email: u.username }, 32);
     b.title = u.name;
   }
+  // Меню профиля: на компьютере — попап у аватара, на телефоне — шторка снизу из кнопки ☰
   function openUserMenu() {
-    const u = state.me;
-    if (!u) return;
+    const u = state.me, sheet = isMobile();
+    if (!u && !sheet) return;
+    const item = (act, ic, label, extra = '') =>
+      `<button type="button" class="menu-item" data-act="${act}">${icon(ic, 20)}<span>${label}</span><span class="spacer"></span>${extra}</button>`;
+    const mine = u ? myEvents().length : 0;
     const el = document.createElement('div');
-    el.className = 'pop user-pop';
-    el.innerHTML = `
+    el.className = (sheet ? 'sheet' : 'pop') + ' user-pop';
+    el.innerHTML = u ? `
       <div class="user-head">${avatar({ name: u.name, email: u.username }, 48)}
         <div style="min-width:0"><div class="user-n">${esc(u.name)}</div>${u.username ? `<div class="pp-e">@${esc(u.username)}</div>` : ''}
         ${u.team ? `<div class="pp-e">Команда: ${esc(u.team)}</div>` : ''}</div></div>
-      <button type="button" class="menu-item" data-act="name">${icon('edit', 20)}<span>Изменить имя</span><span class="spacer"></span></button>
-      ${inTg ? '' : `<button type="button" class="menu-item" data-act="logout">${icon('logout', 20)}<span>Выйти</span><span class="spacer"></span></button>`}`;
-    const L = pushLayer(el);
+      ${item('mine', 'event', 'Мои брони', mine ? `<span class="badge">${mine}</span>` : '')}
+      ${item('name', 'edit', 'Изменить имя')}
+      <label class="menu-item">${icon('bell', 20)}<span>Уведомления в Telegram</span><span class="spacer"></span>
+        <input type="checkbox" class="switch" data-act-switch="notify"${u.notify === false ? '' : ' checked'}></label>
+      ${inTg ? '' : item('logout', 'logout', 'Выйти')}`
+      : `<div class="user-head"><div class="pp-e">Брони хранятся только в этом браузере: сервер не подключён.</div></div>`;
+    const L = pushLayer(el, { scrim: sheet });
     el.addEventListener('click', e => {
       const a = e.target.closest('[data-act]')?.dataset.act;
-      if (a) closeLayer(L);
+      if (!a) return;
+      closeLayer(L);
       if (a === 'logout') logout();
       else if (a === 'name') askName(false);
+      else if (a === 'mine') openMine();
     });
+    el.addEventListener('change', async e => {
+      const sw = e.target.closest('[data-act-switch="notify"]');
+      if (!sw) return;
+      haptic();
+      try {
+        state.me = (await api('PUT', 'api/me', { notify: sw.checked })).user;
+        snackbar(sw.checked ? 'Бот будет присылать новые встречи' : 'Уведомления выключены');
+      } catch (err) { sw.checked = !sw.checked; snackbar(err.message); }
+    });
+    if (sheet) return;
     const r = $('#userBtn').getBoundingClientRect();
     el.style.top = r.bottom + 8 + 'px';
     el.style.right = innerWidth - r.right + 'px';
   }
 
+  // Будущие брони, где вошедший — автор, участник или тот, кто бронировал
+  function myEvents() {
+    const u = state.me;
+    if (!u) return [];
+    const p = u.person, t = ymd(new Date()), m = nowMin();
+    const isMe = x => !!(x && p && (x.id === p.id || samePerson(x, p)));
+    return state.events
+      .filter(e => (e.date > t || (e.date === t && e.end > m))
+        && (isMe(e.author) || e.participants.some(isMe) || (e.createdBy && e.createdBy.id === u.id)))
+      .map(e => ({ e, role: isMe(e.author) ? 'Автор' : e.participants.some(isMe) ? 'Участник' : 'Бронировал(а)' }))
+      .sort((a, b) => a.e.date.localeCompare(b.e.date) || a.e.start - b.e.start);
+  }
+
+  function openMine() {
+    const list = myEvents(), sheet = isMobile();
+    const el = document.createElement('div');
+    el.className = sheet ? 'sheet mine' : 'name-card mine';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Мои брони');
+    const tKey = ymd(new Date()), tmKey = ymd(addDays(today(), 1));
+    const dayName = d => {
+      const k = ymd(d);
+      return k === tKey ? 'Сегодня' : k === tmKey ? 'Завтра' : `${cap(WD_SHORT[wdi(d)].toLowerCase())}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
+    };
+    let html = `<div class="mine-h"><h2>Мои брони</h2>${sheet ? '' : `<button type="button" class="icon-btn" data-close aria-label="Закрыть">${icon('close')}</button>`}</div>`;
+    if (!list.length) html += '<div class="mine-empty">Впереди встреч нет. Здесь появятся брони, где вы автор или участник.</div>';
+    let last = '';
+    for (const { e, role } of list) {
+      if (e.date !== last) { html += `<div class="mine-day">${dayName(parseYmd(e.date))}</div>`; last = e.date; }
+      html += `<button type="button" class="mine-ev" data-id="${e.id}" style="--ev:${colorOf(e.color)}">
+        <span class="mine-t">${fmtT(e.start)}<small>${fmtT(e.end)}</small></span>
+        <span class="mine-main"><span class="mine-title">${esc(e.title) || '(Без названия)'}</span><small>${role}${e.team ? ` · ${esc(e.team)}` : ''}</small></span></button>`;
+    }
+    el.innerHTML = html;
+    const L = pushLayer(el, { scrim: true });
+    if (!sheet) L.wrap.classList.add('center');
+    el.addEventListener('click', e => {
+      if (e.target.closest('[data-close]')) { closeLayer(L); return; }
+      const b = e.target.closest('[data-id]');
+      if (!b) return;
+      const ev = state.events.find(x => x.id === b.dataset.id);
+      closeLayer(L);
+      if (!ev) return;
+      setCursor(parseYmd(ev.date));
+      render();
+      openDetails(ev.id, $(`#main [data-id="${CSS.escape(ev.id)}"]`) || $(isMobile() ? '#mPeriod' : '#periodTitle'));
+    });
+  }
+
   function renderSidebar() {
     if (!state.miniMonth) state.miniMonth = new Date(state.cursor.getFullYear(), state.cursor.getMonth(), 1);
     $('#miniCal').innerHTML = miniCalHTML(state.miniMonth, state.cursor, { dots: true });
-    $$('.views-nav [data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     renderRoom();
   }
 
+  // Статус зала: карточка в боковой панели и плашка в шапке телефона
   function renderRoom() {
     const key = ymd(new Date()), m = nowMin();
     const evs = eventsOn(key).sort((a, b) => a.start - b.start);
     const cur = evs.find(e => e.start <= m && m < e.end);
-    const head = `<div class="room-h">${icon('room', 18)}${esc(ROOM_NAME)}</div>`;
-    let html;
-    if (cur) {
-      let until = cur.end;
-      for (const e of evs) if (e.start <= until && e.end > until) until = e.end;
-      html = `<div class="room busy">${head}<div class="room-s"><span class="pulse"></span>Занят до ${fmtT(until)}</div>
-        <button type="button" class="room-sub" data-id="${cur.id}">${esc(cur.title)}</button></div>`;
-    } else {
-      const next = evs.find(e => e.start > m);
-      html = `<div class="room free">${head}<div class="room-s"><span class="pulse"></span>${next ? `Свободен до ${fmtT(next.start)}` : 'Свободен до конца дня'}</div>
-        ${next ? `<button type="button" class="room-sub" data-id="${next.id}">Далее: ${esc(next.title)}</button>` : ''}</div>`;
-    }
-    $('#roomStatus').innerHTML = html;
+    const next = cur ? null : evs.find(e => e.start > m);
+    let until = cur ? cur.end : 0;
+    if (cur) for (const e of evs) if (e.start <= until && e.end > until) until = e.end;
+    const status = cur ? `Занят до ${fmtT(until)}` : next ? `Свободен до ${fmtT(next.start)}` : 'Свободен до конца дня';
+    const cls = cur ? 'busy' : 'free';
+    const sub = cur ? `<button type="button" class="room-sub" data-id="${cur.id}">${esc(cur.title)}</button>`
+      : next ? `<button type="button" class="room-sub" data-id="${next.id}">Далее: ${esc(next.title)}</button>` : '';
+    $('#roomStatus').innerHTML = `<div class="room ${cls}"><div class="room-h">${icon('room', 18)}${esc(ROOM_NAME)}</div>
+      <div class="room-s"><span class="pulse"></span>${status}</div>${sub}</div>`;
+    const pill = $('#roomPill');
+    pill.className = `room-pill hide-d ${cls}`;
+    pill.dataset.id = (cur || next || {}).id || '';
+    pill.setAttribute('aria-label', `${ROOM_NAME}: ${status.toLowerCase()}`);
+    pill.innerHTML = `<span class="rp-h">${icon('room', 12)}${esc(ROOM_NAME)}</span><span class="rp-s"><span class="pulse"></span>${status}</span>`;
   }
 
   // ============ Рендер: день / неделя ============
@@ -929,8 +1042,9 @@
     else if (state.view === 'day') renderTimeGrid([state.cursor]);
     else renderTimeGrid(Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(state.cursor), i)));
     if (pendingAnim) {
-      main.firstElementChild?.classList.add(pendingAnim > 0 ? 'anim-next' : 'anim-prev');
+      main.firstElementChild?.classList.add(pendingAnim > 0 ? 'anim-next' : 'anim-prev', ...(animSwipe ? ['from-swipe'] : []));
       pendingAnim = 0;
+      animSwipe = false;
     }
   }
 
@@ -1470,50 +1584,90 @@
     }
   });
 
-  // свайп влево/вправо — переключение периода
+  // Свайп влево/вправо листает период: страница едет за пальцем, после отпускания уезжает
+  // и на её место въезжает следующая (или возвращается, если свайп короткий)
   let swipe = null;
   main.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1) { swipe = null; return; }
-    swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    if (e.touches.length !== 1 || layers.length) { swipe = null; return; }
+    const t = e.touches[0];
+    swipe = { x: t.clientX, y: t.clientY, t: Date.now(), dx: 0, axis: null, page: main.firstElementChild };
   }, { passive: true });
-  main.addEventListener('touchend', e => {
-    if (!swipe) return;
-    const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - swipe.t < 600) {
-      suppressClick = true;
-      setTimeout(() => { suppressClick = false; }, 350);
-      navigate(dx < 0 ? 1 : -1);
+  main.addEventListener('touchmove', e => {
+    if (!swipe || !swipe.page) return;
+    const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+    if (!swipe.axis) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      // вертикальное движение — обычная прокрутка сетки, свайп не начинаем
+      swipe.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
+      if (swipe.axis === 'x') swipe.page.classList.add('swiping');
     }
+    if (swipe.axis !== 'x') return;
+    e.preventDefault();
+    swipe.dx = dx;
+    swipe.page.style.transform = `translateX(${dx}px)`;
+    swipe.page.style.opacity = 1 - Math.min(Math.abs(dx) / main.clientWidth, 1) * .5;
+  }, { passive: false });
+  const endSwipe = () => {
+    const s = swipe;
     swipe = null;
-  }, { passive: true });
+    if (!s || s.axis !== 'x') return;
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 350);
+    const w = main.clientWidth, fast = Math.abs(s.dx) / (Date.now() - s.t) > .5;
+    s.page.classList.remove('swiping');
+    if (Math.abs(s.dx) > w * .22 || (fast && Math.abs(s.dx) > 40)) {
+      const dir = s.dx < 0 ? 1 : -1;
+      s.page.style.transform = `translateX(${-dir * w}px)`;
+      s.page.style.opacity = '0';
+      haptic();
+      setTimeout(() => navigate(dir, 'swipe'), 160);
+    } else {
+      s.page.style.transform = '';
+      s.page.style.opacity = '';
+    }
+  };
+  main.addEventListener('touchend', endSwipe);
+  main.addEventListener('touchcancel', endSwipe);
 
-  // ============ Шапка / сайдбар ============
-  function setDrawer(open) {
-    app.classList.toggle('drawer-open', open);
-    syncTgBack();
-  }
-
+  // ============ Шапка / сайдбар / панель снизу ============
   $('#menuBtn').addEventListener('click', () => {
-    if (isMobile()) { setDrawer(!app.classList.contains('drawer-open')); return; }
     app.classList.toggle('sb-collapsed');
     prefs.sidebar = app.classList.contains('sb-collapsed') ? 'collapsed' : 'open';
     savePrefs();
     if (state.view === 'month') requestAnimationFrame(() => setTimeout(fitMonth, 220));
   });
-  $('#drawerScrim').addEventListener('click', () => setDrawer(false));
-  const goToday = () => { setCursor(today()); render(); };
+  // переход к дате с анимацией в нужную сторону
+  const goTo = d => {
+    if (!sameDay(d, state.cursor)) pendingAnim = d > state.cursor ? 1 : -1;
+    setCursor(d);
+    render();
+  };
+  const goToday = () => goTo(today());
   $('#todayBtn').addEventListener('click', goToday);
-  $('#todayIconBtn').addEventListener('click', goToday);
+  $('#mToday').addEventListener('click', () => { if (!todayInView()) { haptic(); goToday(); } });
   $$('[data-nav]').forEach(b => b.addEventListener('click', () => navigate(Number(b.dataset.nav))));
-  $('#periodTitle').addEventListener('click', e => {
-    openDatePicker(e.currentTarget, state.cursor, d => { setCursor(d); render(); });
-  });
+  $('#periodTitle').addEventListener('click', e => openDatePicker(e.currentTarget, state.cursor, goTo));
+  const openCalSheet = e => openDatePicker(e.currentTarget, state.cursor, goTo, { sheet: true });
+  $('#mPeriod').addEventListener('click', openCalSheet);
+  $('#tbCal').addEventListener('click', openCalSheet);
   $('#viewBtn').addEventListener('click', e => {
     openMenu(e.currentTarget, Object.entries(VIEWS).map(([v, x]) => ({ value: v, label: x.label, hint: x.key })),
       v => setView(v), { selected: state.view });
   });
   $('#createBtn').addEventListener('click', openCreate);
-  $('#fab').addEventListener('click', openCreate);
+  $('#tbCreate').addEventListener('click', () => { haptic('light'); openCreate(); });
+  $('#tbMenu').addEventListener('click', openUserMenu);
+  $('.tb-views').addEventListener('click', e => {
+    const b = e.target.closest('[data-view]');
+    if (!b || b.dataset.view === state.view) return;
+    haptic();
+    setView(b.dataset.view);
+  });
+  // плашка статуса зала: текущая или следующая бронь, а если день свободен — новая бронь
+  $('#roomPill').addEventListener('click', e => {
+    const id = e.currentTarget.dataset.id;
+    if (id) openDetails(id, e.currentTarget); else openCreate();
+  });
 
   $('#sidebar').addEventListener('click', e => {
     const nav = e.target.closest('[data-mnav]');
@@ -1523,17 +1677,15 @@
       return;
     }
     const day = e.target.closest('[data-day]');
-    if (day) { setCursor(parseYmd(day.dataset.day)); render(); setDrawer(false); return; }
-    const v = e.target.closest('[data-view]');
-    if (v) { setDrawer(false); setView(v.dataset.view); return; }
+    if (day) { setCursor(parseYmd(day.dataset.day)); render(); return; }
     const evEl = e.target.closest('[data-id]');
-    if (evEl) { setDrawer(false); openDetails(evEl.dataset.id, evEl); }
+    if (evEl) openDetails(evEl.dataset.id, evEl);
   });
 
   // ============ Горячие клавиши (как в Google Календаре) ============
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      if (layers.length || app.classList.contains('drawer-open')) { e.preventDefault(); closeTop(); }
+      if (layers.length) { e.preventDefault(); closeTop(); }
       return;
     }
     if (layers.length || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1566,7 +1718,7 @@
   render();
   connect();
 
-  mq.addEventListener('change', () => { setDrawer(false); state.tgScroll = null; render(); });
+  mq.addEventListener('change', () => { state.tgScroll = null; render(); });
   let resizeRaf = 0;
   addEventListener('resize', () => {
     cancelAnimationFrame(resizeRaf);

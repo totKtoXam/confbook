@@ -39,7 +39,7 @@
 
   <div class="app" id="app" hidden>
     <header class="topbar">
-      <button class="icon-btn" id="menuBtn" type="button" aria-label="Главное меню" title="Главное меню"><i data-icon="menu"></i></button>
+      <button class="icon-btn hide-m" id="menuBtn" type="button" aria-label="Боковая панель" title="Боковая панель"><i data-icon="menu"></i></button>
       <div class="brand hide-m">
         <svg class="logo" viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
           <rect class="logo-bg" x="2" y="2" width="36" height="36" rx="11"/>
@@ -54,46 +54,41 @@
         <button class="icon-btn" type="button" data-nav="-1" aria-label="Назад" title="Назад (K)"><i data-icon="left"></i></button>
         <button class="icon-btn" type="button" data-nav="1" aria-label="Вперёд" title="Вперёд (J)"><i data-icon="right"></i></button>
       </div>
-      <button class="period" id="periodTitle" type="button" aria-haspopup="dialog" title="Выбрать дату"></button>
+      <button class="period hide-m" id="periodTitle" type="button" aria-haspopup="dialog" title="Выбрать дату"></button>
+      <!-- телефон и Telegram: показанный период, сегодняшняя дата и статус зала -->
+      <div class="m-head hide-d">
+        <button class="m-period" id="mPeriod" type="button" aria-haspopup="dialog" aria-label="Выбрать дату"></button>
+        <button class="m-today" id="mToday" type="button"></button>
+      </div>
       <span class="spacer"></span>
-      <button class="icon-btn hide-d" id="todayIconBtn" type="button" aria-label="Сегодня">
-        <svg class="ic" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
-          <path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11z"/>
-          <text class="logo-num" x="12" y="18" text-anchor="middle" font-size="8" font-weight="700"></text>
-        </svg>
-      </button>
       <button class="view-btn hide-m" id="viewBtn" type="button" aria-haspopup="listbox"><span id="viewBtnLabel"></span><i data-icon="caret" data-size="20"></i></button>
-      <button class="user-btn" id="userBtn" type="button" aria-label="Профиль" hidden></button>
+      <button class="user-btn hide-m" id="userBtn" type="button" aria-label="Профиль" hidden></button>
+      <button class="room-pill hide-d" id="roomPill" type="button"></button>
     </header>
 
     <div class="layout">
-      <aside class="sidebar" id="sidebar" aria-label="Боковая панель">
-        <div class="drawer-brand hide-d">
-          <svg class="logo" viewBox="0 0 40 40" width="30" height="30" aria-hidden="true">
-            <rect class="logo-bg" x="2" y="2" width="36" height="36" rx="11"/>
-            <rect x="10" y="11" width="20" height="4" rx="2" fill="#fff" opacity=".55"/>
-            <rect x="10" y="18" width="20" height="5" rx="2.5" fill="#fff"/>
-            <rect x="10" y="26" width="13" height="4" rx="2" fill="#fff" opacity=".55"/>
-          </svg>
-          <span>Переговорка</span>
-        </div>
-        <button class="create-btn hide-m" id="createBtn" type="button" title="Забронировать (C)">
+      <aside class="sidebar hide-m" id="sidebar" aria-label="Боковая панель">
+        <button class="create-btn" id="createBtn" type="button" title="Забронировать (C)">
           <i data-icon="add" data-size="22"></i><span>Забронировать</span>
         </button>
-        <nav class="views-nav hide-d" aria-label="Режим просмотра">
-          <button type="button" data-view="schedule"><i data-icon="view_agenda"></i>Расписание</button>
-          <button type="button" data-view="day"><i data-icon="view_day"></i>День</button>
-          <button type="button" data-view="week"><i data-icon="view_week"></i>Неделя</button>
-          <button type="button" data-view="month"><i data-icon="view_month"></i>Месяц</button>
-        </nav>
         <div class="mini" id="miniCal"></div>
         <div id="roomStatus"></div>
       </aside>
-      <div class="drawer-scrim" id="drawerScrim"></div>
       <main class="main" id="main"></main>
     </div>
 
-    <button class="fab hide-d" id="fab" type="button" aria-label="Забронировать"><i data-icon="add" data-size="28"></i></button>
+    <!-- телефон и Telegram: всё управление внизу, под большим пальцем -->
+    <nav class="tabbar hide-d" aria-label="Управление">
+      <button class="tb-create" id="tbCreate" type="button" aria-label="Забронировать"><i data-icon="add" data-size="26"></i></button>
+      <button class="tb-btn" id="tbCal" type="button" aria-label="Открыть календарь" aria-haspopup="dialog"><i data-icon="calendar"></i></button>
+      <div class="tb-views" role="tablist" aria-label="Вид">
+        <button type="button" role="tab" data-view="day"><span class="tb-ic"><i data-icon="view_day" data-size="20"></i></span>День</button>
+        <button type="button" role="tab" data-view="week"><span class="tb-ic"><i data-icon="view_week" data-size="20"></i></span>Неделя</button>
+        <button type="button" role="tab" data-view="month"><span class="tb-ic"><i data-icon="view_month" data-size="20"></i></span>Месяц</button>
+        <button type="button" role="tab" data-view="schedule"><span class="tb-ic"><i data-icon="view_agenda" data-size="20"></i></span>Расписание</button>
+      </div>
+      <button class="tb-btn" id="tbMenu" type="button" aria-label="Меню" aria-haspopup="dialog"><i data-icon="menu"></i></button>
+    </nav>
   </div>
   <div class="snackbar" id="snackbar" role="status" aria-live="polite"></div>
 </body>

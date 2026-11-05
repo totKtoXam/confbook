@@ -260,14 +260,18 @@ async function handleApi(req, res, url) {
     return send(res, 200, { user, auth: !!BOT_TOKEN });
   }
 
-  // имя, под которым человека видно в бронях; спрашивается при первом входе
+  // имя, под которым человека видно в бронях (спрашивается при первом входе), и уведомления в Telegram
   if (url.pathname === '/api/me' && req.method === 'PUT') {
     if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
-    const name = str(((await readBody(req)) || {}).name, 80).replace(/\s+/g, ' ');
-    if (!name) return send(res, 400, { error: 'Укажите имя' });
-    await db.setDisplayName(user.id, name);
-    initCache.clear();
-    broadcast({ type: 'names' });
+    const body = (await readBody(req)) || {};
+    if (typeof body.notify === 'boolean') await db.setNotify(user.id, body.notify);
+    if (body.name !== undefined) {
+      const name = str(body.name, 80).replace(/\s+/g, ' ');
+      if (!name) return send(res, 400, { error: 'Укажите имя' });
+      await db.setDisplayName(user.id, name);
+      initCache.clear();
+      broadcast({ type: 'names' });
+    }
     return send(res, 200, { user: await db.getUser(user.id) });
   }
 

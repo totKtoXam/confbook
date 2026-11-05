@@ -81,6 +81,8 @@ create table if not exists booking_participants (
 -- имя, которое человек выбрал при первом входе (пусто — как в Telegram)
 alter table users add column if not exists display_name text not null default '';
 alter table users add column if not exists name_confirmed boolean not null default false;
+-- присылать ли сообщения бота о новых встречах
+alter table users add column if not exists notify boolean not null default true;
 
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
@@ -246,8 +248,8 @@ async function saveBooking(b, userId) {
     if (authorId && (!prev || prev.author_id !== authorId) && !added.includes(authorId)) added.push(authorId);
     const notify = added.length
       ? (await c.query(
-        `select tg_user_id, id = $3 as author from people
-         where id = any($1) and tg_user_id is not null and tg_user_id is distinct from $2`,
+        `select p.tg_user_id, p.id = $3 as author from people p join users u on u.id = p.tg_user_id
+         where p.id = any($1) and u.notify and p.tg_user_id is distinct from $2`,
         [added, userId, authorId])).rows.map(r => ({ tgId: Number(r.tg_user_id), author: r.author }))
       : [];
     return { event: await getBooking(b.id, c), notify };
@@ -302,7 +304,7 @@ async function deleteSession(token) {
 }
 
 const USER_SELECT = `
-  select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed,
+  select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify,
          p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
@@ -317,6 +319,7 @@ const toUser = r => {
     name: r.display_name || tgName || (r.username ? '@' + r.username : ''),
     tgName,
     nameConfirmed: r.name_confirmed,
+    notify: r.notify,
     username: r.username,
     person: r.person_id ? { id: r.person_id, name: r.person_name, email: r.person_email } : null,
     team: r.team,
@@ -341,6 +344,10 @@ async function setDisplayName(userId, name) {
   });
 }
 
+async function setNotify(userId, on) {
+  await pool.query('update users set notify = $2 where id = $1', [userId, on]);
+}
+
 // Пользователь по токену сессии; срок сессии продлевается при использовании
 async function sessionUser(token) {
   const h = hashToken(token);
@@ -359,6 +366,6 @@ async function cleanup() {
 module.exports = {
   pool, migrate, directory,
   listBookings, getBooking, saveBooking, deleteBooking,
-  upsertTgUser, getUser, setDisplayName, createSession, deleteSession, sessionUser, cleanup,
+  upsertTgUser, getUser, setDisplayName, setNotify, createSession, deleteSession, sessionUser, cleanup,
   SESSION_DAYS,
 };
