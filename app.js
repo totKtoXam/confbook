@@ -1384,7 +1384,10 @@
       counts.declined && `${counts.declined} не ${plural(counts.declined, 'придёт', 'придут', 'придут')}`,
       counts.pending && `${counts.pending} не ${plural(counts.pending, 'ответил', 'ответили', 'ответили')}`,
     ].filter(Boolean).join(' · ') : '';
-    const requests = own ? ev.requests || [] : [];
+    // по своей просьбе решает владелец брони, даже если просил администратор
+    const requests = own ? (ev.requests || []).filter(r => !state.me || Number(r.by) !== state.me.id) : [];
+    // попросить отменить может любой, кроме владельца; администратор — если у брони есть владелец в Telegram
+    const canAsk = remote && !past && rel !== 'mine' && (!own || !!(ev.createdBy?.id || ev.author?.userId));
     const asked = myRequest(ev);
     const el = document.createElement('div');
     el.className = mobile ? 'sheet' : 'pop';
@@ -1422,7 +1425,7 @@
       ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}${answers ? `<small>${answers}</small>` : ''}</div>
         <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
       ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
-      ${remote && !own && !past ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
+      ${canAsk ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
         ? `<div class="req-note">${icon('time', 18)}<span>Вы попросили отменить бронь — ждём решения автора.</span></div>`
         : `<button type="button" class="btn-outline ask-btn" data-act="ask">${icon('delete', 18)}Попросить отменить</button>`}</div></div>` : ''}`;
     const L = pushLayer(el, { scrim: mobile });

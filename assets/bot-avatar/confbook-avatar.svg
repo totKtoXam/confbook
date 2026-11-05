@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" width="640" height="640">
+  <defs>
+    <style>@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@600;800&amp;display=block');</style>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#3730a3"/></linearGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#g)"/>
+  <g transform="translate(320 262) scale(.74) translate(-320 -320)">
+    <g fill="#fff" opacity=".5">
+      <rect x="296" y="132" width="48" height="44" rx="14"/><rect x="296" y="464" width="48" height="44" rx="14"/>
+      <rect x="164" y="246" width="44" height="54" rx="14"/><rect x="164" y="340" width="44" height="54" rx="14"/>
+      <rect x="432" y="246" width="44" height="54" rx="14"/><rect x="432" y="340" width="44" height="54" rx="14"/>
+    </g>
+    <rect x="226" y="194" width="188" height="252" rx="94" fill="#fff"/>
+    <circle cx="320" cy="320" r="58" fill="#4f46e5"/>
+    <path d="M320 286v36l24 16" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="320" y="482" text-anchor="middle" font-family="Manrope, 'Segoe UI', sans-serif" font-size="50" fill="#fff" letter-spacing="-.5">
+    <tspan font-weight="800">Devex</tspan><tspan font-weight="600" fill-opacity=".6" dx="10">•</tspan><tspan font-weight="800" dx="10">Confbook</tspan>
+  </text>
+</svg>

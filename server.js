@@ -103,6 +103,8 @@ const isAdmin = id => ADMIN_IDS.includes(Number(id));
 
 // Менять и отменять бронь могут автор, тот, кто бронировал, и администратор. Без входа (нет токена) — все.
 const canEdit = (u, ev) => !u || u.admin || ev.createdBy?.id === u.id || ev.author?.userId === u.id;
+// Владелец брони — автор или тот, кто бронировал; администратор чужую бронь может и отменить сам, и попросить отменить
+const isOwner = (u, ev) => !!u && (ev.createdBy?.id === u.id || ev.author?.userId === u.id);
 // Кому решать по брони: автору и тому, кто бронировал; если их нет в Telegram — администраторам
 function ownersOf(ev) {
   const ids = [...new Set([ev.createdBy?.id, ev.author?.userId].filter(Boolean))];
@@ -276,6 +278,7 @@ async function decideRequest(me, id, approve) {
   if (!req) return { status: 404, error: 'Просьба не найдена' };
   const ev = await db.getBooking(req.bookingId);
   if (!canEdit(me, ev)) return { status: 403, error: 'Решать могут автор брони, тот, кто бронировал, и администратор' };
+  if (req.by === me.id) return { status: 403, error: 'По своей просьбе решает владелец брони' };
   const r = await db.decideCancelRequest(id, me.id, approve);
   if (!r || r.stale) return { status: 409, error: 'По этой просьбе уже решили', req, event: ev };
   if (approve) {
@@ -672,7 +675,10 @@ async function handleApi(req, res, url) {
     if (!reason) return send(res, 400, { error: 'Напишите причину' });
     const ev = await db.getBooking(id);
     if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
-    if (canEdit(user, ev)) return send(res, 400, { error: 'Эту бронь вы можете отменить сами' });
+    if (isOwner(user, ev)) return send(res, 400, { error: 'Эту бронь вы можете отменить сами' });
+    if (user.admin && !ev.createdBy?.id && !ev.author?.userId) {
+      return send(res, 400, { error: 'У брони нет владельца в Telegram — отмените её сами' });
+    }
     const r = await db.createCancelRequest(id, user.id, reason);
     if (r.gone) return send(res, 410, { error: 'Бронь уже отменена' });
     if (r.past) return send(res, 400, { error: 'Встреча уже прошла' });
