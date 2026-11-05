@@ -242,6 +242,11 @@ const botHandlers = {
     if (!isGroupChat(cm.chat)) return;
     const id = cm.new_chat_member.user.id, ok = isMemberStatus(cm.new_chat_member);
     members.set(id, { ok, exp: Date.now() + 10 * 60000 });
+    // вступившего запоминаем в справочнике: его можно звать на встречи, даже если он ещё не входил
+    if (!cm.new_chat_member.user.is_bot) {
+      await db.markGroupMember(cm.new_chat_member.user, ok);
+      broadcast({ type: 'directory' });
+    }
     if (!ok && gateOn() && !isRoot(id)) kick(id, NOT_MEMBER_TEXT);
     if (ok && sweepOn()) {
       const u = await db.getUser(id);
@@ -430,15 +435,33 @@ function notifyCancelled(ev, ids, by, reason) {
   for (const id of ids) bot.notify(id, html);
 }
 
-// Уведомление в группу (и тему), если администратор её указал
-function notifyGroup(kind, ev, by, reason) {
-  if (!bot || settings.group_notify !== '1' || !settings.group_chat_id) return;
-  const head = { created: '📅 Новая встреча', moved: '🕑 Встречу перенесли', cancelled: '🚫 Встречу отменили' }[kind];
-  const html = `${head}\n\n${eventLines(ev)}` +
-    (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '');
+// Упоминание в группе того, кто ещё не запускал бота: по @username, иначе ссылкой на Telegram id
+const mentionHtml = p => (p.email.startsWith('@') ? esc(p.email) : `<a href="tg://user?id=${p.tgId}">${esc(p.name || 'участник')}</a>`);
+const START_BOT = 'Чтобы отвечать «Приду / Не приду» и получать приглашения лично, откройте бота и нажмите «Запустить».';
+
+// Уведомление в группу (и тему), если администратор её указал. kind: created | moved | cancelled | invited;
+// mention — позванные, кто ещё не запускал бота: их бот упоминает, даже если уведомления в группу выключены
+function notifyGroup(kind, ev, by, reason, mention = []) {
+  if (!bot || !settings.group_chat_id) return;
+  const full = settings.group_notify === '1' && kind !== 'invited';
+  if (!full && !mention.length) return;
+  const who = mention.map(mentionHtml).join(', ');
+  let html;
+  if (full) {
+    const head = { created: '📅 Новая встреча', moved: '🕑 Встречу перенесли', cancelled: '🚫 Встречу отменили' }[kind];
+    html = `${head}\n\n${eventLines(ev)}` +
+      (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '') +
+      (who ? `\n\n👋 ${who} — вас позвали на эту встречу. ${START_BOT}` : '');
+  } else {
+    html = `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`;
+  }
+  const keyboard = [
+    kind !== 'cancelled' && WEBAPP_URL && [{ text: 'Открыть в календаре', url: eventUrl(ev) }],
+    who && bot.username && [{ text: 'Открыть бота', url: `https://t.me/${bot.username}` }],
+  ].filter(Boolean);
   bot.notify(settings.group_chat_id, html, {
     threadId: Number(settings.group_topic_id) || undefined,
-    keyboard: kind !== 'cancelled' && WEBAPP_URL ? [[{ text: 'Открыть в календаре', url: eventUrl(ev) }]] : undefined,
+    keyboard: keyboard.length ? keyboard : undefined,
   });
 }
 
@@ -775,6 +798,7 @@ async function adminSettings() {
     groupNotify: settings.group_notify === '1', groupAccess: settings.group_access === '1',
     textConfirm: settings.text_confirm === '1', botInGroup: await botGroupStatus(),
     groupSweep: settings.group_sweep === '1', sweepLast: lastSweep(), sweeping: !!sweeping,
+    groupPeople: await db.countGroupPeople(),
   };
 }
 
@@ -846,6 +870,22 @@ async function handleAdmin(req, res, url, user) {
     settings = await db.getSettings();
     members.clear();
     return send(res, 200, await adminSettings());
+  }
+
+  // Список участников группы для подсказок: @username или ссылки t.me через запятую, пробел или с новой строки
+  if (url.pathname === '/api/admin/group-people' && req.method === 'POST') {
+    const text = str(((await readBody(req)) || {}).text, 20000);
+    const names = [], invalid = [];
+    for (const raw of text.split(/[\s,;]+/).filter(Boolean)) {
+      const u = raw.replace(/^(https?:\/\/)?(t\.me|telegram\.me)\//i, '').replace(/^@/, '');
+      if (/^[a-z]\w{3,31}$/i.test(u)) { if (!names.some(x => x.toLowerCase() === u.toLowerCase())) names.push(u); }
+      else invalid.push(raw);
+    }
+    if (!names.length) return send(res, 400, { error: 'Не нашёл ни одного @username', invalid });
+    if (names.length > 1000) return send(res, 400, { error: 'За раз — не больше 1000 человек' });
+    const r = await db.importGroupPeople(names);
+    broadcast({ type: 'directory' });
+    return send(res, 200, { ...r, invalid, total: await db.countGroupPeople() });
   }
 
   if (url.pathname === '/api/admin/group-sweep' && req.method === 'POST') {
@@ -977,7 +1017,9 @@ async function handleApi(req, res, url) {
     broadcast({ type: 'put', event: r.event });
     broadcast({ type: 'directory' });
     notifySaved(r.event, r.notify, user);
-    if (r.created || r.moved) notifyGroup(r.created ? 'created' : 'moved', r.event, user);
+    if (r.created || r.moved || r.mention.length) {
+      notifyGroup(r.created ? 'created' : r.moved ? 'moved' : 'invited', r.event, user, '', r.mention);
+    }
     return send(res, r.created ? 201 : 200, { event: r.event });
   }
 

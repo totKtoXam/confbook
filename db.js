@@ -135,6 +135,10 @@ alter table users add column if not exists remind_min int not null default 15;
 alter table users add column if not exists is_admin boolean not null default false;
 -- заблокирован проверкой группы (а не администратором): вернётся в группу — разблокируется сам
 alter table users add column if not exists blocked_by_group boolean not null default false;
+-- участник рабочей группы (импорт администратора или вступление): виден в подсказках, даже если не входил;
+-- tg_id — Telegram id того, кто ещё не входил (известен по вступлению в группу), для упоминания без @username
+alter table people add column if not exists in_group boolean not null default false;
+alter table people add column if not exists tg_id bigint;
 
 -- отправленные напоминания: по одному на человека и время начала — перенесённая встреча напомнит снова
 create table if not exists reminders (
@@ -208,7 +212,7 @@ async function resolveTeam(c, name) {
 async function directory() {
   const [people, teams] = await Promise.all([
     pool.query(`
-      select p.id, p.name, p.email, p.tg_user_id is not null as tg, coalesce(t.name, '') as team
+      select p.id, p.name, p.email, p.tg_user_id is not null as tg, p.in_group, coalesce(t.name, '') as team
       from people p
       left join users u on u.id = p.tg_user_id
       left join teams t on t.id = u.team_id
@@ -373,7 +377,14 @@ async function saveBooking(b, userId) {
         [[...kinds.keys()], userId])).rows
         .map(r => ({ tgId: Number(r.tg_user_id), author: r.id === authorId, ...kinds.get(r.id) }))
       : [];
-    return { event: await getBooking(b.id, c), created: !prev, moved, notify };
+    // кто ни разу не входил — бот не может написать ему сам, его упомянут в группе
+    const mention = kinds.size
+      ? (await c.query(
+        `select id, name, email, tg_id from people
+         where id = any($1) and tg_user_id is null and (email like '@%' or tg_id is not null) order by id`,
+        [[...kinds.keys()]])).rows.map(r => ({ name: r.name, email: r.email, tgId: r.tg_id ? Number(r.tg_id) : null }))
+      : [];
+    return { event: await getBooking(b.id, c), created: !prev, moved, notify, mention };
   });
 }
 
@@ -669,6 +680,48 @@ async function blockUser(id, by, { byGroup = false, reason = 'пользоват
   });
 }
 
+// ============ Участники группы ============
+// Вступил в группу или вышел из неё (обновление chat_member): помечаем человека в справочнике,
+// а нового — заводим, чтобы его можно было позвать на встречу до первого входа
+async function markGroupMember(u, inGroup) {
+  const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : '');
+  const email = u.username ? '@' + u.username : '';
+  return tx(async c => {
+    let p = (await c.query('select id from people where tg_user_id = $1 or tg_id = $1 order by tg_user_id nulls last limit 1', [u.id])).rows[0];
+    if (!p && email) {
+      p = (await c.query('select id from people where lower(email) = lower($1) and tg_user_id is null order by id limit 1', [email])).rows[0];
+    }
+    if (p) {
+      await c.query(`update people set in_group = $2, tg_id = coalesce(tg_id, $3),
+        name = case when name = '' then $4 else name end where id = $1`, [p.id, inGroup, u.id, name]);
+    } else if (inGroup) {
+      await c.query(
+        `insert into people (name, email, key, tg_id, in_group) values ($1, $2, $3, $4, true)
+         on conflict (key) do update set in_group = true, tg_id = excluded.tg_id`, [name, email, 'tg:' + u.id, u.id]);
+    }
+  });
+}
+
+// Импорт списка @username администратором. Возвращает { added, marked } — новых и уже известных.
+async function importGroupPeople(usernames) {
+  return tx(async c => {
+    let added = 0, marked = 0;
+    for (const u of usernames) {
+      const email = '@' + u;
+      const r = await c.query(`update people set in_group = true where lower(email) = lower($1) returning id`, [email]);
+      if (r.rowCount) { marked++; continue; }
+      await c.query(`insert into people (name, email, key, in_group) values ('', $1, $2, true)
+        on conflict (key) do update set in_group = true`, [email, 'e:' + email.toLowerCase()]);
+      added++;
+    }
+    return { added, marked };
+  });
+}
+
+async function countGroupPeople() {
+  return Number((await pool.query('select count(*) as n from people where in_group')).rows[0].n);
+}
+
 // ============ Настройки ============
 async function getSettings() {
   const r = await pool.query('select key, value from settings');
@@ -693,5 +746,6 @@ module.exports = {
   upsertTgUser, getUser, setDisplayName, setNotify, setRemind, createSession, revokeSession, sessionUser,
   takeDueReminders, listAppointed, setAppointed,
   listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, getSettings, setSettings,
+  markGroupMember, importGroupPeople, countGroupPeople,
   SESSION_DAYS, ROOM_TZ,
 };

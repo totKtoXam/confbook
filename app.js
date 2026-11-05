@@ -198,7 +198,8 @@
     state.events.forEach(e => { if (e.team && !out.some(t => t.toLowerCase() === e.team.toLowerCase())) out.push(e.team); });
     return out;
   }
-  const matches = (p, s) => p.name.toLowerCase().includes(s) || p.email.toLowerCase().includes(s);
+  // «@ив» находит и @ivan, и Ивана
+  const matches = (p, s) => p.name.toLowerCase().includes(s.replace(/^@/, '')) || p.email.toLowerCase().includes(s);
 
   // ============ Telegram Mini App ============
   const tg = window.Telegram && window.Telegram.WebApp;
@@ -1206,6 +1207,18 @@
           </div>
         </section>
         <section class="adm-sec">
+          <h3>${icon('people', 20)}Участники группы</h3>
+          <p class="f-hint">Их подсказывает поле «Участники» при вводе <code>@</code>, даже если они ещё не заходили в Переговорку.
+            Тех, кто ещё не запускал бота, он упомянет в группе выше, когда их позовут на встречу.
+            Вступивших в группу бот добавляет сам, если он администратор группы.</p>
+          <div class="adm-kv"><span>В списке</span><b>${s.groupPeople}</b></div>
+          <label class="f-label" for="admPeople">Добавить списком</label>
+          <textarea id="admPeople" class="f-input f-reason" data-f="people" rows="4" spellcheck="false"
+            placeholder="@ivan, @maria&#10;@petr"></textarea>
+          <div class="auth-err" data-err="people" role="alert" hidden></div>
+          <div class="adm-btns"><button type="button" class="btn-filled" data-act="people">Добавить</button></div>
+        </section>
+        <section class="adm-sec">
           <h3>${icon('event', 20)}Бронь сообщением</h3>
           <p class="f-hint">Боту в личку или в группе выше можно написать:</p>
           <pre>Бронь\n05.11.2025\n17:00-18:30\nТема — необязательно</pre>
@@ -1253,6 +1266,15 @@
       btn.disabled = true;
       try {
         if (act === 'save-group') { err('group'); await saveGroup(); snackbar('Настройки сохранены'); showSettings(); }
+        else if (act === 'people') {
+          err('people');
+          const text = field('people').value.trim();
+          if (!text) { err('people', 'Вставьте @username через запятую или с новой строки'); return; }
+          const r = await api('POST', 'api/admin/group-people', { text });
+          snackbar(`Добавлено: ${r.added}${r.marked ? `, уже были: ${r.marked}` : ''}`);
+          await showSettings();
+          if (r.invalid.length) err('people', `Не похоже на @username: ${r.invalid.slice(0, 10).join(', ')}${r.invalid.length > 10 ? '…' : ''}`);
+        }
         else if (act === 'sweep') {
           err('group');
           const l = (await api('POST', 'api/admin/group-sweep')).sweepLast;
@@ -1276,7 +1298,7 @@
             },
           });
         }
-      } catch (e) { err(act === 'token' ? 'token' : 'group', e.message); }
+      } catch (e) { err(act === 'token' || act === 'people' ? act : 'group', e.message); }
       finally { btn.disabled = false; }
     }
 
@@ -1781,7 +1803,11 @@
       },
     };
   }
-  const personItem = p => `${avatar(p, 28)}<div><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}${p.team ? ' · ' + esc(p.team) : ''}</div>` : ''}</div>`;
+  const personItem = p => {
+    const sub = [p.name && p.email && esc(p.email), p.name && p.email && p.team && esc(p.team),
+      p.in_group && !p.tg && 'из группы, ещё не заходил'].filter(Boolean).join(' · ');
+    return `${avatar(p, 28)}<div><div class="pp-n">${esc(personLabel(p))}</div>${sub ? `<div class="pp-e">${sub}</div>` : ''}</div>`;
+  };
 
   function openEditor(src, ghost) {
     const isNew = !src.id;
