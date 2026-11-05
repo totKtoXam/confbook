@@ -30,6 +30,8 @@ const ROOM_NAME = 'Конференц-зал';
 const MAX_BODY = 64 * 1024;
 const LOGIN_TTL = 10 * 60 * 1000;
 const COOKIE = 'cb_sid';
+// под префиксом (portal.devexpert.kz/confbook/) cookie не должна уходить соседним приложениям
+const COOKIE_PATH = PUBLIC_URL ? new URL(PUBLIC_URL).pathname : '/';
 
 const COLORS = ['tomato', 'flamingo', 'tangerine', 'banana', 'sage', 'basil', 'peacock', 'blueberry', 'lavender', 'grape', 'graphite'];
 const STATIC = {
@@ -165,7 +167,7 @@ function cookies(req) {
 function setSessionCookie(req, res, token, maxAge) {
   const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
   res.setHeader('Set-Cookie',
-    `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
+    `${COOKIE}=${token}; Path=${COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
 }
 
 async function currentUser(req) {
@@ -236,7 +238,7 @@ async function handleAuth(req, res, url) {
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
     const sid = cookies(req)[COOKIE];
     if (sid) await db.deleteSession(sid);
-    res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+    res.setHeader('Set-Cookie', `${COOKIE}=; Path=${COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=0`);
     return send(res, 200, { ok: true });
   }
   send(res, 404, { error: 'Не найдено' });

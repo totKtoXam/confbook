@@ -110,8 +110,11 @@ Mini App открывается только по https. Когда задан `
 
 Приложение живёт рядом с recruiting_ats по адресу https://portal.devexpert.kz/confbook/:
 
-- nginx срезает префикс `/confbook` и проксирует на `127.0.0.1:3050` — блок в [deploy/nginx-confbook.conf](deploy/nginx-confbook.conf);
-- сервис systemd `confbook` — [deploy/confbook.service](deploy/confbook.service), код в `~/confbook`, настройки в `~/confbook/.env`
+- nginx срезает префикс `/confbook` и проксирует на `127.0.0.1:3050` — файл `/etc/nginx/snippets/portal-apps/confbook.conf`
+  из [deploy/nginx-confbook.conf](deploy/nginx-confbook.conf);
+- сервис systemd `confbook` — [deploy/confbook.service](deploy/confbook.service), код в `/home/ubuntu/confbook`, настройки в `.env` там же
   (`HOST=127.0.0.1`, `PORT=3050`, `PUBLIC_URL=https://portal.devexpert.kz/confbook/`, `DATABASE_URL`, `BOT_TOKEN`);
+- база `confbook` и роль `confbook` в PostgreSQL 16 на самом сервере (рядом с базой ATS);
+- репозиторий приватный: сервер забирает его по read-only deploy key (`~/.ssh/confbook_deploy`, хост `github-confbook` в `~/.ssh/config`);
 - обновление — `scripts/deploy-portal.sh` на сервере: подтягивает `origin/main`, ставит зависимости, перезапускает сервис
   и ждёт ответа `/healthz`.

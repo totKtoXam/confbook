@@ -1,18 +1,22 @@
 # systemd-юнит Переговорки: /etc/systemd/system/confbook.service
-# USER — пользователь, под которым работает hr-ats; настройки — в ~/confbook/.env
+# Настройки — в /home/ubuntu/confbook/.env (сервер читает его сам)
 [Unit]
-Description=Переговорка (confbook) — бронирование конференц-зала
-After=network-online.target postgresql.service docker.service
+Description=Переговорка (portal.devexpert.kz/confbook)
+After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=USER
-WorkingDirectory=/home/USER/confbook
-ExecStart=/usr/bin/env node server.js
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/confbook
 Environment=NODE_ENV=production
+# IPv6 на сервере не маршрутизируется: без увеличенного таймаута Node бросает IPv4 и зависает на IPv6 (как у hr-ats).
+ExecStart=/usr/bin/node --network-family-autoselection-attempt-timeout=2000 server.js
 Restart=always
 RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
