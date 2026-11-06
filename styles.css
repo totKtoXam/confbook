@@ -715,6 +715,7 @@ label.menu-item { cursor: pointer; }
 .pp-list li { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .pp-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-e { font-size: 12px; color: var(--text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop-hint { font-size: 13px; color: var(--text3); }
 .desc { line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 1px; }
 
 .user-pop { width: 288px; padding: 16px 8px 8px; transform-origin: top right; }

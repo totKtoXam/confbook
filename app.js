@@ -46,6 +46,8 @@
     close: '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>',
     edit: '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
     delete: '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
+    lock: '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>',
+    event_busy: '<path d="M9.31 17l2.44-2.44L14.19 17l1.06-1.06-2.44-2.44 2.44-2.44L14.19 10l-2.44 2.44L9.31 10l-1.06 1.06 2.44 2.44-2.44 2.44L9.31 17zM19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z"/>',
     time: '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>',
     notes: '<path d="M3 18h12v-2H3v2zM3 6v2h18V6H3zm0 7h18v-2H3v2z"/>',
     link: '<path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/>',
@@ -245,15 +247,17 @@
   const colorOf = id => (COLORS.find(c => c.id === id) || COLORS.find(c => c.id === DEFAULT_COLOR)).c;
   const validEvent = e => e && typeof e.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date)
     && Number.isFinite(e.start) && Number.isFinite(e.end) && e.end > e.start;
+  // hidden — чужая бронь: сервер присылает только время, автора и участников
   const normalizeEvent = e => ({
     ...e,
-    title: String(e.title || ''),
+    hidden: !!e.hidden,
+    title: e.hidden ? 'Занято' : String(e.title || ''),
     description: String(e.description || ''),
     links: Array.isArray(e.links) ? e.links.filter(u => normUrl(u)) : [],
     participants: Array.isArray(e.participants) ? e.participants.filter(p => p && personLabel(p)) : [],
     author: e.author && personLabel(e.author) ? e.author : null,
     team: String(e.team || ''),
-    color: COLORS.some(c => c.id === e.color) ? e.color : DEFAULT_COLOR,
+    color: e.hidden ? 'graphite' : COLORS.some(c => c.id === e.color) ? e.color : DEFAULT_COLOR,
   });
 
   // Брони общие и живут на сервере (node server.js), сюда приходят вживую.
@@ -2049,6 +2053,7 @@
       ${ev.links.length ? `<div class="pop-row">${icon('link', 20)}<div class="pop-main links">${ev.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(u))}</a>`).join('')}</div></div>` : ''}
       ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}${answers ? `<small>${answers}</small>` : ''}</div>
         <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
+      ${ev.hidden ? `<div class="pop-row">${icon('lock', 20)}<div class="pop-main pop-hint">Тема, описание и ссылки видны только участникам встречи</div></div>` : ''}
       ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
       ${canWatch ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${watching
         ? `<div class="req-note">${icon('bell', 18)}<span>Сообщим, когда ${fmtT(watching.start)} – ${fmtT(watching.end)} освободится.
@@ -2056,7 +2061,7 @@
         : `<button type="button" class="btn-outline ask-btn" data-act="watch">${icon('bell', 18)}Сообщить, если освободится</button>`}</div></div>` : ''}
       ${canAsk ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
         ? `<div class="req-note">${icon('time', 18)}<span>Вы попросили отменить бронь — ждём решения автора.</span></div>`
-        : `<button type="button" class="btn-outline ask-btn" data-act="ask">${icon('delete', 18)}Попросить отменить</button>`}</div></div>` : ''}`;
+        : `<button type="button" class="btn-outline ask-btn" data-act="ask">${icon('event_busy', 18)}Попросить отменить</button>`}</div></div>` : ''}`;
     const L = pushLayer(el, { scrim: mobile });
     if (!mobile) placeBeside(el, anchor.getBoundingClientRect());
     // после ответа или решения карточка открывается заново уже с новыми данными
@@ -2115,7 +2120,7 @@
   async function shareEvent(ev) {
     const url = new URL(location.pathname, location.origin);
     url.searchParams.set('event', ev.id);
-    const text = `${ev.title || 'Встреча'} — ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}, ${ROOM_NAME}`;
+    const text = `${ev.hidden ? 'Бронь' : ev.title || 'Встреча'} — ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}, ${ROOM_NAME}`;
     if (inTg) {
       try { tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`); return; } catch { /* старый клиент — копируем */ }
     } else if (isMobile() && navigator.share) {
@@ -2391,7 +2396,7 @@
       errEl._key = key;
       const slot = findFreeSlot(f.date, f.end - f.start, f.start, f.id);
       errEl._slot = slot;
-      errEl.innerHTML = `${icon('warn', 18)}<div>Зал уже занят: <b>${esc(c.title) || '(Без названия)'}</b>, ${fmtT(c.start)} – ${fmtT(c.end)}.
+      errEl.innerHTML = `${icon('warn', 18)}<div>Зал уже занят: ${c.hidden ? '' : `<b>${esc(c.title) || '(Без названия)'}</b>, `}${fmtT(c.start)} – ${fmtT(c.end)}${c.hidden && c.author ? ` (${esc(personLabel(c.author))})` : ''}.
         ${slot ? `<button type="button" class="btn-link" data-act="use-slot">Ближайшее свободное время: ${fmtT(slot.start)} – ${fmtT(slot.end)}</button>` : 'В этот день подходящего свободного окна нет.'}
         ${w ? `<div class="f-watch">${icon('bell', 16)}Сообщим, когда ${fmtT(w.start)} – ${fmtT(w.end)} освободится</div>`
           : canWatch ? `<button type="button" class="btn-link" data-act="watch-slot">Сообщить, если это время освободится</button>` : ''}</div>`;

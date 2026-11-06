@@ -118,6 +118,14 @@ function ownersOf(ev) {
   const ids = [...new Set([ev.createdBy?.id, ev.author?.userId].filter(Boolean))];
   return ids.length ? ids : allAdmins();
 }
+// Детали брони — тема, описание, ссылки, команда, цвет, чужие просьбы об отмене — видны участникам, автору,
+// тому, кто бронировал, и администратору; остальным — только время, автор и участники. Без входа — всем.
+const canSee = (userId, ev) => !AUTH() || (!!userId && (isAdmin(userId) || isOwner({ id: Number(userId) }, ev)
+  || ev.participants.some(p => Number(p.tg) === Number(userId))));
+const viewFor = (userId, ev) => (canSee(userId, ev) ? ev : {
+  ...ev, title: '', description: '', links: [], team: '', color: '', hidden: true,
+  requests: (ev.requests || []).filter(r => Number(r.by) === Number(userId)),
+});
 // Подтверждение вводом: регистр, лишние пробелы и @ не важны
 const same = (a, b) => String(a ?? '').trim().replace(/\s+/g, ' ').replace(/^@/, '').toLowerCase()
   === String(b ?? '').trim().replace(/\s+/g, ' ').replace(/^@/, '').toLowerCase();
@@ -347,12 +355,12 @@ async function bookFromText(me, ev, chat) {
   if (r.conflict) {
     const c = r.conflict, who = c.author?.name || c.createdBy?.name;
     return {
-      html: `⛔ Зал занят: <b>${esc(c.title)}</b>, ${fmtMin(c.start)}–${fmtMin(c.end)}` + (who ? ` (${esc(who)})` : '') +
+      html: `⛔ Зал занят: ${canSee(me.id, c) ? `<b>${esc(c.title)}</b>, ` : ''}${fmtMin(c.start)}–${fmtMin(c.end)}` + (who ? ` (${esc(who)})` : '') +
         '\n\nВыберите другое время и отправьте сообщение ещё раз.',
       keyboard: [openRow(c)],
     };
   }
-  broadcast({ type: 'put', event: r.event });
+  broadcastEvent(r.event);
   broadcast({ type: 'directory' });
   notifySaved(r.event, r.notify, me);
   // в группу, где забронировали, бот уже ответил — второе сообщение туда не нужно
@@ -412,15 +420,16 @@ function fmtDay(ymd) {
 const eventUrl = ev => `${WEBAPP_URL}?event=${encodeURIComponent(ev.id)}`;
 const openRow = ev => (WEBAPP_URL ? [{ text: 'Открыть в календаре', app: eventUrl(ev) }] : null);
 
-function eventLines(ev) {
-  const lines = [`<b>${esc(ev.title)}</b>`, `${fmtDay(ev.date)} · ${fmtMin(ev.start)}–${fmtMin(ev.end)}`, ROOM_NAME];
+// full = false — для тех, кому детали не видны (группа, не участники): только время, автор и участники
+function eventLines(ev, full = true) {
+  const lines = [full ? `<b>${esc(ev.title)}</b>` : '<b>Занято</b>', `${fmtDay(ev.date)} · ${fmtMin(ev.start)}–${fmtMin(ev.end)}`, ROOM_NAME];
   const meta = [
     ev.author && `Автор: ${esc(ev.author.name || ev.author.email)}`,
-    ev.team && `Команда: ${esc(ev.team)}`,
+    full && ev.team && `Команда: ${esc(ev.team)}`,
     ev.participants.length && `Участников: ${ev.participants.length}`,
   ].filter(Boolean);
   if (meta.length) lines.push(meta.join(' · '));
-  if (ev.links[0]) lines.push(`<a href="${esc(ev.links[0])}">${esc(ev.links[0])}</a>`);
+  if (full && ev.links[0]) lines.push(`<a href="${esc(ev.links[0])}">${esc(ev.links[0])}</a>`);
   return lines.join('\n');
 }
 
@@ -438,7 +447,7 @@ function rsvpKeyboard(ev, status = 'pending') {
 // Всегда — в ленту «Уведомления» в приложении, в Telegram — если человек не выключил сообщения бота
 // (force — важное, например смена роли: в Telegram в любом случае). n: { kind, title, event, note } для ленты.
 // Возвращает тех, кому сообщение дошло в Telegram. Ошибки не мешают основному действию.
-const snap = ev => ({ id: ev.id, title: ev.title, date: ev.date, start: ev.start, end: ev.end });
+const snap = (ev, full = true) => ({ id: ev.id, title: full ? ev.title : 'Занято', date: ev.date, start: ev.start, end: ev.end });
 async function inform(userIds, n, html, { force = false, ...opts } = {}) {
   const ids = [...new Set(userIds.map(Number))].filter(Boolean);
   if (!ids.length) return [];
@@ -489,11 +498,11 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
   let html;
   if (full) {
     const head = { created: '📅 Новая встреча', moved: '🕑 Встречу перенесли', cancelled: '🚫 Встречу отменили' }[kind];
-    html = `${head}\n\n${eventLines(ev)}` +
+    html = `${head}\n\n${eventLines(ev, false)}` +
       (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '') +
       (who ? `\n\n👋 ${who} — вас позвали на эту встречу. ${START_BOT}` : '');
   } else {
-    html = `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`;
+    html = `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev, false)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`;
   }
   const keyboard = [
     kind !== 'cancelled' && WEBAPP_URL && [{ text: 'Открыть в календаре', url: eventUrl(ev) }],
@@ -543,15 +552,16 @@ async function decideRequest(me, id, approve) {
   if (req.by === me.id) return { status: 403, error: 'По своей просьбе решает владелец брони' };
   const r = await db.decideCancelRequest(id, me.id, approve);
   if (!r || r.stale) return { status: 409, error: 'По этой просьбе уже решили', req, event: ev };
+  const full = canSee(req.by, r.event);
   if (approve) {
     afterCancel(r.event, r.notify, me, `по просьбе ${req.byName}: ${req.reason}`);
-    informLater([req.by], { kind: 'request-done', title: 'Бронь отменили по вашей просьбе', event: snap(r.event), note: `Решение: ${me.name}` },
-      `✅ Бронь отменили по вашей просьбе\n\n${eventLines(r.event)}\n\nРешение: ${esc(me.name)}`);
+    informLater([req.by], { kind: 'request-done', title: 'Бронь отменили по вашей просьбе', event: snap(r.event, full), note: `Решение: ${me.name}` },
+      `✅ Бронь отменили по вашей просьбе\n\n${eventLines(r.event, full)}\n\nРешение: ${esc(me.name)}`);
   } else {
-    broadcast({ type: 'put', event: r.event });
+    broadcastEvent(r.event);
     informLater([req.by], {
-      kind: 'request-done', title: 'Бронь оставили', event: snap(r.event), note: `Ваша просьба: ${req.reason} · Решение: ${me.name}`,
-    }, `Бронь оставили\n\n${eventLines(r.event)}\n\nВаша просьба: ${esc(req.reason)}\nРешение: ${esc(me.name)}`);
+      kind: 'request-done', title: 'Бронь оставили', event: snap(r.event, full), note: `Ваша просьба: ${req.reason} · Решение: ${me.name}`,
+    }, `Бронь оставили\n\n${eventLines(r.event, full)}\n\nВаша просьба: ${esc(req.reason)}\nРешение: ${esc(me.name)}`);
   }
   return { req, event: r.event };
 }
@@ -586,7 +596,7 @@ setInterval(() => sendReminders().catch(e => console.error('Напоминани
 async function rsvp(me, bookingId, answer) {
   const ev = await db.setRsvp(bookingId, me.id, answer);
   if (!ev) return null;
-  broadcast({ type: 'put', event: ev });
+  broadcastEvent(ev);
   if (answer === 'declined') {
     informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на встречу`, event: snap(ev) },
       `❌ <b>${esc(me.name)}</b> не придёт на встречу\n\n${eventLines(ev)}`, { keyboard: [openRow(ev)] });
@@ -833,6 +843,10 @@ const clients = new Map(); // поток -> id пользователя
 function broadcast(msg) {
   const line = `data: ${JSON.stringify(msg)}\n\n`;
   for (const res of clients.keys()) res.write(line);
+}
+// бронь — каждой вкладке в том виде, в каком её видно этому пользователю
+function broadcastEvent(ev) {
+  for (const [res, id] of clients) res.write(`data: ${JSON.stringify({ type: 'put', event: viewFor(id, ev) })}\n\n`);
 }
 // только открытым вкладкам одного пользователя
 function sendTo(userId, msg) {
@@ -1125,7 +1139,7 @@ async function handleApi(req, res, url) {
   }
 
   if (url.pathname === '/api/events' && req.method === 'GET') {
-    return send(res, 200, { events: await db.listBookings() });
+    return send(res, 200, { events: (await db.listBookings()).map(e => viewFor(user?.id, e)) });
   }
 
   if (url.pathname === '/api/directory' && req.method === 'GET') {
@@ -1181,7 +1195,7 @@ async function handleApi(req, res, url) {
     }
     const r = await decideRequest(user, Number(m[1]), approve === true);
     if (r.error) return send(res, r.status, { error: r.error });
-    return send(res, 200, { event: r.event });
+    return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
   m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|rsvp))?$/);
@@ -1197,8 +1211,8 @@ async function handleApi(req, res, url) {
       return send(res, 403, { error: 'Менять бронь могут автор, тот, кто бронировал, и администратор' });
     }
     const r = await db.saveBooking(ev, user ? user.id : null);
-    if (r.conflict) return send(res, 409, { error: 'Зал уже занят', conflict: r.conflict });
-    broadcast({ type: 'put', event: r.event });
+    if (r.conflict) return send(res, 409, { error: 'Зал уже занят', conflict: viewFor(user?.id, r.conflict) });
+    broadcastEvent(r.event);
     broadcast({ type: 'directory' });
     notifySaved(r.event, r.notify, user);
     if (!r.created) freedLater(); // перенос мог освободить чьё-то ожидаемое время
@@ -1206,7 +1220,7 @@ async function handleApi(req, res, url) {
     if (r.created || r.moved || r.mention.length) {
       notifyGroup(r.created ? 'created' : r.moved ? 'moved' : 'invited', r.event, user, '', r.mention);
     }
-    return send(res, r.created ? 201 : 200, { event: r.event });
+    return send(res, r.created ? 201 : 200, { event: viewFor(user?.id, r.event) });
   }
 
   // Отмена: только тем, кто может менять бронь, и с вводом темы брони — чтобы не отменить по ошибке
@@ -1240,7 +1254,7 @@ async function handleApi(req, res, url) {
     if (r.past) return send(res, 400, { error: 'Встреча уже прошла' });
     if (r.exists) return send(res, 409, { error: 'Вы уже попросили отменить эту бронь' });
     const fresh = await db.getBooking(id);
-    broadcast({ type: 'put', event: fresh });
+    broadcastEvent(fresh);
     const req2 = { ...r.request, byName: user.name };
     const sent = await inform(ownersOf(fresh).filter(to => to !== user.id),
       { kind: 'request', title: 'Просят отменить бронь', event: snap(fresh), note: `${user.name}: ${reason}` },
@@ -1250,7 +1264,7 @@ async function handleApi(req, res, url) {
           { text: 'Оставить', data: `cr:${req2.id}:r` },
         ], openRow(fresh)],
       });
-    return send(res, 201, { event: fresh, delivered: sent.length > 0 });
+    return send(res, 201, { event: viewFor(user.id, fresh), delivered: sent.length > 0 });
   }
 
   if (action === 'rsvp' && req.method === 'POST') {
@@ -1259,7 +1273,7 @@ async function handleApi(req, res, url) {
     if (answer !== 'accepted' && answer !== 'declined') return send(res, 400, { error: 'Ответ — accepted или declined' });
     const ev = await rsvp(user, id, answer);
     if (!ev) return send(res, 404, { error: 'Вы не участник этой встречи' });
-    return send(res, 200, { event: ev });
+    return send(res, 200, { event: viewFor(user.id, ev) });
   }
 
   send(res, 404, { error: 'Не найдено' });
