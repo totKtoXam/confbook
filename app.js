@@ -383,7 +383,7 @@
     $('#offline').hidden = true;
     hideLogin();
     try {
-      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory(), loadWatches()]);
+      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory(), loadWatches(), loadFollows()]);
     } catch (e) { if (blocked) return; snackbar(e.message); }
     renderUser();
     render();
@@ -428,6 +428,12 @@
   }
   async function unwatch(id) {
     state.watches = (await api('DELETE', 'api/watches/' + id)).watches;
+  }
+  // «Напомнить о встрече»: напоминание придёт за столько минут, сколько выбрано в меню
+  function remindNote() {
+    const m = state.me.remindMin ?? 15;
+    return state.me.notify === false || !m ? 'Напоминания выключены — включите их в «Уведомления» → «Настройки», иначе бот не напомнит.'
+      : `Напомним в Telegram за ${m} мин до начала.`;
   }
   // новая бронь на освободившееся время; если его успели занять — редактор сразу покажет, кем
   function bookSlot(w) {
@@ -488,6 +494,9 @@
   }
   async function loadWatches() {
     state.watches = (await api('GET', 'api/watches')).watches;
+  }
+  async function loadFollows() {
+    state.follows = (await api('GET', 'api/follows')).follows;
   }
   async function loadDirectory() {
     const d = await api('GET', 'api/directory');
@@ -622,6 +631,9 @@
       // ожидание добавили или сняли в другой вкладке, или время освободилось
       loadWatches().then(refresh, () => {});
       return;
+    } else if (msg.type === 'follows') {
+      loadFollows().then(refresh, () => {});
+      return;
     } else if (msg.type === 'blocked') {
       showBlocked(msg.error);
       return;
@@ -655,6 +667,7 @@
     people: [],   // справочник участников
     teams: [],    // справочник команд
     watches: [],  // «сообщить, если освободится»: какое занятое время я жду
+    follows: [],  // «напомнить о встрече»: id чужих броней, о которых напомнит бот
   };
   let pendingAnim = 0, animSwipe = false;
 
@@ -2016,6 +2029,9 @@
     // ждать освобождения можно чужую бронь, которая ещё не началась
     const canWatch = remote && !own && rel !== 'mine' && !started(ev.date, ev.start);
     const watching = canWatch && watchOf(ev.date, ev.start, ev.end);
+    // напомнить о чужой встрече, как участнику, — колокольчиком в шапке
+    const canFollow = remote && rel === 'other' && !started(ev.date, ev.start);
+    const following = canFollow && state.follows.includes(ev.id);
     // кто и когда забронировал; имя — если бронировал не автор
     const byOther = ev.createdBy && ev.createdBy.name && (!ev.author || ev.author.name !== ev.createdBy.name);
     const byLine = [byOther && `Забронировал(а): ${esc(ev.createdBy.name)}`, ev.createdAt && `${byOther ? '' : 'Забронировано '}${fmtStamp(ev.createdAt)}`]
@@ -2026,8 +2042,8 @@
     el.setAttribute('aria-label', ev.title || 'Бронь');
     el.innerHTML = `
       <div class="pop-actions">
-        ${canWatch ? `<button type="button" class="icon-btn bell-btn${watching ? ' on' : ''}" data-act="${watching ? 'unwatch' : 'watch'}" aria-pressed="${!!watching}"
-          aria-label="${watching ? 'Не ждать освобождения' : 'Сообщить, если освободится'}" title="${watching ? 'Не ждать освобождения' : 'Сообщить, если освободится'}">${icon(watching ? 'bell_on' : 'bell_none', 20)}</button>` : ''}
+        ${canFollow ? `<button type="button" class="icon-btn bell-btn${following ? ' on' : ''}" data-act="${following ? 'unfollow' : 'follow'}" aria-pressed="${following}"
+          aria-label="${following ? 'Не напоминать' : 'Напомнить о встрече'}" title="${following ? 'Не напоминать' : 'Напомнить о встрече'}">${icon(following ? 'bell_on' : 'bell_none', 20)}</button>` : ''}
         ${remote ? `<button type="button" class="icon-btn" data-act="share" aria-label="Поделиться ссылкой" title="Поделиться ссылкой">${icon('share', 20)}</button>` : ''}
         ${own ? `<button type="button" class="icon-btn" data-act="edit" aria-label="Изменить" title="Изменить">${icon('edit', 20)}</button>
         <button type="button" class="icon-btn" data-act="delete" aria-label="Отменить бронь" title="Отменить бронь">${icon('delete', 20)}</button>` : ''}
@@ -2059,9 +2075,13 @@
         <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
       ${ev.hidden ? `<div class="pop-row">${icon('lock', 20)}<div class="pop-main pop-hint">Тема, описание и ссылки видны только участникам встречи</div></div>` : ''}
       ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
-      ${watching ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
-        <div class="req-note">${icon('bell', 18)}<span>Сообщим, когда ${fmtT(watching.start)} – ${fmtT(watching.end)} освободится.
-            <button type="button" class="btn-link" data-act="unwatch">Не ждать</button></span></div></div></div>` : ''}
+      ${following ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
+        <div class="req-note">${icon('bell_on', 18)}<span>${remindNote()}
+            <button type="button" class="btn-link" data-act="unfollow">Не напоминать</button></span></div></div></div>` : ''}
+      ${canWatch ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${watching
+        ? `<div class="req-note">${icon('bell', 18)}<span>Сообщим, когда ${fmtT(watching.start)} – ${fmtT(watching.end)} освободится.
+            <button type="button" class="btn-link" data-act="unwatch">Не ждать</button></span></div>`
+        : `<button type="button" class="btn-outline ask-btn" data-act="watch">${icon('bell', 18)}Сообщить, если освободится</button>`}</div></div>` : ''}
       ${canAsk ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
         ? `<div class="req-note">${icon('time', 18)}<span>Вы попросили отменить бронь — ждём решения автора.</span></div>`
         : `<button type="button" class="btn-outline ask-btn" data-act="ask">${icon('event_busy', 18)}Попросить отменить</button>`}</div></div>` : ''}`;
@@ -2081,6 +2101,16 @@
       else if (a === 'delete') { closeLayer(L); cancelEvent(ev); }
       else if (a === 'ask') { closeLayer(L); askCancel(ev); }
       else if (a === 'share') shareEvent(ev);
+      else if (a === 'follow' || a === 'unfollow') {
+        const b = e.target.closest('[data-act]');
+        haptic();
+        setBusy(b, true);
+        try {
+          state.follows = (await api('POST', `api/events/${encodeURIComponent(ev.id)}/follow`, { on: a === 'follow' })).follows;
+          snackbar(a === 'follow' ? remindNote() : 'Не напомним');
+          reopen(ev);
+        } catch (err) { setBusy(b, false); snackbar(err.message); }
+      }
       else if (a === 'watch' || a === 'unwatch') {
         const b = e.target.closest('[data-act]');
         haptic();

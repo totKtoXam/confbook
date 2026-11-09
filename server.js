@@ -585,9 +585,9 @@ async function sendReminders() {
   const events = new Map();
   for (const r of due) {
     if (!events.has(r.bookingId)) events.set(r.bookingId, await db.getBooking(r.bookingId));
-    const ev = events.get(r.bookingId);
-    bot.notify(r.userId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev)}`, {
-      keyboard: [ev.links[0] && [{ text: 'Подключиться', url: ev.links[0] }], openRow(ev)],
+    const ev = events.get(r.bookingId), full = canSee(r.userId, ev);
+    bot.notify(r.userId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev, full)}`, {
+      keyboard: [full && ev.links[0] && [{ text: 'Подключиться', url: ev.links[0] }], openRow(ev)],
     });
   }
 }
@@ -1183,6 +1183,11 @@ async function handleApi(req, res, url) {
     return send(res, 200, { watches: user ? await db.listWatches(user.id) : [] });
   }
 
+  // «Напомнить о встрече»: брони, о которых я просил напомнить
+  if (url.pathname === '/api/follows' && req.method === 'GET') {
+    return send(res, 200, { follows: user ? await db.listFollows(user.id) : [] });
+  }
+
   m = url.pathname.match(/^\/api\/cancel-requests\/(\d{1,10})$/);
   if (m && req.method === 'POST') {
     if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
@@ -1198,7 +1203,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
-  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|rsvp))?$/);
+  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|rsvp|follow))?$/);
   if (!m) return send(res, 404, { error: 'Не найдено' });
   const [, id, action] = m;
 
@@ -1265,6 +1270,24 @@ async function handleApi(req, res, url) {
         ], openRow(fresh)],
       });
     return send(res, 201, { event: viewFor(user.id, fresh), delivered: sent.length > 0 });
+  }
+
+  // Напомнить о чужой встрече, как участнику: { on: true | false }
+  if (action === 'follow' && req.method === 'POST') {
+    if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
+    const on = ((await readBody(req)) || {}).on === true;
+    const ev = await db.getBooking(id);
+    if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (on) {
+      const now = localNow();
+      if (ev.date < now.date || (ev.date === now.date && ev.start <= now.min)) return send(res, 400, { error: 'Встреча уже началась' });
+      if (isOwner(user, ev) || ev.participants.some(p => Number(p.tg) === user.id)) {
+        return send(res, 400, { error: 'Вы и так получите напоминание — вы в этой встрече' });
+      }
+    }
+    await db.setFollow(user.id, id, on);
+    sendTo(user.id, { type: 'follows' });
+    return send(res, 200, { follows: await db.listFollows(user.id) });
   }
 
   if (action === 'rsvp' && req.method === 'POST') {

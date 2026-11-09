@@ -197,6 +197,14 @@ create table if not exists slot_watches (
 );
 create unique index if not exists slot_watches_key on slot_watches (user_id, day, start_min, end_min);
 
+-- «Напомнить о встрече» по чужой брони: напоминание придёт, как участнику, за выбранные в меню минуты
+create table if not exists booking_follows (
+  booking_id  text not null references bookings(id) on delete cascade,
+  user_id     bigint not null references users(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  primary key (booking_id, user_id)
+);
+
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
 exception when duplicate_object then null; end $$;
@@ -610,7 +618,8 @@ async function setRemind(userId, min) {
 }
 
 // ============ Напоминания ============
-// Кому пора напомнить: автору, тому, кто бронировал, и участникам, кто не отказался, — если уведомления включены
+// Кому пора напомнить: автору, тому, кто бронировал, участникам, кто не отказался, и тем, кто нажал «Напомнить», —
+// если уведомления включены
 // и до начала осталось не больше выбранных минут. Бронь, созданная уже внутри этого окна, не напоминает:
 // о ней только что пришло приглашение. Отмечает напоминания отправленными и возвращает их.
 async function takeDueReminders() {
@@ -625,6 +634,7 @@ async function takeDueReminders() {
         union select p.tg_user_id from people p where p.id = b.author_id
         union select p.tg_user_id from booking_participants bp join people p on p.id = bp.person_id
           where bp.booking_id = b.id and bp.removed_at is null and bp.status <> 'declined'
+        union select f.user_id from booking_follows f where f.booking_id = b.id
       ) r on r.uid is not null
       join users u on u.id = r.uid
       where b.deleted_at is null and b.day between ${local}::date and ${local}::date + 1
@@ -956,6 +966,19 @@ async function dropOwnWatches(userId, { date, start, end }) {
     [userId, date, start, end])).rowCount > 0;
 }
 
+// ============ «Напомнить о встрече» ============
+// Брони, о которых человек просил напомнить, — ещё не закончившиеся
+async function listFollows(userId) {
+  const r = await pool.query(`
+    select f.booking_id from booking_follows f join bookings b on b.id = f.booking_id
+    where f.user_id = $1 and b.deleted_at is null and b.day + make_interval(mins => b.end_min) > ${LOCAL_NOW}`, [userId]);
+  return r.rows.map(x => x.booking_id);
+}
+async function setFollow(userId, bookingId, on) {
+  if (on) await pool.query('insert into booking_follows (booking_id, user_id) values ($1, $2) on conflict do nothing', [bookingId, userId]);
+  else await pool.query('delete from booking_follows where booking_id = $1 and user_id = $2', [bookingId, userId]);
+}
+
 module.exports = {
   pool, migrate, directory,
   listBookings, getBooking, saveBooking, cancelBooking,
@@ -965,6 +988,6 @@ module.exports = {
   listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, deleteUser, reopenGroupBlock, listPeopleCheck, setInGroup, listGroupPeople, removeGroupPerson, getSettings, setSettings,
   markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,
   addNotifications, listNotifications, readNotifications,
-  listWatches, addWatch, removeWatch, takeFreedWatches, dropOwnWatches,
+  listWatches, addWatch, removeWatch, takeFreedWatches, dropOwnWatches, listFollows, setFollow,
   SESSION_DAYS, ROOM_TZ,
 };
