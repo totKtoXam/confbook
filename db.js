@@ -692,16 +692,19 @@ async function cancelSeriesFrom(id, userId, reason, until = null) {
 }
 
 // Ответ сразу на всю серию — кнопкой в приглашении на повторяющуюся встречу: для её встреч, которые ещё не закончились
+// Тот же ответ ещё раз ничего не меняет: changed — сколько встреч ответ действительно поменял.
 async function setSeriesRsvp(seriesId, userId, answer) {
-  const r = await pool.query(`
+  const where = `p.id = bp.person_id and p.tg_user_id = $2 and bp.booking_id = b.id and bp.removed_at is null
+      and b.series_id = $1 and b.deleted_at is null and ${NOT_ENDED}`;
+  const changed = (await pool.query(`
     update booking_participants bp set status = $3, responded_at = now()
     from people p, bookings b
-    where p.id = bp.person_id and p.tg_user_id = $2 and bp.booking_id = b.id and bp.removed_at is null
-      and b.series_id = $1 and b.deleted_at is null and ${NOT_ENDED}
-    returning bp.booking_id`, [seriesId, userId, answer]);
+    where ${where} and bp.status <> $3
+    returning bp.booking_id`, [seriesId, userId, answer])).rowCount;
+  const r = await pool.query(`select bp.booking_id from booking_participants bp, people p, bookings b where ${where}`, [seriesId, userId]);
   const events = [];
   for (const x of r.rows) events.push(await getBooking(x.booking_id));
-  return events.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+  return { events: events.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start), changed };
 }
 
 // ============ Идущая встреча: «Закончили» и «Продлить» ============
@@ -802,14 +805,16 @@ async function decideCancelRequest(id, deciderId, approve) {
 
 // ============ Ответ на приглашение ============
 // answer: accepted | declined. Возвращает бронь или null, если человек в ней не участвует.
+// { event, changed } или null — не участник или бронь отменена. Тот же ответ ещё раз ничего не меняет (changed: false).
 async function setRsvp(bookingId, userId, answer) {
-  const r = await pool.query(`
+  const where = `p.id = bp.person_id and p.tg_user_id = $2 and bp.booking_id = $1 and bp.removed_at is null
+      and b.id = bp.booking_id and b.deleted_at is null`;
+  const changed = (await pool.query(`
     update booking_participants bp set status = $3, responded_at = now()
     from people p, bookings b
-    where p.id = bp.person_id and p.tg_user_id = $2 and bp.booking_id = $1 and bp.removed_at is null
-      and b.id = bp.booking_id and b.deleted_at is null
-    returning bp.booking_id`, [bookingId, userId, answer]);
-  return r.rows[0] ? getBooking(bookingId) : null;
+    where ${where} and bp.status <> $3`, [bookingId, userId, answer])).rowCount > 0;
+  if (!changed && !(await pool.query(`select 1 from booking_participants bp, people p, bookings b where ${where}`, [bookingId, userId])).rowCount) return null;
+  return { event: await getBooking(bookingId), changed };
 }
 
 // ============ Пользователи и сессии ============

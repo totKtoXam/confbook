@@ -765,9 +765,12 @@ async function sendReminders() {
 }
 setInterval(() => sendReminders().catch(e => console.error('Напоминания:', e.message)), 60000).unref();
 
+// Тот же ответ ещё раз (нажали кнопку повторно) — ничего не делаем: ни рассылки, ни сообщения автору
 async function rsvp(me, bookingId, answer) {
-  const ev = await db.setRsvp(bookingId, me.id, answer);
-  if (!ev) return null;
+  const r = await db.setRsvp(bookingId, me.id, answer);
+  if (!r) return null;
+  const ev = r.event;
+  if (!r.changed) return ev;
   broadcastEvent(ev);
   if (answer === 'declined') {
     informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на встречу`, event: snap(ev) },
@@ -784,13 +787,14 @@ async function botRsvp(me, bookingId, answer) {
 
 // Ответ на приглашение на повторяющуюся встречу — сразу на все её встречи, которые ещё впереди
 async function botSeriesRsvp(me, seriesId, answer) {
-  const evs = await db.setSeriesRsvp(seriesId, me.id, answer);
+  const { events: evs, changed } = await db.setSeriesRsvp(seriesId, me.id, answer);
   if (!evs.length) return { toast: 'Вы больше не участник этих встреч или их отменили', alert: true, keyboard: [] };
-  evs.forEach(e => broadcastEvent(e));
   const ev = evs[0], n = `${evs.length} ${plural(evs.length, 'встреча', 'встречи', 'встреч')}`;
-  if (answer === 'declined') {
-    informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на повторяющуюся встречу`, event: snap(ev), note: n },
-      `❌ <b>${esc(me.name)}</b> не придёт на повторяющуюся встречу (${n})\n\n${eventLines(ev)}`, { keyboard: [openRow(ev)] });
+  if (changed) evs.forEach(e => broadcastEvent(e));
+  if (changed && answer === 'declined') {
+    const k = `${changed} ${plural(changed, 'встреча', 'встречи', 'встреч')}`;
+    informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на повторяющуюся встречу`, event: snap(ev), note: k },
+      `❌ <b>${esc(me.name)}</b> не придёт на повторяющуюся встречу (${k})\n\n${eventLines(ev)}`, { keyboard: [openRow(ev)] });
   }
   return { toast: `${answer === 'accepted' ? 'Отметили: придёте' : 'Отметили: не придёте'} — ${n}`, keyboard: rsvpKeyboard(ev, answer, true) };
 }
