@@ -501,6 +501,7 @@ body:has(.snackbar.show) .fab { transform: translateY(-60px); }
 .tm-bulk .sm { height: 32px; padding: 0 12px; font-size: 13px; }
 .tm-bulk .btn-outline.danger, .tm-acts .btn-outline.danger { color: var(--err); }
 .tm-acts .sm .ic { margin-right: 6px; }
+.confirm-card .cd-off { margin-top: 10px; }
 .badge {
   min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px;
   display: inline-grid; place-items: center;

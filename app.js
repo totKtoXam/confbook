@@ -1619,6 +1619,11 @@
       return head(t.name, true, tools)
         + `<div class="tm-info">${icon(kindOf(t)[0], 18)}<span><b>${kindOf(t)[1]}</b> — ${kindOf(t)[2].toLowerCase()}${t.owner ? `. Владелец — ${esc(t.owner.name)}` : ''}</span>
           ${mgr ? '<button type="button" class="btn-outline sm" data-kind>Кто видит</button>' : ''}</div>`
+        // своя группа для уведомлений о бронях — её видят и меняют владелец и администратор
+        + (mgr ? `<div class="tm-info">${icon('bell', 18)}<span>${t.chat
+          ? `Брони команды бот пишет и в её группу <b>${esc(t.chat.id)}</b>${t.chat.topic ? `, тема <b>${esc(t.chat.topic)}</b>` : ''}`
+          : 'Своей группы для уведомлений нет — о бронях пишем только в общую группу'}</span>
+          <button type="button" class="btn-outline sm" data-chat>${t.chat ? 'Изменить' : 'Указать группу'}</button></div>` : '')
         + (!inTeam(t) && t.kind === 'public' ? '<div class="tm-acts"><button type="button" class="btn-filled sm" data-join>Вступить</button></div>'
           : selfM && !(t.owner && t.owner.id === state.me.id)
             ? `<div class="tm-acts"><button type="button" class="btn-outline sm danger" data-rm="${selfM.id}">${icon('logout', 18)}Выйти из команды</button></div>` : '')
@@ -1814,6 +1819,31 @@
           ok: 'Сохранить',
           invalid: d => !$('#cdTeam', d).value.trim() || $('#cdTeam', d).value.trim() === t.name,
           async onSubmit({ el: d }) { await put({ name: $('#cdTeam', d).value.trim() }); },
+        });
+      } else if (q('[data-chat]')) {
+        const chatPut = body => api('PUT', `api/teams/${t.id}/chat`, body).then(r => { state.teams = r.teams; render(); });
+        confirmDialog({
+          title: 'Группа команды',
+          html: `Сюда бот будет писать о новых, перенесённых и отменённых бронях команды <b>${esc(t.name)}</b> — вдобавок к общей группе.
+            Добавьте бота в группу и отправьте там <code>/chatid</code> (в нужной теме) — он ответит её id.`,
+          extra: `<label class="f-label" for="cdChat">id группы</label>
+            <input id="cdChat" class="f-input" maxlength="64" autocomplete="off" placeholder="-1001234567890" value="${esc(t.chat?.id || '')}">
+            <label class="f-label" for="cdTopic">id темы — необязательно</label>
+            <input id="cdTopic" class="f-input" maxlength="20" autocomplete="off" inputmode="numeric" value="${esc(t.chat?.topic || '')}">
+            ${t.chat ? '<button type="button" class="btn-text sm danger cd-off" data-chat-off>Не писать в группу команды</button>' : ''}`,
+          ok: 'Сохранить',
+          invalid: d => !$('#cdChat', d).value.trim()
+            || ($('#cdChat', d).value.trim() === (t.chat?.id || '') && $('#cdTopic', d).value.trim() === (t.chat?.topic || '')),
+          init(d) {
+            $('[data-chat-off]', d)?.addEventListener('click', async () => {
+              try { await chatPut({ chatId: '' }); $('[data-act=cancel]', d).click(); snackbar(`Брони команды «${t.name}» — только в общую группу`); }
+              catch (x) { snackbar(x.message); }
+            });
+          },
+          async onSubmit({ el: d }) {
+            await chatPut({ chatId: $('#cdChat', d).value.trim(), topicId: $('#cdTopic', d).value.trim() });
+            snackbar('Группа сохранена — бот прислал туда проверочное сообщение');
+          },
         });
       } else if (q('[data-kind]')) {
         openMenu(btn, Object.entries(TEAM_KIND).map(([k, [, label, hint]]) => ({ value: k, label, hint })), async kind => {

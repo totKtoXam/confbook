@@ -588,32 +588,43 @@ const mentionHtml = p => (p.email.startsWith('@') ? esc(p.email) : `<a href="tg:
 const START_BOT = 'Чтобы отвечать «Приду / Не приду» и получать приглашения лично, откройте бота и нажмите «Запустить».';
 
 // Уведомление в группу (и тему), если администратор её указал, — о бронях залов. kind: created | moved | cancelled | invited;
-// mention — позванные, кто ещё не запускал бота: их бот упоминает, даже если уведомления в группу выключены
+// mention — позванные, кто ещё не запускал бота: их бот упоминает, даже если уведомления в группу выключены.
+// У команд брони может быть своя группа: туда — о новой, перенесённой и отменённой встрече (вдобавок к общей группе);
+// в одну и ту же группу и тему одно сообщение уходит один раз
 function notifyGroup(kind, ev, by, reason, mention = []) {
   // онлайн-созвон видят только его участники — в группу о нём не пишем
-  if (!bot || !settings.group_chat_id || !ev.room) return;
-  const full = settings.group_notify === '1' && kind !== 'invited';
-  if (!full && !mention.length) return;
+  if (!bot || !ev.room) return;
   const who = mention.map(mentionHtml).join(', ');
-  let html;
-  if (full) {
-    const head = { created: '📅 Новая встреча', moved: '🕑 Встречу перенесли', cancelled: '🚫 Встречу отменили' }[kind];
-    html = `${head}\n\n${eventLines(ev, false)}` +
-      (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '') +
-      (who ? `\n\n👋 ${who} — вас позвали на эту встречу. ${START_BOT}` : '');
-  } else {
-    html = `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev, false)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`;
-  }
+  const head = { created: '📅 Новая встреча', moved: '🕑 Встречу перенесли', cancelled: '🚫 Встречу отменили' }[kind];
+  // в общей группе детали брони скрыты («Занято»), в группе команды — с темой и ссылкой: это встреча этой команды
+  const fullHtml = (detail = false) => `${head}\n\n${eventLines(ev, detail)}` +
+    (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '') +
+    (who ? `\n\n👋 ${who} — вас позвали на эту встречу. ${START_BOT}` : '');
   const keyboard = [
     // позванным — сразу кнопка на созвон
     kind !== 'cancelled' && who && joinRow(ev),
     kind !== 'cancelled' && openRow(ev),
     who && bot.username && [{ text: 'Открыть бота', url: `https://t.me/${bot.username}` }],
   ].filter(Boolean);
-  bot.notify(settings.group_chat_id, html, {
-    threadId: Number(settings.group_topic_id) || undefined,
-    keyboard: keyboard.length ? keyboard : undefined,
-  });
+  const sent = new Set();
+  const post = (chatId, topicId, html) => {
+    const key = `${String(chatId).toLowerCase()}|${Number(topicId) || ''}`;
+    if (sent.has(key)) return;
+    sent.add(key);
+    bot.notify(chatId, html, { threadId: Number(topicId) || undefined, keyboard: keyboard.length ? keyboard : undefined });
+  };
+  if (settings.group_chat_id) {
+    const full = settings.group_notify === '1' && kind !== 'invited';
+    if (full) post(settings.group_chat_id, settings.group_topic_id, fullHtml());
+    else if (mention.length) {
+      post(settings.group_chat_id, settings.group_topic_id,
+        `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev, false)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`);
+    }
+  }
+  if (kind === 'invited' || !ev.teams?.length) return;
+  db.teamChats(ev.teams.map(t => t.id))
+    .then(list => { for (const t of list) post(t.chatId, t.topicId, fullHtml(true)); })
+    .catch(e => console.error('Группы команд:', e.message));
 }
 
 const slotText = q => `${fmtDay(q.date)} · ${fmtMin(q.start)}–${fmtMin(q.end)}`;
@@ -1359,7 +1370,9 @@ async function handleApi(req, res, url) {
   // видимые команды; favorite — в избранном у этого пользователя
   const myTeams = async () => {
     const favs = user ? await db.listFavoriteTeams(user.id) : [];
-    return (await db.listTeams()).filter(t => teamVisible(user?.id, t)).map(t => ({ ...t, favorite: favs.includes(t.id) }));
+    // группу команды видят только те, кто может её менять
+    return (await db.listTeams()).filter(t => teamVisible(user?.id, t))
+      .map(t => ({ ...t, favorite: favs.includes(t.id), chat: teamManager(user?.id, t) ? t.chat : undefined }));
   };
   if (url.pathname === '/api/teams' && req.method === 'GET') {
     return send(res, 200, { teams: await myTeams() });
@@ -1381,7 +1394,7 @@ async function handleApi(req, res, url) {
       broadcast({ type: 'teams' });
       return send(res, 201, { team: r.team, teams: await myTeams() });
     }
-    const tm = url.pathname.match(/^\/api\/teams\/(\d{1,10})(?:\/(members|join|favorite)(?:\/(\d{1,10}))?)?$/);
+    const tm = url.pathname.match(/^\/api\/teams\/(\d{1,10})(?:\/(members|join|favorite|chat)(?:\/(\d{1,10}))?)?$/);
     if (!tm) return send(res, 404, { error: 'Не найдено' });
     const team = await db.getTeam(Number(tm[1]));
     if (!team || !teamVisible(user.id, team)) return send(res, 404, { error: 'Команда не найдена' });
@@ -1394,6 +1407,29 @@ async function handleApi(req, res, url) {
       return teamsReply(200);
     }
     if (team.kind === 'all' && !(sub === 'members' && !personId && req.method === 'PATCH')) return send(res, 400, { error: ALL_FIXED });
+    // своя группа (и тема) команды для уведомлений о её бронях; пустой chatId — без своей группы.
+    // Новую группу проверяем сообщением: не дошло — не сохраняем
+    if (sub === 'chat' && !personId && req.method === 'PUT') {
+      if (!teamManager(user.id, team)) return send(res, 403, { error: 'Группу для уведомлений указывают владелец и администратор' });
+      const b = (await readBody(req)) || {};
+      const chatId = str(b.chatId, 64), topicId = chatId ? str(b.topicId, 20) : '';
+      if (chatId && !/^(-?\d{5,20}|@\w{4,64})$/.test(chatId)) {
+        return send(res, 400, { error: 'id группы — число вида -1001234567890 (или @имя публичной группы)' });
+      }
+      if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число' });
+      if (chatId && (chatId !== team.chat?.id || topicId !== team.chat?.topic)) {
+        if (!bot) return send(res, 400, { error: 'Бот не подключён' });
+        try {
+          await bot.send(chatId, `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nНастроил: ${esc(user.name)}`,
+            { threadId: Number(topicId) || undefined });
+        } catch (e) {
+          return send(res, 400, { error: `Telegram не принял сообщение: ${e.message.replace(/^sendMessage: /, '')}. Бот добавлен в группу?` });
+        }
+      }
+      await db.setTeamChat(team.id, chatId, topicId);
+      broadcast({ type: 'teams' });
+      return teamsReply(200);
+    }
     // Несколько человек сразу { ids, action }: remove, manager, unmanager; у «Все» — exclude, include.
     // Права — как у действия с одним человеком; если хоть с одним нельзя, не меняется ничего.
     if (sub === 'members' && !personId && req.method === 'PATCH') {

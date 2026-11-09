@@ -290,6 +290,9 @@ create table if not exists team_favorites (
 );
 -- команды брони (несколько, по порядку выбора); bookings.team_id — первая из них, для старых версий.
 -- Перенос старых броней: их единственная команда становится первой (повторный запуск ничего не меняет)
+-- Группа Telegram команды (и тема): туда бот пишет о бронях с этой командой; '' — нет своей группы
+alter table teams add column if not exists chat_id text not null default '';
+alter table teams add column if not exists topic_id text not null default '';
 create table if not exists booking_teams (
   booking_id text not null references bookings(id) on delete cascade,
   team_id    int not null references teams(id) on delete cascade,
@@ -1312,7 +1315,7 @@ const PERSON_JSON = `'id', p.id, 'name', p.name, 'email', p.email, 'tg', p.tg_us
 const PERSON_ORDER = 'lower(coalesce(nullif(p.name, \'\'), p.email)), p.id';
 async function listTeams(id = null) {
   const r = await pool.query(`
-    select t.id, t.name, t.kind, t.owner_id, ${userName('o')} as owner_name,
+    select t.id, t.name, t.kind, t.owner_id, ${userName('o')} as owner_name, t.chat_id, t.topic_id,
            case when t.kind = 'all' then
              coalesce((select json_agg(json_build_object(${PERSON_JSON}, 'manager', false) order by ${PERSON_ORDER})
                        from people p where p.in_group
@@ -1333,7 +1336,17 @@ async function listTeams(id = null) {
     id: t.id, name: t.name, kind: t.kind, owner: t.owner_id ? { id: Number(t.owner_id), name: t.owner_name } : null,
     members: t.members.map(person),
     ...(t.excluded ? { excluded: t.excluded.map(person) } : {}),
+    chat: t.chat_id ? { id: t.chat_id, topic: t.topic_id } : null,
   }));
+}
+async function setTeamChat(id, chatId, topicId) {
+  await pool.query('update teams set chat_id = $2, topic_id = $3 where id = $1', [id, chatId, topicId]);
+}
+// группы команд: [{ name, chatId, topicId }] — только у тех, где группа указана
+async function teamChats(ids) {
+  if (!ids.length) return [];
+  const r = await pool.query(`select name, chat_id, topic_id from teams where id = any($1::int[]) and chat_id <> ''`, [ids]);
+  return r.rows.map(t => ({ name: t.name, chatId: t.chat_id, topicId: t.topic_id }));
 }
 const getTeam = async id => (await listTeams(id))[0] || null;
 // занято ли название: видимые всем — среди всех видимых, скрытые — среди скрытых того же владельца
@@ -1449,6 +1462,6 @@ module.exports = {
   addNotifications, listNotifications, readNotifications,
   listWatches, addWatch, removeWatch, takeFreedWatches, dropOwnWatches, listFollows, setFollow,
   listRooms, addRoom, updateRoom,
-  listTeams, getTeam, addTeam, updateTeam, deleteTeam, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
+  listTeams, getTeam, addTeam, updateTeam, deleteTeam, setTeamChat, teamChats, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
   SESSION_DAYS, ROOM_TZ,
 };
