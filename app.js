@@ -316,7 +316,7 @@
   // пока открыт попап или редактор, сетку не перерисовываем — иначе пропадёт черновик
   let staleView = false;
   function refresh() {
-    if (layers.length) { staleView = true; renderSidebar(); } else render();
+    if (layers.length || evDrag) { staleView = true; renderSidebar(); } else render();
     renderBadges();
     if (notifView) notifView.draw();
   }
@@ -678,7 +678,7 @@
     watches: [],  // «сообщить, если освободится»: какое занятое время я жду
     follows: [],  // «напомнить о встрече»: id чужих броней, о которых напомнит бот
   };
-  let pendingAnim = 0, animSwipe = false;
+  let pendingAnim = 0, animSwipe = false, shownView = '';
 
   const eventsOn = key => state.events.filter(e => e.date === key);
   const isPast = e => { const t = ymd(new Date()); return e.date < t || (e.date === t && e.end <= nowMin()); };
@@ -696,34 +696,45 @@
     return t + dur <= 1440 ? { start: t, end: t + dur } : null;
   }
 
-  // Свободные окна дня в рабочие часы, куда помещается dur минут: [[начало, конец], …]
-  const WORK = [9 * 60, 19 * 60];
+  // Свободные окна дня (круглосуточно, сегодня — с текущего времени), куда помещается dur минут: [[начало, конец], …]
   function freeGaps(date, dur, excludeId) {
-    let t = Math.max(WORK[0], date === ymd(new Date()) ? ceilTo(nowMin(), STEP) : 0);
+    let t = date === ymd(new Date()) ? ceilTo(nowMin(), STEP) : 0;
     const out = [];
     for (const e of eventsOn(date).filter(e => e.id !== excludeId).sort((a, b) => a.start - b.start)) {
       if (e.end <= t) continue;
-      if (e.start >= WORK[1]) break;
       if (e.start - t >= dur) out.push([t, e.start]);
       t = Math.max(t, e.end);
     }
-    if (WORK[1] - t >= dur) out.push([t, WORK[1]]);
+    if (1440 - t >= dur) out.push([t, 1440]);
     return out;
   }
+  const fmtEnd = m => (m === 1440 ? '24:00' : fmtT(m));
 
-  // Повтор брони — как на сервере: по будням, каждую неделю, раз в две недели; не дольше полугода и не больше 60 встреч
-  const RULES = { weekdays: 'По будням', weekly: 'Каждую неделю', biweekly: 'Раз в две недели' };
-  const RULE_DAYS = { weekdays: 27, weekly: 49, biweekly: 84 }; // до какой даты по умолчанию
-  const SERIES_MAX = 60, SERIES_DAYS = 183;
-  function seriesDates(date, rule, until) {
-    const out = [], end = parseYmd(until), step = rule === 'biweekly' ? 14 : rule === 'weekly' ? 7 : 1;
-    for (let d = parseYmd(date); d <= end && out.length < SERIES_MAX; d = addDays(d, step)) {
-      if (rule !== 'weekdays' || wdi(d) < 5) out.push(ymd(d));
+  // Повтор брони — как на сервере: каждую неделю или раз в 2–4 недели (every) по дням недели (days: 1 — пн … 7 — вс),
+  // «по будням» — пн–пт каждую неделю; не дольше полугода и не больше 60 встреч
+  const SERIES_MAX = 60, SERIES_DAYS = 183, EVERY_MAX = 4, WEEKDAYS = [1, 2, 3, 4, 5];
+  const WD_DAT = ['понедельникам', 'вторникам', 'средам', 'четвергам', 'пятницам', 'субботам', 'воскресеньям'];
+  const isoDay = key => wdi(parseYmd(key)) + 1;
+  const isWeekdays = s => s.every === 1 && s.days.join() === WEEKDAYS.join();
+  function seriesDates(date, every, days, until) {
+    const out = [], from = parseYmd(date), end = parseYmd(until);
+    for (let w = addDays(from, -wdi(from)); w <= end && out.length < SERIES_MAX; w = addDays(w, 7 * every)) {
+      for (const n of days) {
+        const d = addDays(w, n - 1);
+        if (d >= from && d <= end && out.length < SERIES_MAX) out.push(ymd(d));
+      }
     }
     return out;
   }
   const shortDate = key => { const d = parseYmd(key); return `${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`; };
-  const repeatText = s => `${RULES[s.rule]} до ${shortDate(s.until)}`;
+  const ruleLabel = s => (isWeekdays(s) ? 'По будням' : s.every > 1 ? `Раз в ${s.every} недели` : 'Каждую неделю');
+  // «Каждую неделю по средам до 20 декабря», «Раз в 2 недели по пн и чт до …», «По будням до …»
+  function repeatText(s) {
+    if (isWeekdays(s) || !s.days.length) return `${ruleLabel(s)} до ${shortDate(s.until)}`;
+    const on = s.days.length === 1 ? WD_DAT[s.days[0] - 1]
+      : s.days.map(n => WD_SHORT[n - 1].toLowerCase()).join(', ').replace(/, ([^,]+)$/, ' и $1');
+    return `${ruleLabel(s)} по ${on} до ${shortDate(s.until)}`;
+  }
 
   function defaultDraft(d) {
     const date = d < today() ? today() : d;
@@ -764,8 +775,10 @@
     wrap.style.zIndex = 100 + layers.length;
     wrap.appendChild(el);
     const L = { wrap, el, onClose };
+    // guard — можно ли закрыть кликом мимо или Esc (форма с правками сначала спрашивает)
     if (dismiss) wrap.addEventListener('pointerdown', e => {
       if (e.target !== wrap) return;
+      if (L.guard && !L.guard()) { if (e.pointerType !== 'mouse') swallowClick(); return; }
       // после касания браузер шлёт click туда, где был палец: без этого сетка под слоем открыла бы новую бронь
       if (e.pointerType !== 'mouse') swallowClick();
       closeLayer(L);
@@ -790,10 +803,13 @@
     syncTgBack();
     if (!layers.length && staleView) { staleView = false; render(); }
   }
-  function swallowClick() {
+  // afterUp — зовём уже из pointerup: click, если браузер его пришлёт, придёт сразу; следующего pointerup не ждём,
+  // иначе съестся настоящий клик, например по «Вернуть»
+  function swallowClick(afterUp) {
     const stop = e => { e.stopPropagation(); e.preventDefault(); };
     const off = () => removeEventListener('click', stop, true);
     addEventListener('click', stop, { capture: true, once: true });
+    if (afterUp) { setTimeout(off, 50); return; }
     // click приходит сразу после отрыва пальца — сколько бы его ни держали
     addEventListener('pointerup', () => setTimeout(off, 400), { capture: true, once: true });
     addEventListener('pointercancel', off, { capture: true, once: true });
@@ -837,7 +853,7 @@
     el.addEventListener('touchcancel', end);
   }
   function closeTop() {
-    if (layers.length) { const top = layers[layers.length - 1]; if (!top.locked) closeLayer(top); }
+    if (layers.length) { const top = layers[layers.length - 1]; if (!top.locked && (!top.guard || top.guard())) closeLayer(top); }
   }
 
   function placeBelow(el, r) {
@@ -1902,6 +1918,7 @@
     ].filter(Boolean).join('<span class="ev-sep">·</span>');
   }
 
+  const canDrag = e => canEdit(e) && !e.hidden && !isPast(e);
   function eventBlock({ e, col, n }, H) {
     const dur = e.end - e.start;
     const top = e.start / 60 * H, hgt = Math.max(dur / 60 * H - 2, 14);
@@ -1916,10 +1933,12 @@
       : hgt > 62
         ? `<div class="ev-title">${title}</div><div class="ev-time">${time}</div>${meta ? `<div class="ev-meta">${meta}</div>` : ''}`
         : `<div class="ev-title">${title}</div><div class="ev-meta"><span class="ev-time">${fmtT(e.start)}</span>${meta ? `<span class="ev-sep">·</span>${meta}` : ''}</div>`;
-    const cls = short ? ' ev-short' : dur < 75 ? ' ev-mid' : '';
+    const cls = (short ? ' ev-short' : dur < 75 ? ' ev-mid' : '') + (canDrag(e) ? ' can-drag' : '');
+    // свою бронь можно перетащить мышкой и потянуть за край; начавшуюся — только за нижний
+    const grips = canDrag(e) ? `${started(e.date, e.start) ? '' : '<div class="ev-rs ev-rs-t"></div>'}<div class="ev-rs ev-rs-b"></div>` : '';
     return `<div class="ev${cls} rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0"
       aria-label="${esc(eventSummary(e, rel).replace(/\n/g, ', '))}" title="${esc(eventSummary(e, rel))}"
-      style="top:${top}px;height:${hgt}px;left:calc(${col / n * 100}% + 1px);width:calc(${100 / n}% - var(--ev-gap));--ev:${colorOf(e.color)}">${body}</div>`;
+      style="top:${top}px;height:${hgt}px;left:calc(${col / n * 100}% + 1px);width:calc(${100 / n}% - var(--ev-gap));--ev:${colorOf(e.color)}">${body}${grips}</div>`;
   }
 
   function renderTimeGrid(days) {
@@ -2032,6 +2051,10 @@
     else if (state.view === 'schedule') renderSchedule();
     else if (state.view === 'day') renderTimeGrid([state.cursor]);
     else renderTimeGrid(Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(state.cursor), i)));
+    // та же страница с новыми данными (перенос брони, обновление с сервера) — без проявления, иначе сетка мигает
+    const shown = state.view + ymd(state.cursor);
+    if (shown === shownView && !pendingAnim) main.firstElementChild?.classList.add('still');
+    shownView = shown;
     if (pendingAnim) {
       main.firstElementChild?.classList.add(pendingAnim > 0 ? 'anim-next' : 'anim-prev', ...(animSwipe ? ['from-swipe'] : []));
       pendingAnim = 0;
@@ -2099,7 +2122,7 @@
   }
 
   // ============ «Найти время» ============
-  // Свободные окна зала на две недели вперёд (будни, 9:00–19:00), куда помещается встреча нужной длины.
+  // Свободные окна зала на две недели вперёд (все дни, круглосуточно), куда помещается встреча нужной длины.
   // Нажатие на окно — новая бронь с его начала; onPick — вместо новой брони вернуть время (из редактора).
   const FIND_DURS = [30, 60, 90, 120];
   function openFinder({ dur = 60, onPick, excludeId } = {}) {
@@ -2111,7 +2134,7 @@
     const durs = [...new Set([...FIND_DURS, dur])].sort((a, b) => a - b); // из редактора — и длительность этой брони
     const draw = () => {
       const days = [];
-      for (let d = today(); days.length < 10; d = addDays(d, 1)) if (wdi(d) < 5) days.push(d);
+      for (let d = today(); days.length < 14; d = addDays(d, 1)) days.push(d);
       el.innerHTML = `
         <div class="fd-h"><h2 id="fdT">Найти время</h2>
           <button type="button" class="icon-btn" data-act="close" aria-label="Закрыть" title="Закрыть">${icon('close', 20)}</button></div>
@@ -2120,10 +2143,10 @@
         <div class="fd-list">${days.map(d => {
           const gaps = freeGaps(ymd(d), dur, excludeId);
           return `<div class="fd-day"><div class="fd-dl">${dayLabel(d)}</div><div class="fd-gaps">${gaps.length
-            ? gaps.map(([a, b]) => `<button type="button" class="fd-gap" data-date="${ymd(d)}" data-start="${a}">${fmtT(a)} – ${fmtT(b)}</button>`).join('')
+            ? gaps.map(([a, b]) => `<button type="button" class="fd-gap" data-date="${ymd(d)}" data-start="${a}">${fmtT(a)} – ${fmtEnd(b)}</button>`).join('')
             : '<span class="pop-hint">Свободного окна нет</span>'}</div></div>`;
         }).join('')}</div>
-        <div class="pop-hint fd-note">Будни, ${fmtT(WORK[0])}–${fmtT(WORK[1])}. Нажмите на окно — бронь начнётся с его начала.</div>`;
+        <div class="pop-hint fd-note">Все дни, круглосуточно. Нажмите на окно — бронь начнётся с его начала.</div>`;
     };
     draw();
     const L = pushLayer(el, { scrim: true });
@@ -2170,9 +2193,15 @@
     // напомнить о чужой встрече, как участнику, — колокольчиком в шапке
     const canFollow = remote && rel === 'other' && !started(ev.date, ev.start);
     const following = canFollow && state.follows.includes(ev.id);
-    // идущая встреча: владелец может освободить зал раньше или продлить на 15 минут, если дальше свободно
+    // идущая встреча: владелец может освободить зал раньше или продлить на 15 или 30 минут, если дальше свободно;
+    // после «Закончили» встреча идёт ещё до ближайших 5 минут — кнопку больше не показываем
     const live = own && ev.date === ymd(new Date()) && ev.start <= nowMin() && nowMin() < ev.end;
-    const blockedAfter = live && (ev.end >= 1440 ? ev : state.events.find(x => x.id !== ev.id && x.date === ev.date && x.start < ev.end + 15 && x.end > ev.end));
+    const blocked = m => (ev.end + m > 1440 ? 'midnight' : state.events.find(x => x.id !== ev.id && x.date === ev.date && x.start < ev.end + m && x.end > ev.end));
+    const b15 = live && blocked(15), b30 = live && blocked(30);
+    const why = (b, m) => (b === 'midnight' ? `${m === 15 ? 'Продлить' : 'На 30 минут'} нельзя — дальше полночь`
+      : `${m === 15 ? 'Продлить' : 'На 30 минут'} нельзя: с ${fmtT(b.start)} зал занят`);
+    const liveHint = [ev.ended && `Встречу закончили — зал свободен с ${fmtT(ev.end)}`, b15 ? why(b15, 15) : b30 && why(b30, 30),
+      !ev.ended && !b15 && !b30 && '«Закончили» освободит зал сейчас — его смогут занять другие'].filter(Boolean).join('. ');
     // кто и когда забронировал; имя — если бронировал не автор
     const byOther = ev.createdBy && ev.createdBy.name && (!ev.author || ev.author.name !== ev.createdBy.name);
     const byLine = [byOther && `Забронировал(а): ${esc(ev.createdBy.name)}`, ev.createdAt && `${byOther ? '' : 'Забронировано '}${fmtStamp(ev.createdAt)}`]
@@ -2202,10 +2231,10 @@
         <div class="req-a"><button type="button" class="btn-text" data-keep="${r.id}">Оставить</button>
           <button type="button" class="btn-filled danger" data-approve="${r.id}">Отменить бронь</button></div></div>`).join('')}
       ${live ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main"><div class="live-acts">
-        <button type="button" class="btn-outline ask-btn" data-act="end">${icon('check', 18)}Закончили</button>
-        <button type="button" class="btn-outline ask-btn" data-act="extend"${blockedAfter ? ' disabled' : ''}>${icon('more_time', 18)}Продлить на 15 мин</button></div>
-        <div class="pop-hint">${blockedAfter ? (ev.end >= 1440 ? 'Продлить дальше полуночи нельзя' : `Продлить нельзя: с ${fmtT(blockedAfter.start)} зал занят`)
-          : '«Закончили» освободит зал сейчас — его смогут занять другие'}</div></div></div>` : ''}
+        ${ev.ended ? '' : `<button type="button" class="btn-outline ask-btn" data-act="end">${icon('check', 18)}Закончили</button>`}
+        <button type="button" class="btn-outline ask-btn" data-act="extend" data-min="15"${b15 ? ' disabled' : ''} aria-label="Продлить на 15 минут">+15 мин</button>
+        <button type="button" class="btn-outline ask-btn" data-act="extend" data-min="30"${b30 ? ' disabled' : ''} aria-label="Продлить на 30 минут">+30 мин</button></div>
+        <div class="pop-hint">${liveHint}</div></div></div>` : ''}
       ${remote && !past && rel !== 'mine' && rel !== 'other' ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
         <div class="pp-k">${rel === 'invited' ? 'Вас позвали на встречу — вы придёте?' : 'Ваш ответ'}</div>
         <div class="rsvp" role="group" aria-label="Ответ на приглашение">
@@ -2255,7 +2284,7 @@
         haptic();
         setBusy(b, true);
         try {
-          const r = await api('POST', `api/events/${encodeURIComponent(ev.id)}/${a}`);
+          const r = await api('POST', `api/events/${encodeURIComponent(ev.id)}/${a}`, a === 'extend' ? { min: Number(b.dataset.min) } : undefined);
           const end = fmtT(r.event.end);
           if (a === 'end') { upsertLocal(normalizeEvent(r.event)); closeLayer(L); render(); snackbar(`Зал свободен с ${end}`); }
           else { reopen(r.event); snackbar(`Продлили до ${end}`); }
@@ -2520,8 +2549,9 @@
       author: src.author ? { ...src.author } : (isNew && self ? self : null),
       team: src.team || '',
       color: src.color || DEFAULT_COLOR,
-      rule: '', until: '', // повтор — только у новой брони
+      every: 0, days: [], until: '', untilSet: false, // повтор — только у новой брони; every 0 — не повторять
     };
+    let pickedDate = f.date; // дата, выбранная в форме, — от неё ищем первую встречу серии
 
     const el = document.createElement('div');
     el.className = 'dlg';
@@ -2547,6 +2577,8 @@
         ${isNew ? `<div class="f-row">${icon('repeat')}<div class="f-field">
           <div class="f-when"><button type="button" class="f-chip f-rule" data-pick="rule" aria-label="Повтор"></button>
             <span class="f-until-w" hidden><span>до</span><button type="button" class="f-chip f-until" data-pick="until" aria-label="Повторять до"></button></span></div>
+          <div class="f-days" role="group" aria-label="Дни недели" hidden>${WD_SHORT.map((w, i) =>
+            `<button type="button" class="f-day" data-day="${i + 1}" aria-label="${WD_LONG[i]}">${w}</button>`).join('')}</div>
           <div class="f-hint f-rep-note" hidden></div></div></div>`
           : src.series ? `<div class="f-row">${icon('repeat')}<div class="f-field"><div class="f-static">${repeatText(src.series)}</div></div></div>` : ''}
         <div class="f-error" role="alert" hidden></div>
@@ -2580,7 +2612,7 @@
         <button type="button" class="btn-filled" data-act="save">Сохранить</button>
       </div>`;
 
-    const L = pushLayer(el, { scrim: true, dismiss: false, onClose: () => ghost && ghost.remove() });
+    const L = pushLayer(el, { scrim: true, onClose: () => ghost && ghost.remove() });
     const q = s => $(s, el);
     const titleIn = q('.f-title'), dateBtn = q('[data-pick=date]');
     const startIn = q('[data-pick=start]'), endIn = q('[data-pick=end]'), durEl = q('.f-dur');
@@ -2633,20 +2665,37 @@
     }
 
     // --- повтор ---
-    const ruleBtn = q('[data-pick=rule]'), untilBtn = q('[data-pick=until]'), repNote = q('.f-rep-note');
+    const ruleBtn = q('[data-pick=rule]'), untilBtn = q('[data-pick=until]'), repNote = q('.f-rep-note'), daysBox = q('.f-days');
     // что получится: сколько встреч, какие даты заняты (их пропустим) — или почему так нельзя
     function repeatPlan() {
-      if (!f.rule) return null;
-      if (f.rule === 'weekdays' && wdi(parseYmd(f.date)) > 4) return { error: 'По будням — начните с буднего дня' };
+      if (!f.every) return null;
+      if (!f.days.length) return { error: 'Выберите дни недели' };
       if ((parseYmd(f.until) - parseYmd(f.date)) / 864e5 > SERIES_DAYS) return { error: 'Повторять можно не дольше полугода' };
-      const dates = seriesDates(f.date, f.rule, f.until);
+      const dates = seriesDates(f.date, f.every, f.days, f.until);
       if (dates.length < 2) return { error: 'Выходит одна встреча — выберите дату окончания позже' };
       return { dates, busy: dates.filter(date => findConflict({ id: null, date, start: f.start, end: f.end })) };
     }
+    // дата в форме — всегда первая встреча серии: ближайший выбранный день, начиная с даты, которую выбрали сами,
+    // чтобы от переключения дней дата не уезжала вперёд; без повтора — снова эта дата
+    function snapDate() {
+      let d = parseYmd(pickedDate);
+      if (f.every && f.days.length) while (!f.days.includes(wdi(d) + 1)) d = addDays(d, 1);
+      if (ymd(d) === f.date) return;
+      f.date = ymd(d);
+      if (f.every && !f.untilSet && f.until <= f.date) f.until = defaultUntil();
+      syncWhen();
+    }
+    // до какой даты по умолчанию: по будням — 4 недели, каждую неделю — 7 встреч, раз в N недель — 7 встреч, но не дольше полугода
+    const defaultUntil = () => ymd(addDays(parseYmd(f.date), isWeekdays(f) ? 27 : Math.min(49 * f.every, SERIES_DAYS - 1)));
     function syncRepeat() {
       if (!ruleBtn) return;
-      ruleBtn.textContent = f.rule ? RULES[f.rule] : 'Не повторять';
-      untilBtn.parentElement.hidden = !f.rule;
+      ruleBtn.textContent = f.every ? ruleLabel(f) : 'Не повторять';
+      untilBtn.parentElement.hidden = daysBox.hidden = !f.every;
+      $$('[data-day]', daysBox).forEach(b => {
+        const on = f.days.includes(Number(b.dataset.day));
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on);
+      });
       const p = repeatPlan();
       repNote.hidden = !p;
       if (!p) return;
@@ -2658,14 +2707,29 @@
     }
     if (ruleBtn) {
       ruleBtn.addEventListener('click', () => {
-        const items = [{ value: '', label: 'Не повторять' }, ...Object.entries(RULES).map(([value, label]) => ({ value, label }))];
+        const items = [{ value: 0, label: 'Не повторять' }, { value: 'wd', label: 'По будням' }, { value: 1, label: 'Каждую неделю' }];
+        for (let n = 2; n <= EVERY_MAX; n++) items.push({ value: n, label: `Раз в ${n} недели` });
         openMenu(ruleBtn, items, v => {
-          f.rule = v;
-          if (v && (!f.until || f.until <= f.date)) f.until = ymd(addDays(parseYmd(f.date), RULE_DAYS[v]));
+          if (v === 'wd') { f.every = 1; f.days = [...WEEKDAYS]; }
+          else {
+            // из «по будням» или без повтора — день недели этой брони
+            if (!f.days.length || isWeekdays(f)) f.days = [isoDay(f.date)];
+            f.every = v;
+          }
+          if (f.every && (!f.untilSet || f.until <= f.date)) f.until = defaultUntil();
+          snapDate();
           syncRepeat();
-        }, { selected: f.rule });
+        }, { selected: !f.every ? 0 : isWeekdays(f) ? 'wd' : f.every });
       });
-      untilBtn.addEventListener('click', () => openDatePicker(untilBtn, parseYmd(f.until), d => { f.until = ymd(d); syncRepeat(); }));
+      untilBtn.addEventListener('click', () => openDatePicker(untilBtn, parseYmd(f.until), d => { f.until = ymd(d); f.untilSet = true; syncRepeat(); }));
+      daysBox.addEventListener('click', e => {
+        const b = e.target.closest('[data-day]');
+        if (!b) return;
+        const n = Number(b.dataset.day);
+        f.days = f.days.includes(n) ? f.days.filter(x => x !== n) : [...f.days, n].sort((a, c) => a - c);
+        snapDate();
+        syncRepeat();
+      });
     }
     function setTime(which, v) {
       if (which === 'start') {
@@ -2706,7 +2770,16 @@
         else if (e.key === 'ArrowDown' && !timeMenu) { e.preventDefault(); openTimeMenu(inp.dataset.pick); }
       });
     });
-    dateBtn.addEventListener('click', () => openDatePicker(dateBtn, parseYmd(f.date), d => { f.date = ymd(d); syncWhen(); }));
+    dateBtn.addEventListener('click', () => openDatePicker(dateBtn, parseYmd(f.date), d => {
+      // с повтором другая дата меняет и день недели: был один день — заменяем, было несколько — добавляем
+      const was = isoDay(f.date);
+      f.date = pickedDate = ymd(d);
+      if (f.every && !f.days.includes(isoDay(f.date))) {
+        f.days = f.days.length === 1 && f.days[0] === was ? [isoDay(f.date)] : [...f.days, isoDay(f.date)].sort((a, c) => a - c);
+      }
+      if (f.every && !f.untilSet && f.until <= f.date) f.until = defaultUntil();
+      syncWhen();
+    }));
     titleIn.addEventListener('input', syncGhost);
 
     // --- участники ---
@@ -2878,7 +2951,7 @@
         });
         return;
       }
-      commit(ev, f.rule ? { repeat: { rule: f.rule, until: f.until } } : undefined);
+      commit(ev, f.every ? { repeat: { every: f.every, days: f.days, until: f.until } } : undefined);
     }
     async function commit(ev, extra) {
       const saveBtns = $$('[data-act=save]', el);
@@ -2903,7 +2976,7 @@
       setCursor(parseYmd(r.event.date));
       render();
       const n = r.events.length, skip = r.skipped.length ? `. Заняты — пропустили: ${r.skipped.map(shortDate).join(', ')}` : '';
-      snackbar(extra?.repeat ? `Забронировано ${n} ${plural(n, 'встреча', 'встречи', 'встреч')} — ${repeatText({ rule: f.rule, until: f.until }).toLowerCase()}${skip}`
+      snackbar(extra?.repeat ? `Забронировано ${n} ${plural(n, 'встреча', 'встречи', 'встреч')} — ${repeatText(f).toLowerCase()}${skip}`
         : isNew ? `Зал забронирован: ${fmtDateLong(parseYmd(ev.date))}, ${fmtT(ev.start)} – ${fmtT(ev.end)}`
           : n > 1 ? `Изменено ${n} ${plural(n, 'встреча', 'встречи', 'встреч')}` : 'Изменения сохранены');
     }
@@ -2952,14 +3025,102 @@
     renderColors();
     syncWhen();
     if (isNew) setTimeout(() => titleIn.focus(), 60);
+    // клик мимо формы или Esc: без правок — закрываем, с правками — спрашиваем, чтобы не потерять черновик
+    const snap = () => JSON.stringify([titleIn.value, descIn.value, pIn.value, aIn.value, tIn.value, f]);
+    const initial = snap();
+    L.guard = () => {
+      if (saving || snap() === initial) return true;
+      confirmDialog({
+        title: 'Закрыть без сохранения?', html: 'Изменения в брони не сохранятся.',
+        ok: 'Закрыть', cancel: 'Продолжить', danger: true, onSubmit: async () => closeLayer(L),
+      });
+      return false;
+    };
   }
 
   // ============ Взаимодействие с сеткой ============
-  let drag = null, lastPointer = 'mouse', suppressClick = false;
+  let drag = null, evDrag = null, lastPointer = 'mouse', suppressClick = false;
   const minuteAt = (col, y) => (y - col.getBoundingClientRect().top) / hourPx() * 60;
+  const colAt = x => $$('.tg-col', main).find(c => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; });
+
+  // Своя бронь мышкой: за середину — на другое время или день, за верхний или нижний край — начало или конец.
+  // Сохраняется как обычное изменение: участникам приходит «перенесли», ответы сбрасываются.
+  function startEvDrag(e, evEl) {
+    const ev = state.events.find(x => x.id === evEl.dataset.id), col = evEl.closest('.tg-col');
+    if (!ev || !col) return false;
+    const mode = e.target.closest('.ev-rs-t') ? 'top' : e.target.closest('.ev-rs-b') ? 'bottom' : 'move';
+    if (mode !== 'bottom' && started(ev.date, ev.start)) return false;
+    evDrag = { ev, el: evEl, col, mode, x: e.clientX, y: e.clientY, grab: minuteAt(col, e.clientY) - ev.start,
+      date: ev.date, start: ev.start, end: ev.end, moved: false, ghost: null, id: e.pointerId };
+    return true;
+  }
+  function moveEvDrag(e) {
+    const d = evDrag;
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return;
+    // захватываем мышь, только когда бронь потащили: без сдвига click достанется брони и откроет карточку
+    if (!d.moved) { d.moved = true; main.setPointerCapture(d.id); d.el.classList.add('dragging'); document.body.classList.add(d.mode === 'move' ? 'ev-moving' : 'ev-resizing'); }
+    const col = d.mode === 'move' ? colAt(e.clientX) || d.col : d.col;
+    const m = minuteAt(col, e.clientY), len = d.ev.end - d.ev.start;
+    // сегодняшнюю идущую встречу нельзя закончить в прошлом
+    const minEnd = d.ev.date === ymd(new Date()) ? Math.max(d.ev.start + STEP, ceilTo(nowMin(), STEP)) : d.ev.start + STEP;
+    if (d.mode === 'move') {
+      d.date = col.dataset.date;
+      d.start = clamp(Math.round((m - d.grab) / STEP) * STEP, 0, 1440 - len);
+      d.end = d.start + len;
+    } else if (d.mode === 'top') d.start = clamp(Math.round(m / STEP) * STEP, 0, d.ev.end - STEP);
+    else d.end = clamp(Math.round(m / STEP) * STEP, minEnd, 1440);
+    if (!d.ghost || d.ghost.parentElement !== col) {
+      if (d.ghost) d.ghost.remove();
+      d.ghost = makeGhost(col);
+    }
+    paintGhost(d.ghost, d.start, d.end, d.ev.title);
+    // занятое или прошедшее время — красным
+    d.ghost.style.setProperty('--ev', dropProblem(d.ev, d) ? 'var(--busy)' : colorOf(d.ev.color));
+  }
+  // почему сюда нельзя: занято или уже прошло
+  function dropProblem(ev, to) {
+    const c = findConflict({ id: ev.id, date: to.date, start: to.start, end: to.end });
+    if (c) return `Зал занят: ${c.hidden ? '' : `${c.title || '(Без названия)'}, `}${fmtT(c.start)} – ${fmtEnd(c.end)}`;
+    if ((to.date !== ev.date || to.start !== ev.start) && started(to.date, to.start)) return 'Это время уже прошло';
+    return null;
+  }
+  function endEvDrag() {
+    const d = evDrag;
+    evDrag = null;
+    d.el.classList.remove('dragging');
+    document.body.classList.remove('ev-moving', 'ev-resizing');
+    if (!d.moved) return; // просто клик — откроется карточка
+    swallowClick(true);
+    if (d.ghost) d.ghost.remove();
+    if (d.date === d.ev.date && d.start === d.ev.start && d.end === d.ev.end) { if (staleView && !layers.length) { staleView = false; render(); } return; }
+    moveEvent(d.ev, { date: d.date, start: d.start, end: d.end });
+  }
+  async function moveEvent(ev, to) {
+    const bad = dropProblem(ev, to);
+    if (bad) { snackbar(bad); if (staleView && !layers.length) { staleView = false; render(); } return; }
+    const prev = { date: ev.date, start: ev.start, end: ev.end };
+    staleView = false;
+    upsertLocal({ ...ev, ...to });
+    render();
+    try {
+      const r = await putEvent({ ...ev, ...to, updatedAt: Date.now() });
+      render();
+      const when = to.date === ev.date && to.start === ev.start ? `до ${fmtEnd(to.end)}`
+        : `${dayLabel(parseYmd(to.date)).toLowerCase()}, ${fmtT(to.start)} – ${fmtEnd(to.end)}`;
+      snackbar(`${to.date === ev.date && to.start === ev.start ? 'Изменили время' : 'Перенесли'}: ${when}${ev.series ? ' — только эту встречу серии' : ''}`,
+        'Вернуть', () => moveEvent(r.event, prev));
+    } catch (e) {
+      upsertLocal(ev);
+      if (e.status === 409 && e.data?.conflict) upsertLocal(normalizeEvent(e.data.conflict));
+      render();
+      snackbar(e.message);
+    }
+  }
 
   main.addEventListener('pointerdown', e => {
     lastPointer = e.pointerType;
+    const evEl = e.target.closest('.ev.can-drag');
+    if (evEl && e.pointerType === 'mouse' && e.button === 0) { if (startEvDrag(e, evEl)) e.preventDefault(); return; }
     const col = e.target.closest('.tg-col');
     if (!col || e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('.ev')) return;
     e.preventDefault();
@@ -2968,6 +3129,7 @@
     col.setPointerCapture(e.pointerId);
   });
   main.addEventListener('pointermove', e => {
+    if (evDrag && e.pointerId === evDrag.id) { moveEvDrag(e); return; }
     if (!drag || e.pointerId !== drag.id) return;
     if (!drag.moved && Math.abs(e.clientY - drag.y) < 5) return;
     drag.moved = true;
@@ -2978,6 +3140,7 @@
     paintGhost(drag.ghost, drag.start, drag.end, '');
   });
   main.addEventListener('pointerup', e => {
+    if (evDrag && e.pointerId === evDrag.id) { endEvDrag(); return; }
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
     drag = null;
@@ -2987,7 +3150,11 @@
     paintGhost(g, start, end, '');
     openEditor({ date: d.col.dataset.date, start, end }, g);
   });
-  main.addEventListener('pointercancel', () => { if (drag && drag.ghost) drag.ghost.remove(); drag = null; });
+  main.addEventListener('pointercancel', () => {
+    if (drag && drag.ghost) drag.ghost.remove();
+    drag = null;
+    if (evDrag) { if (evDrag.ghost) evDrag.ghost.remove(); evDrag.moved = false; endEvDrag(); }
+  });
 
   main.addEventListener('click', e => {
     if (suppressClick) return;

@@ -208,11 +208,13 @@ create table if not exists booking_follows (
 -- Повторяющиеся брони: у каждой встречи серии своя строка в bookings, в серии — правило и до какой даты
 create table if not exists booking_series (
   id          text primary key,
-  rule        text not null,  -- weekdays | weekly | biweekly
+  rule        text not null,  -- weekly: раз в every недель по дням days (1 — пн … 7 — вс)
   until       date not null,
   created_by  bigint,
   created_at  timestamptz not null default now()
 );
+alter table booking_series add column if not exists every smallint not null default 1;
+alter table booking_series add column if not exists days smallint[] not null default '{}';
 alter table bookings add column if not exists series_id text references booking_series(id) on delete set null;
 create index if not exists bookings_series on bookings(series_id) where series_id is not null;
 -- когда нажали «Закончили» — зал освободили раньше времени
@@ -302,7 +304,8 @@ const BOOKING_SELECT = `
          extract(epoch from b.created_at) * 1000 as created_at,
          extract(epoch from b.updated_at) * 1000 as updated_at,
          b.deleted_at is not null as deleted,
-         b.series_id, s.rule as series_rule, to_char(s.until, 'YYYY-MM-DD') as series_until,
+         b.series_id, s.every as series_every, s.days as series_days, to_char(s.until, 'YYYY-MM-DD') as series_until,
+         b.ended_at is not null as ended,
          a.id as author_id, a.name as author_name, a.email as author_email, a.tg_user_id as author_tg,
          coalesce(t.name, '') as team,
          u.id as cb_id, ${userName('u')} as cb_name,
@@ -335,7 +338,8 @@ const toEvent = r => ({
   createdBy: r.cb_id ? { id: Number(r.cb_id), name: r.cb_name } : null,
   requests: r.requests,
   createdAt: Math.round(r.created_at), updatedAt: Math.round(r.updated_at),
-  ...(r.series_id ? { series: { id: r.series_id, rule: r.series_rule, until: r.series_until } } : {}),
+  ...(r.series_id ? { series: { id: r.series_id, every: r.series_every, days: r.series_days.map(Number), until: r.series_until } } : {}),
+  ...(r.ended ? { ended: true } : {}),
   ...(r.deleted ? { deleted: true } : {}),
 });
 
@@ -483,9 +487,11 @@ function cancelBooking(id, userId, reason) {
 // ============ Повторяющиеся брони ============
 // Новая серия: встреча на каждую дату (первая — с id серии, дальше id-1, id-2…), занятые даты пропускаются.
 // Возвращает { conflict }, если заняты все даты, иначе { events, skipped, notify, mention } — кому писать, по первой встрече.
-async function saveSeries(b, dates, rule, until, userId) {
+// Правило и даты — из parseRepeat в server.js.
+async function saveSeries(b, { every, days, until, dates }, userId) {
   return tx(async c => {
-    await c.query('insert into booking_series (id, rule, until, created_by) values ($1, $2, $3, $4)', [b.id, rule, until, userId]);
+    await c.query(`insert into booking_series (id, rule, every, days, until, created_by) values ($1, 'weekly', $2, $3, $4, $5)`,
+      [b.id, every, days, until, userId]);
     const ids = [], skipped = [];
     let first = null, conflict = null;
     for (const [i, date] of dates.entries()) {
@@ -587,7 +593,7 @@ async function setBookingEnd(id, end, ended) {
        order by start_min limit 1`, [id, day.date, end, b.start_min]);
     if (clash.rows[0]) return { conflict: await getBooking(clash.rows[0].id, c) };
     await c.query(
-      `update bookings set end_min = $2, updated_at = now(), ended_at = case when $3::boolean then now() else ended_at end
+      `update bookings set end_min = $2, updated_at = now(), ended_at = case when $3::boolean then now() end
        where id = $1`, [id, end, ended]);
     return { event: await getBooking(id, c) };
   });

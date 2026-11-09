@@ -171,6 +171,7 @@ a { color: var(--primary); }
 }
 .app.sb-collapsed .main { margin-left: 16px; }
 .main > * { animation: fade .15s ease-out; }
+.main > .still { animation: none; }
 .main > .anim-next { animation: inNext .22s cubic-bezier(.2, 0, 0, 1); }
 .main > .anim-prev { animation: inPrev .22s cubic-bezier(.2, 0, 0, 1); }
 .main > .anim-next.from-swipe { animation: swipeNext .24s cubic-bezier(.2, 0, 0, 1); }
@@ -1304,6 +1305,7 @@ label.menu-item { cursor: pointer; }
 .find-btn { margin: 8px 8px 0; gap: 8px; color: var(--text2); }
 .find-btn .ic { color: var(--text3); }
 .live-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.live-acts .ask-btn { padding: 0 12px; gap: 6px; }
 .live-acts .ask-btn[disabled] { opacity: .5; cursor: default; }
 .pop-rep { display: flex; align-items: center; gap: 6px; }
 .pop-rep .ic { color: var(--text3); }
@@ -1331,3 +1333,19 @@ label.menu-item { cursor: pointer; }
 .fd-gap:hover { background: color-mix(in srgb, var(--ok) 20%, var(--surface)); }
 .fd-note { margin-top: 10px; }
 @media (max-width: 480px) { .fd-day { flex-direction: column; gap: 6px; } .fd-dl { width: auto; } }
+
+/* Повтор по дням недели */
+.f-days { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.f-day {
+  min-width: 40px; height: 32px; padding: 0 8px; border-radius: 16px; border: 1px solid var(--line);
+  background: transparent; color: var(--text2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.f-day.on { background: var(--primary-cont); color: var(--on-primary-cont); border-color: transparent; }
+
+/* Перетаскивание брони мышкой */
+.ev-rs { position: absolute; left: 0; right: 0; height: 6px; cursor: ns-resize; z-index: 1; }
+.ev-rs-t { top: -1px; }
+.ev-rs-b { bottom: -1px; }
+.ev.dragging { opacity: .35; }
+body.ev-moving, body.ev-moving * { cursor: grabbing !important; }
+body.ev-resizing, body.ev-resizing * { cursor: ns-resize !important; }

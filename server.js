@@ -98,28 +98,36 @@ function parseEvent(id, b) {
   }];
 }
 
-// Повтор новой брони: по будням, каждую неделю или раз в две недели — до даты, не дольше полугода и не больше 60 встреч
-const RULES = { weekdays: 'по будням', weekly: 'каждую неделю', biweekly: 'раз в две недели' };
-const SERIES_MAX = 60, SERIES_DAYS = 183;
-const weekend = ymd => [0, 6].includes(new Date(ymd + 'T00:00:00Z').getUTCDay());
-function seriesDates(date, rule, until) {
-  const out = [], d = new Date(date + 'T00:00:00Z'), end = new Date(until + 'T00:00:00Z');
-  const step = rule === 'biweekly' ? 14 : rule === 'weekly' ? 7 : 1;
-  for (; d <= end && out.length < SERIES_MAX; d.setUTCDate(d.getUTCDate() + step)) {
-    const key = d.toISOString().slice(0, 10);
-    if (rule !== 'weekdays' || !weekend(key)) out.push(key);
+// Повтор новой брони: каждую неделю или раз в 2–4 недели по выбранным дням недели (1 — пн … 7 — вс);
+// rule: 'weekdays' — пн–пт каждую неделю. До даты, не дольше полугода и не больше 60 встреч.
+// Первая встреча — ближайший выбранный день, начиная с даты брони.
+const SERIES_MAX = 60, SERIES_DAYS = 183, EVERY_MAX = 4, WEEKDAYS = [1, 2, 3, 4, 5];
+const isoDay = ymd => new Date(ymd + 'T00:00:00Z').getUTCDay() || 7;
+function seriesDates(date, every, days, until) {
+  const out = [], from = Date.parse(date), end = Date.parse(until);
+  for (let w = from - (isoDay(date) - 1) * 864e5; w <= end && out.length < SERIES_MAX; w += 7 * every * 864e5) {
+    for (const d of days) {
+      const t = w + (d - 1) * 864e5;
+      if (t >= from && t <= end && out.length < SERIES_MAX) out.push(new Date(t).toISOString().slice(0, 10));
+    }
   }
   return out;
 }
 function parseRepeat(r, date) {
   if (!r) return [null, null];
   const until = String(r.until || '');
-  if (!RULES[r.rule] || !validDate(until)) return ['Некорректный повтор'];
+  const wd = r.rule === 'weekdays';
+  if ((r.rule && !wd && r.rule !== 'weekly') || !validDate(until)) return ['Некорректный повтор'];
+  const every = wd ? 1 : r.every === undefined ? 1 : r.every;
+  if (!Number.isInteger(every) || every < 1 || every > EVERY_MAX) return ['Повторять можно каждую неделю или раз в 2–4 недели'];
+  const raw = wd ? WEEKDAYS : r.days === undefined ? [isoDay(date)] : r.days;
+  if (!Array.isArray(raw) || raw.some(d => !Number.isInteger(d) || d < 1 || d > 7)) return ['Некорректные дни недели'];
+  const days = [...new Set(raw)].sort((a, b) => a - b);
+  if (!days.length) return ['Выберите дни недели'];
   if ((Date.parse(until) - Date.parse(date)) / 864e5 > SERIES_DAYS) return ['Повторять можно не дольше полугода'];
-  if (r.rule === 'weekdays' && weekend(date)) return ['Повтор по будням начинается с буднего дня'];
-  const dates = seriesDates(date, r.rule, until);
+  const dates = seriesDates(date, every, days, until);
   if (dates.length < 2) return ['С таким повтором выходит одна встреча — продлите срок или уберите повтор'];
-  return [null, { rule: r.rule, until, dates }];
+  return [null, { every, days, until, dates }];
 }
 
 // ============ Права ============
@@ -444,7 +452,15 @@ function fmtDay(ymd) {
 }
 // «20 декабря»
 const fmtDate = ymd => new Date(ymd + 'T00:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
-const seriesText = s => `Повторяется ${RULES[s.rule]} до ${fmtDate(s.until)}`;
+const WD_DAT = ['', 'понедельникам', 'вторникам', 'средам', 'четвергам', 'пятницам', 'субботам', 'воскресеньям'];
+const WD_ABBR = ['', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+// «каждую неделю по средам», «раз в 2 недели по пн и чт», «по будням»
+function ruleText(s) {
+  if (s.every === 1 && s.days.join() === WEEKDAYS.join()) return 'по будням';
+  const on = s.days.length === 1 ? WD_DAT[s.days[0]] : s.days.map(d => WD_ABBR[d]).join(', ').replace(/, ([^,]+)$/, ' и $1');
+  return `${s.every > 1 ? `раз в ${s.every} недели` : 'каждую неделю'} по ${on}`;
+}
+const seriesText = s => `Повторяется ${ruleText(s)} до ${fmtDate(s.until)}`;
 function plural(n, one, few, many) {
   const a = n % 10, b = n % 100;
   return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
@@ -1272,7 +1288,7 @@ async function handleApi(req, res, url) {
       const [rerr, rep] = parseRepeat(body.repeat, ev.date);
       if (rerr) return send(res, 400, { error: rerr });
       if (id.length > 60) return send(res, 400, { error: 'Слишком длинный id брони' });
-      const r = await db.saveSeries(ev, rep.dates, rep.rule, rep.until, user ? user.id : null);
+      const r = await db.saveSeries(ev, rep, user ? user.id : null);
       if (r.conflict) return send(res, 409, { error: 'Зал занят во все эти дни', conflict: viewFor(user?.id, r.conflict) });
       r.events.forEach(broadcastEvent);
       broadcast({ type: 'directory' });
@@ -1339,16 +1355,18 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ok: true, ids: [id] });
   }
 
-  // Идущая встреча: «Закончили» освобождает зал сейчас, «Продлить» — ещё 15 минут, если дальше свободно
+  // Идущая встреча: «Закончили» освобождает зал сейчас, «Продлить» — ещё 15 или 30 минут ({ min }), если дальше свободно
   if ((action === 'end' || action === 'extend') && req.method === 'POST') {
     const ev = await db.getBooking(id);
     if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
     if (!canEdit(user, ev)) return send(res, 403, { error: 'Менять бронь могут автор, тот, кто бронировал, и администратор' });
     const now = localNow();
     if (ev.date !== now.date || ev.start > now.min || ev.end <= now.min) return send(res, 400, { error: 'Встреча сейчас не идёт' });
-    const end = action === 'end' ? Math.max(ev.start + 5, Math.ceil(now.min / 5) * 5) : Math.min(ev.end + 15, 1440);
+    const min = action === 'extend' ? ((await readBody(req)) || {}).min ?? 15 : 0;
+    if (action === 'extend' && ![15, 30].includes(min)) return send(res, 400, { error: 'Продлить можно на 15 или 30 минут' });
+    const end = action === 'end' ? Math.max(ev.start + 5, Math.ceil(now.min / 5) * 5) : ev.end + min;
     if (action === 'end' && end >= ev.end) return send(res, 400, { error: 'Встреча и так сейчас закончится' });
-    if (action === 'extend' && end === ev.end) return send(res, 400, { error: 'Продлить дальше полуночи нельзя' });
+    if (end > 1440) return send(res, 400, { error: 'Продлить дальше полуночи нельзя' });
     const r = await db.setBookingEnd(id, end, action === 'end');
     if (!r) return send(res, 410, { error: 'Бронь уже отменена' });
     if (r.conflict) {
