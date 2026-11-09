@@ -68,6 +68,8 @@
     calendar: '<path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zM9 14H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2zm-8 4H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2z"/>',
     event: '<path d="M17 12h-5v5h5v-5zM16 1v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-1V1h-2zm3 18H5V8h14v11z"/>',
     share: '<path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/>',
+    bell_none: '<path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z"/>',
+    bell_on: '<path d="M7.58 4.08 6.15 2.65C3.75 4.48 2.17 7.3 2.03 10.5h2c.15-2.65 1.51-4.97 3.55-6.42zm12.39 6.42h2c-.15-3.2-1.73-6.02-4.12-7.85l-1.42 1.43c2.02 1.45 3.39 3.77 3.54 6.42zM18 11c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2v-5zm-6 11c.14 0 .27-.01.4-.04.65-.14 1.18-.58 1.44-1.18.1-.24.15-.5.15-.78h-4c.01 1.1.9 2 2.01 2z"/>',
     bell: '<path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>',
     star: '<path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>',
     help: '<path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/>',
@@ -2024,6 +2026,8 @@
     el.setAttribute('aria-label', ev.title || 'Бронь');
     el.innerHTML = `
       <div class="pop-actions">
+        ${canWatch ? `<button type="button" class="icon-btn bell-btn${watching ? ' on' : ''}" data-act="${watching ? 'unwatch' : 'watch'}" aria-pressed="${!!watching}"
+          aria-label="${watching ? 'Не ждать освобождения' : 'Сообщить, если освободится'}" title="${watching ? 'Не ждать освобождения' : 'Сообщить, если освободится'}">${icon(watching ? 'bell_on' : 'bell_none', 20)}</button>` : ''}
         ${remote ? `<button type="button" class="icon-btn" data-act="share" aria-label="Поделиться ссылкой" title="Поделиться ссылкой">${icon('share', 20)}</button>` : ''}
         ${own ? `<button type="button" class="icon-btn" data-act="edit" aria-label="Изменить" title="Изменить">${icon('edit', 20)}</button>
         <button type="button" class="icon-btn" data-act="delete" aria-label="Отменить бронь" title="Отменить бронь">${icon('delete', 20)}</button>` : ''}
@@ -2055,10 +2059,9 @@
         <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
       ${ev.hidden ? `<div class="pop-row">${icon('lock', 20)}<div class="pop-main pop-hint">Тема, описание и ссылки видны только участникам встречи</div></div>` : ''}
       ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
-      ${canWatch ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${watching
-        ? `<div class="req-note">${icon('bell', 18)}<span>Сообщим, когда ${fmtT(watching.start)} – ${fmtT(watching.end)} освободится.
-            <button type="button" class="btn-link" data-act="unwatch">Не ждать</button></span></div>`
-        : `<button type="button" class="btn-outline ask-btn" data-act="watch">${icon('bell', 18)}Сообщить, если освободится</button>`}</div></div>` : ''}
+      ${watching ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
+        <div class="req-note">${icon('bell', 18)}<span>Сообщим, когда ${fmtT(watching.start)} – ${fmtT(watching.end)} освободится.
+            <button type="button" class="btn-link" data-act="unwatch">Не ждать</button></span></div></div></div>` : ''}
       ${canAsk ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
         ? `<div class="req-note">${icon('time', 18)}<span>Вы попросили отменить бронь — ждём решения автора.</span></div>`
         : `<button type="button" class="btn-outline ask-btn" data-act="ask">${icon('event_busy', 18)}Попросить отменить</button>`}</div></div>` : ''}`;

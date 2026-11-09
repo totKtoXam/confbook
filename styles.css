@@ -88,6 +88,7 @@ a { color: var(--primary); }
 .icon-btn:hover { background: var(--hover); }
 .icon-btn:active { background: var(--press); }
 .icon-btn.sm { width: 32px; height: 32px; border-radius: 8px; }
+.bell-btn.on { color: var(--primary); background: var(--primary-cont); }
 
 .btn-outline, .view-btn {
   height: 38px; padding: 0 16px; border-radius: 10px;
