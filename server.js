@@ -98,6 +98,30 @@ function parseEvent(id, b) {
   }];
 }
 
+// Повтор новой брони: по будням, каждую неделю или раз в две недели — до даты, не дольше полугода и не больше 60 встреч
+const RULES = { weekdays: 'по будням', weekly: 'каждую неделю', biweekly: 'раз в две недели' };
+const SERIES_MAX = 60, SERIES_DAYS = 183;
+const weekend = ymd => [0, 6].includes(new Date(ymd + 'T00:00:00Z').getUTCDay());
+function seriesDates(date, rule, until) {
+  const out = [], d = new Date(date + 'T00:00:00Z'), end = new Date(until + 'T00:00:00Z');
+  const step = rule === 'biweekly' ? 14 : rule === 'weekly' ? 7 : 1;
+  for (; d <= end && out.length < SERIES_MAX; d.setUTCDate(d.getUTCDate() + step)) {
+    const key = d.toISOString().slice(0, 10);
+    if (rule !== 'weekdays' || !weekend(key)) out.push(key);
+  }
+  return out;
+}
+function parseRepeat(r, date) {
+  if (!r) return [null, null];
+  const until = String(r.until || '');
+  if (!RULES[r.rule] || !validDate(until)) return ['Некорректный повтор'];
+  if ((Date.parse(until) - Date.parse(date)) / 864e5 > SERIES_DAYS) return ['Повторять можно не дольше полугода'];
+  if (r.rule === 'weekdays' && weekend(date)) return ['Повтор по будням начинается с буднего дня'];
+  const dates = seriesDates(date, r.rule, until);
+  if (dates.length < 2) return ['С таким повтором выходит одна встреча — продлите срок или уберите повтор'];
+  return [null, { rule: r.rule, until, dates }];
+}
+
 // ============ Права ============
 // Главные администраторы — по id Telegram (через запятую); по умолчанию — владелец приложения.
 // Остальных администраторов назначает главный: они могут всё, кроме назначения и снятия администраторов,
@@ -242,6 +266,7 @@ const botHandlers = {
     me.admin = isAdmin(me.id);
     let m;
     if ((m = data.match(/^rsvp:([\w-]{1,64}):([yn])$/))) return botRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
+    if ((m = data.match(/^rsvps:([\w-]{1,64}):([yn])$/))) return botSeriesRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^cr:(\d+):([ar])$/))) return botDecide(me, Number(m[1]), m[2] === 'a');
     if ((m = data.match(/^mod:(\d+):(ok|block|keep)$/))) return botModerate(me, Number(m[1]), m[2]);
     if ((m = data.match(/^tb:(\w{1,32}):([yn])$/))) return textDraftDecide(me, m[1], m[2] === 'y');
@@ -417,12 +442,20 @@ function fmtDay(ymd) {
   const s = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   return s[0].toUpperCase() + s.slice(1);
 }
+// «20 декабря»
+const fmtDate = ymd => new Date(ymd + 'T00:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+const seriesText = s => `Повторяется ${RULES[s.rule]} до ${fmtDate(s.until)}`;
+function plural(n, one, few, many) {
+  const a = n % 10, b = n % 100;
+  return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+}
 const eventUrl = ev => `${WEBAPP_URL}?event=${encodeURIComponent(ev.id)}`;
 const openRow = ev => (WEBAPP_URL ? [{ text: 'Открыть в календаре', app: eventUrl(ev) }] : null);
 
 // full = false — для тех, кому детали не видны (группа, не участники): только время, автор и участники
 function eventLines(ev, full = true) {
   const lines = [full ? `<b>${esc(ev.title)}</b>` : '<b>Занято</b>', `${fmtDay(ev.date)} · ${fmtMin(ev.start)}–${fmtMin(ev.end)}`, ROOM_NAME];
+  if (ev.series) lines.splice(2, 0, `🔁 ${seriesText(ev.series)}`);
   const meta = [
     ev.author && `Автор: ${esc(ev.author.name || ev.author.email)}`,
     full && ev.team && `Команда: ${esc(ev.team)}`,
@@ -433,9 +466,10 @@ function eventLines(ev, full = true) {
   return lines.join('\n');
 }
 
-// Кнопки ответа на приглашение; выбранный ответ отмечен, второй можно нажать, чтобы передумать
-function rsvpKeyboard(ev, status = 'pending') {
-  const data = a => `rsvp:${ev.id}:${a}`;
+// Кнопки ответа на приглашение; выбранный ответ отмечен, второй можно нажать, чтобы передумать.
+// all — ответ сразу на все встречи серии (в приглашении на повторяющуюся встречу)
+function rsvpKeyboard(ev, status = 'pending', all = false) {
+  const data = a => (all && ev.series ? `rsvps:${ev.series.id}:${a}` : `rsvp:${ev.id}:${a}`);
   if (data('y').length > 64) return [openRow(ev)];
   return [[
     { text: status === 'declined' ? 'Приду' : '✅ Приду', data: data('y') },
@@ -464,14 +498,16 @@ async function inform(userIds, n, html, { force = false, ...opts } = {}) {
 const informLater = (...a) => inform(...a).catch(e => console.error('Уведомление:', e.message));
 
 // Новым участникам — приглашение с кнопками ответа, тем, у кого встречу перенесли, — просьба ответить заново.
-// Ошибки отправки не мешают сохранению.
-function notifySaved(ev, list, by) {
+// all — сохранили сразу несколько встреч серии: одно сообщение, ответ — на все. Ошибки отправки не мешают сохранению.
+function notifySaved(ev, list, by, all = false) {
   const tail = by ? `\n\nОт: ${esc(by.name)}` : '';
+  const many = all && ev.series;
   for (const n of list) {
-    const title = n.kind === 'moved' ? 'Встречу перенесли — вы придёте?'
-      : n.author ? 'Вас указали автором встречи' : 'Вас пригласили на встречу';
+    const title = n.kind === 'moved' ? (many ? 'Повторяющуюся встречу перенесли — вы придёте?' : 'Встречу перенесли — вы придёте?')
+      : n.author ? (many ? 'Вас указали автором повторяющейся встречи' : 'Вас указали автором встречи')
+        : many ? 'Вас пригласили на повторяющуюся встречу' : 'Вас пригласили на встречу';
     informLater([n.tgId], { kind: n.kind === 'moved' ? 'moved' : 'invited', title, event: snap(ev), note: by ? `От: ${by.name}` : '' },
-      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev) : [openRow(ev)] });
+      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [openRow(ev)] });
   }
 }
 
@@ -518,9 +554,10 @@ function cancelRequestText(req, ev) {
   return `🙏 Просят отменить бронь\n\n${eventLines(ev)}\n\nПросит: <b>${esc(req.byName)}</b>\nПричина: ${esc(req.reason)}`;
 }
 
-// Отменённую бронь убираем у всех и сообщаем участникам и группе
-function afterCancel(ev, notify, by, reason) {
-  broadcast({ type: 'delete', id: ev.id });
+// Отменённую бронь убираем у всех и сообщаем участникам и группе; more — остальные отменённые встречи серии,
+// о них отдельно не пишем
+function afterCancel(ev, notify, by, reason, more = []) {
+  for (const e of [ev, ...more]) broadcast({ type: 'delete', id: e.id });
   notifyCancelled(ev, notify, by, reason);
   notifyGroup('cancelled', ev, by, reason);
   freedLater();
@@ -608,6 +645,19 @@ async function botRsvp(me, bookingId, answer) {
   const ev = await rsvp(me, bookingId, answer);
   if (!ev) return { toast: 'Вы больше не участник этой встречи или её отменили', alert: true, keyboard: [] };
   return { toast: answer === 'accepted' ? 'Отметили: придёте' : 'Отметили: не придёте', keyboard: rsvpKeyboard(ev, answer) };
+}
+
+// Ответ на приглашение на повторяющуюся встречу — сразу на все её встречи, которые ещё впереди
+async function botSeriesRsvp(me, seriesId, answer) {
+  const evs = await db.setSeriesRsvp(seriesId, me.id, answer);
+  if (!evs.length) return { toast: 'Вы больше не участник этих встреч или их отменили', alert: true, keyboard: [] };
+  evs.forEach(broadcastEvent);
+  const ev = evs[0], n = `${evs.length} ${plural(evs.length, 'встреча', 'встречи', 'встреч')}`;
+  if (answer === 'declined') {
+    informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на повторяющуюся встречу`, event: snap(ev), note: n },
+      `❌ <b>${esc(me.name)}</b> не придёт на повторяющуюся встречу (${n})\n\n${eventLines(ev)}`, { keyboard: [openRow(ev)] });
+  }
+  return { toast: `${answer === 'accepted' ? 'Отметили: придёте' : 'Отметили: не придёте'} — ${n}`, keyboard: rsvpKeyboard(ev, answer, true) };
 }
 
 // ============ Модерация ============
@@ -1203,17 +1253,54 @@ async function handleApi(req, res, url) {
     return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
-  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|rsvp|follow))?$/);
+  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|rsvp|follow|end|extend))?$/);
   if (!m) return send(res, 404, { error: 'Не найдено' });
   const [, id, action] = m;
 
   if (!action && req.method === 'PUT') {
-    const [err, ev] = parseEvent(id, await readBody(req));
+    const body = await readBody(req);
+    const [err, ev] = parseEvent(id, body);
     if (err) return send(res, 400, { error: err });
     const old = await db.getBooking(id);
     if (old?.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
     if (old && !canEdit(user, old)) {
       return send(res, 403, { error: 'Менять бронь могут автор, тот, кто бронировал, и администратор' });
+    }
+    const views = evs => evs.map(e => viewFor(user?.id, e));
+    // новая повторяющаяся бронь: занятые даты пропускаем, участникам — одно приглашение на всю серию
+    if (!old && body.repeat) {
+      const [rerr, rep] = parseRepeat(body.repeat, ev.date);
+      if (rerr) return send(res, 400, { error: rerr });
+      if (id.length > 60) return send(res, 400, { error: 'Слишком длинный id брони' });
+      const r = await db.saveSeries(ev, rep.dates, rep.rule, rep.until, user ? user.id : null);
+      if (r.conflict) return send(res, 409, { error: 'Зал занят во все эти дни', conflict: viewFor(user?.id, r.conflict) });
+      r.events.forEach(broadcastEvent);
+      broadcast({ type: 'directory' });
+      notifySaved(r.events[0], r.notify, user, true);
+      if (user) {
+        const dropped = await Promise.all(r.events.map(e => db.dropOwnWatches(user.id, e)));
+        if (dropped.some(Boolean)) sendTo(user.id, { type: 'watches' });
+      }
+      notifyGroup('created', r.events[0], user, '', r.mention);
+      return send(res, 201, { event: viewFor(user?.id, r.events[0]), events: views(r.events), skipped: r.skipped });
+    }
+    // «эта и следующие» встречи серии — на том же дне недели; перенести на другой день можно только одну встречу
+    if (old?.series && body.scope === 'following') {
+      if (ev.date !== old.date) return send(res, 400, { error: 'На другой день можно перенести только одну встречу серии' });
+      const r = await db.saveSeriesFrom(ev, user ? user.id : null);
+      if (!r) return send(res, 410, { error: 'Бронь уже отменена' });
+      if (r.conflicts) {
+        return send(res, 409, {
+          error: `Зал занят: ${r.conflicts.map(fmtDate).join(', ')}. Выберите другое время или измените только эту встречу`,
+          conflict: viewFor(user?.id, r.conflict), dates: r.conflicts,
+        });
+      }
+      r.events.forEach(broadcastEvent);
+      broadcast({ type: 'directory' });
+      notifySaved(r.events[0], r.notify, user, true);
+      freedLater();
+      if (r.moved || r.mention.length) notifyGroup(r.moved ? 'moved' : 'invited', r.events[0], user, '', r.mention);
+      return send(res, 200, { event: viewFor(user?.id, r.events[0]), events: views(r.events) });
     }
     const r = await db.saveBooking(ev, user ? user.id : null);
     if (r.conflict) return send(res, 409, { error: 'Зал уже занят', conflict: viewFor(user?.id, r.conflict) });
@@ -1237,10 +1324,39 @@ async function handleApi(req, res, url) {
     if (!canEdit(user, ev)) return send(res, 403, { error: 'Отменить бронь могут автор, тот, кто бронировал, и администратор — попросите их' });
     if (!same(b.confirm, ev.title)) return send(res, 400, { error: 'Введите тему встречи, чтобы подтвердить отмену' });
     const reason = str(b.reason, 500);
+    // «эта и следующие» встречи серии: одно сообщение на всё
+    if (ev.series && b.scope === 'following') {
+      const r = await db.cancelSeriesFrom(id, user ? user.id : null, reason);
+      if (!r) return send(res, 410, { error: 'Бронь уже отменена' });
+      const [first, ...more] = r.events;
+      const note = more.length ? `отменены эта и следующие встречи серии — ${r.events.length} ${plural(r.events.length, 'встреча', 'встречи', 'встреч')}` : '';
+      afterCancel(first, r.notify, user, [note, reason].filter(Boolean).join('. '), more);
+      return send(res, 200, { ok: true, ids: r.events.map(e => e.id) });
+    }
     const r = await db.cancelBooking(id, user ? user.id : null, reason);
     if (!r) return send(res, 410, { error: 'Бронь уже отменена' });
     afterCancel(r.event, r.notify, user, reason);
-    return send(res, 200, { ok: true });
+    return send(res, 200, { ok: true, ids: [id] });
+  }
+
+  // Идущая встреча: «Закончили» освобождает зал сейчас, «Продлить» — ещё 15 минут, если дальше свободно
+  if ((action === 'end' || action === 'extend') && req.method === 'POST') {
+    const ev = await db.getBooking(id);
+    if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (!canEdit(user, ev)) return send(res, 403, { error: 'Менять бронь могут автор, тот, кто бронировал, и администратор' });
+    const now = localNow();
+    if (ev.date !== now.date || ev.start > now.min || ev.end <= now.min) return send(res, 400, { error: 'Встреча сейчас не идёт' });
+    const end = action === 'end' ? Math.max(ev.start + 5, Math.ceil(now.min / 5) * 5) : Math.min(ev.end + 15, 1440);
+    if (action === 'end' && end >= ev.end) return send(res, 400, { error: 'Встреча и так сейчас закончится' });
+    if (action === 'extend' && end === ev.end) return send(res, 400, { error: 'Продлить дальше полуночи нельзя' });
+    const r = await db.setBookingEnd(id, end, action === 'end');
+    if (!r) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (r.conflict) {
+      return send(res, 409, { error: `Продлить нельзя: с ${fmtMin(r.conflict.start)} зал занят`, conflict: viewFor(user?.id, r.conflict) });
+    }
+    broadcastEvent(r.event);
+    if (action === 'end') freedLater();
+    return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
   // Просьба отменить чужую бронь: уходит автору и тому, кто бронировал, с кнопками «Отменить» и «Оставить»

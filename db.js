@@ -205,6 +205,19 @@ create table if not exists booking_follows (
   primary key (booking_id, user_id)
 );
 
+-- Повторяющиеся брони: у каждой встречи серии своя строка в bookings, в серии — правило и до какой даты
+create table if not exists booking_series (
+  id          text primary key,
+  rule        text not null,  -- weekdays | weekly | biweekly
+  until       date not null,
+  created_by  bigint,
+  created_at  timestamptz not null default now()
+);
+alter table bookings add column if not exists series_id text references booking_series(id) on delete set null;
+create index if not exists bookings_series on bookings(series_id) where series_id is not null;
+-- когда нажали «Закончили» — зал освободили раньше времени
+alter table bookings add column if not exists ended_at timestamptz;
+
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
 exception when duplicate_object then null; end $$;
@@ -289,6 +302,7 @@ const BOOKING_SELECT = `
          extract(epoch from b.created_at) * 1000 as created_at,
          extract(epoch from b.updated_at) * 1000 as updated_at,
          b.deleted_at is not null as deleted,
+         b.series_id, s.rule as series_rule, to_char(s.until, 'YYYY-MM-DD') as series_until,
          a.id as author_id, a.name as author_name, a.email as author_email, a.tg_user_id as author_tg,
          coalesce(t.name, '') as team,
          u.id as cb_id, ${userName('u')} as cb_name,
@@ -307,7 +321,8 @@ const BOOKING_SELECT = `
   from bookings b
   left join people a on a.id = b.author_id
   left join teams t on t.id = b.team_id
-  left join users u on u.id = b.created_by`;
+  left join users u on u.id = b.created_by
+  left join booking_series s on s.id = b.series_id`;
 
 const toEvent = r => ({
   id: r.id, title: r.title, date: r.date, start: r.start_min, end: r.end_min,
@@ -320,6 +335,7 @@ const toEvent = r => ({
   createdBy: r.cb_id ? { id: Number(r.cb_id), name: r.cb_name } : null,
   requests: r.requests,
   createdAt: Math.round(r.created_at), updatedAt: Math.round(r.updated_at),
+  ...(r.series_id ? { series: { id: r.series_id, rule: r.series_rule, until: r.series_until } } : {}),
   ...(r.deleted ? { deleted: true } : {}),
 });
 
@@ -347,102 +363,104 @@ async function audience(c, bookingId, exceptUserId) {
 
 // Сохраняет бронь. Возвращает { conflict } — если время уже занято, иначе { event, created, moved, notify }.
 // Ответы участников сохраняются; при переносе на другое время все, кроме сохранившего и автора, отвечают заново.
-async function saveBooking(b, userId) {
-  return tx(async c => {
-    // брони одного дня сохраняются строго по очереди — два человека не займут одно время
-    await c.query('select pg_advisory_xact_lock(hashtext($1))', ['confbook:' + b.date]);
-    const clash = await c.query(
-      `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null
-       order by start_min limit 1`,
-      [b.id, b.date, b.start, b.end]);
-    if (clash.rows[0]) return { conflict: await getBooking(clash.rows[0].id, c) };
+function saveBooking(b, userId) {
+  return tx(c => saveBookingTx(c, b, userId));
+}
+// counters = false — не считать участников и команду для подсказок (вторая и дальше встречи серии)
+async function saveBookingTx(c, b, userId, { counters = true } = {}) {
+  // брони одного дня сохраняются строго по очереди — два человека не займут одно время
+  await c.query('select pg_advisory_xact_lock(hashtext($1))', ['confbook:' + b.date]);
+  const clash = await c.query(
+    `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null
+     order by start_min limit 1`,
+    [b.id, b.date, b.start, b.end]);
+  if (clash.rows[0]) return { conflict: await getBooking(clash.rows[0].id, c) };
 
-    const prev = (await c.query(
-      `select author_id, team_id, to_char(day, 'YYYY-MM-DD') as date, start_min, end_min from bookings where id = $1 for update`,
-      [b.id])).rows[0];
-    const moved = !!prev && (prev.date !== b.date || prev.start_min !== b.start || prev.end_min !== b.end);
-    const prevStatus = new Map(prev
-      ? (await c.query('select person_id, status from booking_participants where booking_id = $1 and removed_at is null', [b.id]))
-        .rows.map(r => [r.person_id, r.status])
-      : []);
-    const authorId = b.author ? await resolvePerson(c, b.author) : null;
-    const teamId = await resolveTeam(c, b.team);
-    const ids = [];
-    for (const p of b.participants) {
-      const id = await resolvePerson(c, p);
-      if (id && !ids.includes(id)) ids.push(id);
-    }
-    const saverPerson = userId
-      ? (await c.query('select id from people where tg_user_id = $1', [userId])).rows[0]?.id
-      : null;
+  const prev = (await c.query(
+    `select author_id, team_id, to_char(day, 'YYYY-MM-DD') as date, start_min, end_min from bookings where id = $1 for update`,
+    [b.id])).rows[0];
+  const moved = !!prev && (prev.date !== b.date || prev.start_min !== b.start || prev.end_min !== b.end);
+  const prevStatus = new Map(prev
+    ? (await c.query('select person_id, status from booking_participants where booking_id = $1 and removed_at is null', [b.id]))
+      .rows.map(r => [r.person_id, r.status])
+    : []);
+  const authorId = b.author ? await resolvePerson(c, b.author) : null;
+  const teamId = await resolveTeam(c, b.team);
+  const ids = [];
+  for (const p of b.participants) {
+    const id = await resolvePerson(c, p);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  const saverPerson = userId
+    ? (await c.query('select id from people where tg_user_id = $1', [userId])).rows[0]?.id
+    : null;
 
-    await c.query(`
-      insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-      on conflict (id) do update set
-        title = excluded.title, day = excluded.day, start_min = excluded.start_min, end_min = excluded.end_min,
-        description = excluded.description, links = excluded.links, color = excluded.color,
-        author_id = excluded.author_id, team_id = excluded.team_id, updated_at = now()`,
-      [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId]);
+  await c.query(`
+    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    on conflict (id) do update set
+      title = excluded.title, day = excluded.day, start_min = excluded.start_min, end_min = excluded.end_min,
+      description = excluded.description, links = excluded.links, color = excluded.color,
+      author_id = excluded.author_id, team_id = excluded.team_id, updated_at = now()`,
+    [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId]);
 
-    // сохранивший точно придёт; автор — тоже, пока сам не ответит иначе
-    const status = ids.map(id => {
-      if (id === saverPerson) return 'accepted';
-      if (prevStatus.has(id) && !moved) return prevStatus.get(id);
-      return id === authorId ? 'accepted' : 'pending';
-    });
-    if (ids.length) {
-      await c.query(`
-        insert into booking_participants (booking_id, person_id, pos, status)
-        select $1, x.id, x.pos, x.status from unnest($2::int[], $3::text[]) with ordinality as x(id, status, pos)
-        on conflict (booking_id, person_id) do update set
-          pos = excluded.pos, removed_at = null, status = excluded.status,
-          responded_at = case when booking_participants.removed_at is null and booking_participants.status = excluded.status
-                              then booking_participants.responded_at end`,
-        [b.id, ids, status]);
-    }
-    await c.query(
-      'update booking_participants set removed_at = now() where booking_id = $1 and removed_at is null and not (person_id = any($2::int[]))',
-      [b.id, ids]);
-
-    // счётчики для сортировки подсказок: считаем только новых участников, автора и команду этой брони
-    const fresh = ids.filter(id => !prevStatus.has(id));
-    if (authorId && (!prev || prev.author_id !== authorId) && !fresh.includes(authorId)) fresh.push(authorId);
-    if (fresh.length) await c.query('update people set use_count = use_count + 1, last_used_at = now() where id = any($1)', [fresh]);
-    if (teamId && (!prev || prev.team_id !== teamId)) {
-      await c.query('update teams set use_count = use_count + 1, last_used_at = now() where id = $1', [teamId]);
-    }
-    // команда автора запоминается: в следующий раз подставится сама
-    if (teamId && authorId) {
-      await c.query('update users set team_id = $2 where id = (select tg_user_id from people where id = $1)', [authorId, teamId]);
-    }
-
-    // Кому писать в Telegram: новым участникам и новому автору — приглашение,
-    // остальным, кого попросили ответить заново, — что встречу перенесли.
-    const kinds = new Map();
-    ids.forEach((id, i) => {
-      if (!prevStatus.has(id)) kinds.set(id, { kind: 'invite', rsvp: status[i] === 'pending' });
-      else if (moved && status[i] === 'pending') kinds.set(id, { kind: 'moved', rsvp: true });
-    });
-    if (authorId && (!prev || prev.author_id !== authorId) && !kinds.has(authorId)) {
-      kinds.set(authorId, { kind: 'invite', rsvp: false });
-    }
-    const notify = kinds.size
-      ? (await c.query(
-        `select p.id, p.tg_user_id from people p join users u on u.id = p.tg_user_id
-         where p.id = any($1) and u.status <> 'blocked' and p.tg_user_id is distinct from $2`,
-        [[...kinds.keys()], userId])).rows
-        .map(r => ({ tgId: Number(r.tg_user_id), author: r.id === authorId, ...kinds.get(r.id) }))
-      : [];
-    // кто ни разу не входил — бот не может написать ему сам, его упомянут в группе
-    const mention = kinds.size
-      ? (await c.query(
-        `select id, name, email, tg_id from people
-         where id = any($1) and tg_user_id is null and (email like '@%' or tg_id is not null) order by id`,
-        [[...kinds.keys()]])).rows.map(r => ({ name: r.name, email: r.email, tgId: r.tg_id ? Number(r.tg_id) : null }))
-      : [];
-    return { event: await getBooking(b.id, c), created: !prev, moved, notify, mention };
+  // сохранивший точно придёт; автор — тоже, пока сам не ответит иначе
+  const status = ids.map(id => {
+    if (id === saverPerson) return 'accepted';
+    if (prevStatus.has(id) && !moved) return prevStatus.get(id);
+    return id === authorId ? 'accepted' : 'pending';
   });
+  if (ids.length) {
+    await c.query(`
+      insert into booking_participants (booking_id, person_id, pos, status)
+      select $1, x.id, x.pos, x.status from unnest($2::int[], $3::text[]) with ordinality as x(id, status, pos)
+      on conflict (booking_id, person_id) do update set
+        pos = excluded.pos, removed_at = null, status = excluded.status,
+        responded_at = case when booking_participants.removed_at is null and booking_participants.status = excluded.status
+                            then booking_participants.responded_at end`,
+      [b.id, ids, status]);
+  }
+  await c.query(
+    'update booking_participants set removed_at = now() where booking_id = $1 and removed_at is null and not (person_id = any($2::int[]))',
+    [b.id, ids]);
+
+  // счётчики для сортировки подсказок: считаем только новых участников, автора и команду этой брони
+  const fresh = ids.filter(id => !prevStatus.has(id));
+  if (authorId && (!prev || prev.author_id !== authorId) && !fresh.includes(authorId)) fresh.push(authorId);
+  if (counters && fresh.length) await c.query('update people set use_count = use_count + 1, last_used_at = now() where id = any($1)', [fresh]);
+  if (counters && teamId && (!prev || prev.team_id !== teamId)) {
+    await c.query('update teams set use_count = use_count + 1, last_used_at = now() where id = $1', [teamId]);
+  }
+  // команда автора запоминается: в следующий раз подставится сама
+  if (teamId && authorId) {
+    await c.query('update users set team_id = $2 where id = (select tg_user_id from people where id = $1)', [authorId, teamId]);
+  }
+
+  // Кому писать в Telegram: новым участникам и новому автору — приглашение,
+  // остальным, кого попросили ответить заново, — что встречу перенесли.
+  const kinds = new Map();
+  ids.forEach((id, i) => {
+    if (!prevStatus.has(id)) kinds.set(id, { kind: 'invite', rsvp: status[i] === 'pending' });
+    else if (moved && status[i] === 'pending') kinds.set(id, { kind: 'moved', rsvp: true });
+  });
+  if (authorId && (!prev || prev.author_id !== authorId) && !kinds.has(authorId)) {
+    kinds.set(authorId, { kind: 'invite', rsvp: false });
+  }
+  const notify = kinds.size
+    ? (await c.query(
+      `select p.id, p.tg_user_id from people p join users u on u.id = p.tg_user_id
+       where p.id = any($1) and u.status <> 'blocked' and p.tg_user_id is distinct from $2`,
+      [[...kinds.keys()], userId])).rows
+      .map(r => ({ tgId: Number(r.tg_user_id), author: r.id === authorId, ...kinds.get(r.id) }))
+    : [];
+  // кто ни разу не входил — бот не может написать ему сам, его упомянут в группе
+  const mention = kinds.size
+    ? (await c.query(
+      `select id, name, email, tg_id from people
+       where id = any($1) and tg_user_id is null and (email like '@%' or tg_id is not null) order by id`,
+      [[...kinds.keys()]])).rows.map(r => ({ name: r.name, email: r.email, tgId: r.tg_id ? Number(r.tg_id) : null }))
+    : [];
+  return { event: await getBooking(b.id, c), created: !prev, moved, notify, mention };
 }
 
 // Отмена брони — запись остаётся с отметкой, кто, когда и почему отменил.
@@ -460,6 +478,119 @@ async function cancelBookingTx(c, id, userId, reason) {
 
 function cancelBooking(id, userId, reason) {
   return tx(c => cancelBookingTx(c, id, userId, reason));
+}
+
+// ============ Повторяющиеся брони ============
+// Новая серия: встреча на каждую дату (первая — с id серии, дальше id-1, id-2…), занятые даты пропускаются.
+// Возвращает { conflict }, если заняты все даты, иначе { events, skipped, notify, mention } — кому писать, по первой встрече.
+async function saveSeries(b, dates, rule, until, userId) {
+  return tx(async c => {
+    await c.query('insert into booking_series (id, rule, until, created_by) values ($1, $2, $3, $4)', [b.id, rule, until, userId]);
+    const ids = [], skipped = [];
+    let first = null, conflict = null;
+    for (const [i, date] of dates.entries()) {
+      const id = i ? `${b.id}-${i}` : b.id;
+      const r = await saveBookingTx(c, { ...b, id, date }, userId, { counters: !first });
+      if (r.conflict) { skipped.push(date); conflict ||= r.conflict; continue; }
+      await c.query('update bookings set series_id = $2 where id = $1', [id, b.id]);
+      first ||= r;
+      ids.push(id);
+    }
+    if (!first) {
+      await c.query('delete from booking_series where id = $1', [b.id]);
+      return { conflict };
+    }
+    const events = [];
+    for (const id of ids) events.push(await getBooking(id, c));
+    return { events, skipped, notify: first.notify, mention: first.mention };
+  });
+}
+
+// Встречи серии с этой даты, которые ещё не отменены
+async function seriesFrom(c, id) {
+  const cur = (await c.query(
+    `select series_id, to_char(day, 'YYYY-MM-DD') as date from bookings where id = $1 and deleted_at is null`, [id])).rows[0];
+  if (!cur) return null;
+  if (!cur.series_id) return [{ id, date: cur.date }];
+  return (await c.query(
+    `select id, to_char(day, 'YYYY-MM-DD') as date from bookings
+     where series_id = $1 and deleted_at is null and day >= $2::date order by day, start_min`, [cur.series_id, cur.date])).rows;
+}
+
+// «Эта и следующие»: тема, время, участники и остальное — у этой встречи серии и всех следующих; дни не меняются.
+// Если новое время где-то занято, ничего не сохраняется: { conflicts: [даты], conflict }. Иначе { events, moved, notify, mention }
+// по этой встрече; null — бронь отменена.
+async function saveSeriesFrom(b, userId) {
+  return tx(async c => {
+    const occ = await seriesFrom(c, b.id);
+    if (!occ) return null;
+    const conflicts = [];
+    let conflict = null;
+    for (const o of occ) {
+      await c.query('select pg_advisory_xact_lock(hashtext($1))', ['confbook:' + o.date]);
+      const clash = await c.query(
+        `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null
+         order by start_min limit 1`, [o.id, o.date, b.start, b.end]);
+      if (clash.rows[0]) { conflicts.push(o.date); conflict ||= await getBooking(clash.rows[0].id, c); }
+    }
+    if (conflicts.length) return { conflicts, conflict };
+    let first = null;
+    for (const o of occ) {
+      const r = await saveBookingTx(c, { ...b, id: o.id, date: o.date }, userId, { counters: !first });
+      first ||= r;
+    }
+    const events = [];
+    for (const o of occ) events.push(await getBooking(o.id, c));
+    return { events, moved: first.moved, notify: first.notify, mention: first.mention };
+  });
+}
+
+// Отмена «эта и следующие». Возвращает { events, notify } — notify без повторов — или null, если бронь уже отменена.
+async function cancelSeriesFrom(id, userId, reason) {
+  return tx(async c => {
+    const occ = await seriesFrom(c, id);
+    if (!occ) return null;
+    const events = [], notify = new Set();
+    for (const o of occ) {
+      const r = await cancelBookingTx(c, o.id, userId, reason);
+      if (r) { events.push(r.event); r.notify.forEach(x => notify.add(x)); }
+    }
+    return events.length ? { events, notify: [...notify] } : null;
+  });
+}
+
+// Ответ сразу на всю серию — кнопкой в приглашении на повторяющуюся встречу: для её встреч, которые ещё не закончились
+async function setSeriesRsvp(seriesId, userId, answer) {
+  const r = await pool.query(`
+    update booking_participants bp set status = $3, responded_at = now()
+    from people p, bookings b
+    where p.id = bp.person_id and p.tg_user_id = $2 and bp.booking_id = b.id and bp.removed_at is null
+      and b.series_id = $1 and b.deleted_at is null and ${NOT_ENDED}
+    returning bp.booking_id`, [seriesId, userId, answer]);
+  const events = [];
+  for (const x of r.rows) events.push(await getBooking(x.booking_id));
+  return events.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+}
+
+// ============ Идущая встреча: «Закончили» и «Продлить» ============
+// Меняет только окончание: ответы участников остаются, о переносе никому не пишем.
+// Возвращает { event }, { conflict } — дальше зал занят — или null, если бронь отменена.
+async function setBookingEnd(id, end, ended) {
+  return tx(async c => {
+    const day = (await c.query(`select to_char(day, 'YYYY-MM-DD') as date from bookings where id = $1`, [id])).rows[0];
+    if (!day) return null;
+    await c.query('select pg_advisory_xact_lock(hashtext($1))', ['confbook:' + day.date]);
+    const b = (await c.query('select start_min from bookings where id = $1 and deleted_at is null for update', [id])).rows[0];
+    if (!b) return null;
+    const clash = await c.query(
+      `select id from bookings where id <> $1 and day = $2 and start_min < $3 and $4 < end_min and deleted_at is null
+       order by start_min limit 1`, [id, day.date, end, b.start_min]);
+    if (clash.rows[0]) return { conflict: await getBooking(clash.rows[0].id, c) };
+    await c.query(
+      `update bookings set end_min = $2, updated_at = now(), ended_at = case when $3::boolean then now() else ended_at end
+       where id = $1`, [id, end, ended]);
+    return { event: await getBooking(id, c) };
+  });
 }
 
 // ============ Просьбы об отмене ============
@@ -982,6 +1113,7 @@ async function setFollow(userId, bookingId, on) {
 module.exports = {
   pool, migrate, directory,
   listBookings, getBooking, saveBooking, cancelBooking,
+  saveSeries, saveSeriesFrom, cancelSeriesFrom, setSeriesRsvp, setBookingEnd,
   createCancelRequest, getCancelRequest, decideCancelRequest, setRsvp,
   upsertTgUser, getUser, setDisplayName, setNotify, setRemind, createSession, revokeSession, sessionUser,
   takeDueReminders, listAppointed, setAppointed,

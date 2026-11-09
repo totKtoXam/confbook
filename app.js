@@ -77,6 +77,10 @@
     block: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.9 7.9 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.9 7.9 0 0 1 20 12c0 4.42-3.58 8-8 8z"/>',
     alarm: '<path d="m22 5.72-4.6-3.86-1.29 1.53 4.6 3.86L22 5.72zM7.88 3.39 6.6 1.86 2 5.71l1.29 1.53 4.59-3.85zM12.5 8H11v6l4.75 2.85.75-1.23-4-2.37V8zM12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9c4.97 0 9-4.03 9-9s-4.03-9-9-9zm0 16c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/>',
     add_home: '<path d="M18 1.01 8 1c-1.1 0-2 .9-2 2v3h2V5h10v14H8v-1H6v3c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM10 15h2V8H5v2h3.59L3 15.59 4.41 17 10 11.41z"/>',
+    copy: '<path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>',
+    repeat: '<path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>',
+    more_time: '<path d="M10 8v6l4.7 2.9.8-1.2-4-2.4V8z"/><path d="M17.92 12A6.957 6.957 0 0 1 11 20c-3.9 0-7-3.1-7-7s3.1-7 7-7c.7 0 1.37.1 2 .29V4.23c-.64-.15-1.31-.23-2-.23-5 0-9 4-9 9s4 9 9 9 9-4 9-9c0-.34-.02-.67-.06-1h-2.02z"/><path d="M20 5V2h-2v3h-3v2h3v3h2V7h3V5z"/>',
+    bolt: '<path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/>',
     search: '<path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   };
   const icon = (name, size = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -291,17 +295,22 @@
     const i = state.events.findIndex(e => e.id === ev.id);
     if (i >= 0) state.events[i] = ev; else state.events.push(ev);
   }
-  // при пересечении на сервере бросает ошибку со status 409 и data.conflict
-  async function putEvent(ev) {
-    ev = normalizeEvent((await api('PUT', 'api/events/' + encodeURIComponent(ev.id), ev)).event);
-    upsertLocal(ev);
-    return ev;
+  // при пересечении на сервере бросает ошибку со status 409 и data.conflict.
+  // extra — repeat (новая серия) или scope: 'following' (эта и следующие встречи серии); тогда в ответе events и skipped
+  async function putEvent(ev, extra) {
+    const r = await api('PUT', 'api/events/' + encodeURIComponent(ev.id), { ...ev, ...extra });
+    const evs = (r.events || [r.event]).map(normalizeEvent);
+    evs.forEach(upsertLocal);
+    return { event: normalizeEvent(r.event), events: evs, skipped: r.skipped || [] };
   }
-  // Отмена брони: сервер просит ввести тему (confirm) и сохраняет причину; бронь остаётся в базе с отметкой
-  async function removeEvent(id, { confirm, reason } = {}) {
-    await api('DELETE', 'api/events/' + encodeURIComponent(id), { confirm, reason })
+  // Отмена брони: сервер просит ввести тему (confirm) и сохраняет причину; бронь остаётся в базе с отметкой.
+  // scope: 'following' — эта и следующие встречи серии
+  async function removeEvent(id, { confirm, reason, scope } = {}) {
+    const r = await api('DELETE', 'api/events/' + encodeURIComponent(id), { confirm, reason, scope })
       .catch(e => { if (e.status !== 404 && e.status !== 410) throw e; });
-    state.events = state.events.filter(e => e.id !== id);
+    const ids = r?.ids || [id];
+    state.events = state.events.filter(e => !ids.includes(e.id));
+    return ids.length;
   }
 
   // пока открыт попап или редактор, сетку не перерисовываем — иначе пропадёт черновик
@@ -687,6 +696,35 @@
     return t + dur <= 1440 ? { start: t, end: t + dur } : null;
   }
 
+  // Свободные окна дня в рабочие часы, куда помещается dur минут: [[начало, конец], …]
+  const WORK = [9 * 60, 19 * 60];
+  function freeGaps(date, dur, excludeId) {
+    let t = Math.max(WORK[0], date === ymd(new Date()) ? ceilTo(nowMin(), STEP) : 0);
+    const out = [];
+    for (const e of eventsOn(date).filter(e => e.id !== excludeId).sort((a, b) => a.start - b.start)) {
+      if (e.end <= t) continue;
+      if (e.start >= WORK[1]) break;
+      if (e.start - t >= dur) out.push([t, e.start]);
+      t = Math.max(t, e.end);
+    }
+    if (WORK[1] - t >= dur) out.push([t, WORK[1]]);
+    return out;
+  }
+
+  // Повтор брони — как на сервере: по будням, каждую неделю, раз в две недели; не дольше полугода и не больше 60 встреч
+  const RULES = { weekdays: 'По будням', weekly: 'Каждую неделю', biweekly: 'Раз в две недели' };
+  const RULE_DAYS = { weekdays: 27, weekly: 49, biweekly: 84 }; // до какой даты по умолчанию
+  const SERIES_MAX = 60, SERIES_DAYS = 183;
+  function seriesDates(date, rule, until) {
+    const out = [], end = parseYmd(until), step = rule === 'biweekly' ? 14 : rule === 'weekly' ? 7 : 1;
+    for (let d = parseYmd(date); d <= end && out.length < SERIES_MAX; d = addDays(d, step)) {
+      if (rule !== 'weekdays' || wdi(d) < 5) out.push(ymd(d));
+    }
+    return out;
+  }
+  const shortDate = key => { const d = parseYmd(key); return `${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`; };
+  const repeatText = s => `${RULES[s.rule]} до ${shortDate(s.until)}`;
+
   function defaultDraft(d) {
     const date = d < today() ? today() : d;
     const key = ymd(date);
@@ -998,6 +1036,7 @@
         <div style="min-width:0"><div class="user-n">${esc(u.name)}</div>${u.username ? `<div class="pp-e">@${esc(u.username)}</div>` : ''}
         ${u.team ? `<div class="pp-e">Команда: ${esc(u.team)}</div>` : ''}</div></div>
       ${sheet ? '' : item('mine', 'event', 'Мои брони', mine ? `<span class="badge">${mine}</span>` : '')}
+      ${item('find', 'search', 'Найти свободное время')}
       ${u.admin ? item('admin', 'shield', 'Администрирование', state.pendingUsers ? `<span class="badge warn" title="Ждут проверки">${state.pendingUsers}</span>` : '') : ''}
       ${item('name', 'edit', 'Изменить имя')}
       ${homeScreen === 'missed' || homeScreen === 'unknown' ? item('home', 'add_home', 'Добавить на главный экран') : ''}
@@ -1012,6 +1051,7 @@
       if (a === 'logout') logout();
       else if (a === 'name') askName(false);
       else if (a === 'mine') openMine();
+      else if (a === 'find') openFinder();
       else if (a === 'admin') openAdmin();
       else if (a === 'home') { try { tg.addToHomeScreen(); } catch { snackbar('Этот клиент Telegram не умеет добавлять ярлыки'); } }
     });
@@ -1814,8 +1854,11 @@
     const cls = cur ? 'busy' : 'free';
     const sub = cur ? `<button type="button" class="room-sub" data-id="${cur.id}">${esc(cur.title)}</button>`
       : next ? `<button type="button" class="room-sub" data-id="${next.id}">Далее: ${esc(next.title)}</button>` : '';
+    const now = takeNowOptions();
     $('#roomStatus').innerHTML = `<div class="room ${cls}"><div class="room-h">${icon('room', 18)}${esc(ROOM_NAME)}</div>
-      <div class="room-s"><span class="pulse"></span>${status}</div>${sub}</div>`;
+      <div class="room-s"><span class="pulse"></span>${status}</div>${sub}
+      ${now ? `<button type="button" class="btn-outline room-now" data-act="take-now">${icon('bolt', 18)}Занять сейчас</button>` : ''}</div>
+      <button type="button" class="btn-text find-btn" data-act="find">${icon('search', 18)}Найти свободное время</button>`;
     const pill = $('#roomPill');
     pill.className = `room-pill hide-d ${cls}`;
     pill.dataset.id = (cur || next || {}).id || '';
@@ -2002,6 +2045,101 @@
     renderMain();
   }
 
+  // ============ «Занять сейчас» ============
+  // Зал свободен: бронь с этой минуты (с 5-минутной отметкой) на 15, 30 или 60 минут — но не дольше, чем до следующей брони.
+  // null — зал занят или до следующей брони меньше 10 минут.
+  function takeNowOptions() {
+    const key = ymd(new Date()), m = nowMin(), evs = eventsOn(key);
+    if (evs.some(e => e.start <= m && m < e.end)) return null;
+    const start = Math.max(floorTo(m, 5), ...evs.filter(e => e.end <= m).map(e => e.end));
+    const limit = Math.min(1440, ...evs.filter(e => e.start > m).map(e => e.start));
+    const ends = [...new Set([15, 30, 60].map(d => Math.min(ceilTo(m + d, STEP), limit)))].filter(e => e - m >= 10);
+    return ends.length ? { start, ends, limit } : null;
+  }
+  function openTakeNow(anchor, nextId) {
+    const o = takeNowOptions();
+    if (!o) { snackbar('Зал сейчас занят'); return; }
+    const next = nextId && state.events.find(e => e.id === nextId);
+    const items = o.ends.map(end => ({ value: end, label: `Занять до ${end === 1440 ? '24:00' : fmtT(end)}`, hint: fmtDur(end - nowMin()) }));
+    if (next) items.push({ value: 'next', label: `Далее: ${next.title}`, hint: fmtT(next.start) });
+    openMenu(anchor, items, v => (v === 'next' ? openDetails(next.id, anchor) : takeNow(o.start, v)), { className: 'menu-now' });
+  }
+  async function takeNow(start, end) {
+    const self = me();
+    const ev = {
+      id: uid(), title: `Бронь — ${self?.name || state.me?.name || 'без темы'}`, date: ymd(new Date()), start, end,
+      description: '', links: [], participants: self ? [self] : [], author: self, team: '', color: DEFAULT_COLOR,
+      createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    try {
+      const { event } = await putEvent(ev);
+      haptic('light');
+      render();
+      snackbar(`Зал ваш до ${end === 1440 ? '24:00' : fmtT(end)}`, 'Изменить', () => openEditor(state.events.find(e => e.id === event.id) || event));
+    } catch (e) {
+      if (e.status === 409 && e.data.conflict) { upsertLocal(normalizeEvent(e.data.conflict)); render(); snackbar('Зал только что заняли'); }
+      else snackbar(e.message);
+    }
+  }
+
+  // «Повторить бронь»: та же встреча — тема, участники, ссылки, время — в тот же день недели через неделю (или позже,
+  // если та дата уже прошла); дату и время можно поменять в редакторе
+  function duplicate(ev) {
+    // через неделю, а если это время занято (например, той же серией) — ближайшая свободная неделя, до полугода
+    let d = addDays(parseYmd(ev.date), 7);
+    while (started(ymd(d), ev.start)) d = addDays(d, 7);
+    const first = d;
+    for (let i = 0; i < 26 && findConflict({ id: null, date: ymd(d), start: ev.start, end: ev.end }); i++) d = addDays(d, 7);
+    if (findConflict({ id: null, date: ymd(d), start: ev.start, end: ev.end })) d = first;
+    const strip = p => ({ id: p.id, name: p.name, email: p.email });
+    openEditor({
+      title: ev.title, date: ymd(d), start: ev.start, end: ev.end, description: ev.description, links: ev.links,
+      participants: ev.participants.map(strip), author: ev.author && strip(ev.author), team: ev.team, color: ev.color,
+    });
+  }
+
+  // ============ «Найти время» ============
+  // Свободные окна зала на две недели вперёд (будни, 9:00–19:00), куда помещается встреча нужной длины.
+  // Нажатие на окно — новая бронь с его начала; onPick — вместо новой брони вернуть время (из редактора).
+  const FIND_DURS = [30, 60, 90, 120];
+  function openFinder({ dur = 60, onPick, excludeId } = {}) {
+    const mobile = isMobile();
+    const el = document.createElement('div');
+    el.className = (mobile ? 'sheet' : 'name-card') + ' finder';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-labelledby', 'fdT');
+    const durs = [...new Set([...FIND_DURS, dur])].sort((a, b) => a - b); // из редактора — и длительность этой брони
+    const draw = () => {
+      const days = [];
+      for (let d = today(); days.length < 10; d = addDays(d, 1)) if (wdi(d) < 5) days.push(d);
+      el.innerHTML = `
+        <div class="fd-h"><h2 id="fdT">Найти время</h2>
+          <button type="button" class="icon-btn" data-act="close" aria-label="Закрыть" title="Закрыть">${icon('close', 20)}</button></div>
+        <div class="fd-durs" role="group" aria-label="Длительность встречи">${durs.map(m =>
+          `<button type="button" class="f-chip${m === dur ? ' on' : ''}" data-dur="${m}" aria-pressed="${m === dur}">${fmtDur(m)}</button>`).join('')}</div>
+        <div class="fd-list">${days.map(d => {
+          const gaps = freeGaps(ymd(d), dur, excludeId);
+          return `<div class="fd-day"><div class="fd-dl">${dayLabel(d)}</div><div class="fd-gaps">${gaps.length
+            ? gaps.map(([a, b]) => `<button type="button" class="fd-gap" data-date="${ymd(d)}" data-start="${a}">${fmtT(a)} – ${fmtT(b)}</button>`).join('')
+            : '<span class="pop-hint">Свободного окна нет</span>'}</div></div>`;
+        }).join('')}</div>
+        <div class="pop-hint fd-note">Будни, ${fmtT(WORK[0])}–${fmtT(WORK[1])}. Нажмите на окно — бронь начнётся с его начала.</div>`;
+    };
+    draw();
+    const L = pushLayer(el, { scrim: true });
+    if (!mobile) L.wrap.classList.add('center');
+    el.addEventListener('click', e => {
+      if (e.target.closest('[data-act=close]')) { closeLayer(L); return; }
+      const db = e.target.closest('[data-dur]');
+      if (db) { dur = Number(db.dataset.dur); haptic(); draw(); return; }
+      const g = e.target.closest('[data-start]');
+      if (!g) return;
+      const pick = { date: g.dataset.date, start: Number(g.dataset.start), end: Number(g.dataset.start) + dur };
+      closeLayer(L);
+      if (onPick) onPick(pick); else openEditor(pick);
+    });
+  }
+
   // ============ Карточка брони ============
   function openDetails(id, anchor) {
     const ev = state.events.find(x => x.id === id);
@@ -2032,6 +2170,9 @@
     // напомнить о чужой встрече, как участнику, — колокольчиком в шапке
     const canFollow = remote && rel === 'other' && !started(ev.date, ev.start);
     const following = canFollow && state.follows.includes(ev.id);
+    // идущая встреча: владелец может освободить зал раньше или продлить на 15 минут, если дальше свободно
+    const live = own && ev.date === ymd(new Date()) && ev.start <= nowMin() && nowMin() < ev.end;
+    const blockedAfter = live && (ev.end >= 1440 ? ev : state.events.find(x => x.id !== ev.id && x.date === ev.date && x.start < ev.end + 15 && x.end > ev.end));
     // кто и когда забронировал; имя — если бронировал не автор
     const byOther = ev.createdBy && ev.createdBy.name && (!ev.author || ev.author.name !== ev.createdBy.name);
     const byLine = [byOther && `Забронировал(а): ${esc(ev.createdBy.name)}`, ev.createdAt && `${byOther ? '' : 'Забронировано '}${fmtStamp(ev.createdAt)}`]
@@ -2044,6 +2185,7 @@
       <div class="pop-actions">
         ${canFollow ? `<button type="button" class="icon-btn bell-btn${following ? ' on' : ''}" data-act="${following ? 'unfollow' : 'follow'}" aria-pressed="${following}"
           aria-label="${following ? 'Не напоминать' : 'Напомнить о встрече'}" title="${following ? 'Не напоминать' : 'Напомнить о встрече'}">${icon(following ? 'bell_on' : 'bell_none', 20)}</button>` : ''}
+        ${ev.hidden ? '' : `<button type="button" class="icon-btn" data-act="dup" aria-label="Повторить бронь" title="Повторить бронь">${icon('copy', 20)}</button>`}
         ${remote ? `<button type="button" class="icon-btn" data-act="share" aria-label="Поделиться ссылкой" title="Поделиться ссылкой">${icon('share', 20)}</button>` : ''}
         ${own ? `<button type="button" class="icon-btn" data-act="edit" aria-label="Изменить" title="Изменить">${icon('edit', 20)}</button>
         <button type="button" class="icon-btn" data-act="delete" aria-label="Отменить бронь" title="Отменить бронь">${icon('delete', 20)}</button>` : ''}
@@ -2052,12 +2194,18 @@
       <div class="pop-row"><span class="sq" style="--ev:${colorOf(ev.color)}"></span><div class="pop-main">
         <h2>${esc(ev.title) || '(Без названия)'}</h2>
         <div class="sub">${fmtDateLong(d)} · ${fmtT(ev.start)} – ${fmtT(ev.end)}</div>
+        ${ev.series ? `<div class="sub pop-rep">${icon('repeat', 16)}${repeatText(ev.series)}</div>` : ''}
         ${remote ? `<span class="rel-badge rel-${rel}">${relMark(rel, 14)}${REL[rel].label}</span>` : ''}</div></div>
       ${requests.map(r => `<div class="req">
         <div class="req-h">${icon('warn', 18)}<span><b>${esc(r.byName)}</b> просит отменить бронь</span></div>
         <div class="req-r">${esc(r.reason)}</div>
         <div class="req-a"><button type="button" class="btn-text" data-keep="${r.id}">Оставить</button>
           <button type="button" class="btn-filled danger" data-approve="${r.id}">Отменить бронь</button></div></div>`).join('')}
+      ${live ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main"><div class="live-acts">
+        <button type="button" class="btn-outline ask-btn" data-act="end">${icon('check', 18)}Закончили</button>
+        <button type="button" class="btn-outline ask-btn" data-act="extend"${blockedAfter ? ' disabled' : ''}>${icon('more_time', 18)}Продлить на 15 мин</button></div>
+        <div class="pop-hint">${blockedAfter ? (ev.end >= 1440 ? 'Продлить дальше полуночи нельзя' : `Продлить нельзя: с ${fmtT(blockedAfter.start)} зал занят`)
+          : '«Закончили» освободит зал сейчас — его смогут занять другие'}</div></div></div>` : ''}
       ${remote && !past && rel !== 'mine' && rel !== 'other' ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
         <div class="pp-k">${rel === 'invited' ? 'Вас позвали на встречу — вы придёте?' : 'Ваш ответ'}</div>
         <div class="rsvp" role="group" aria-label="Ответ на приглашение">
@@ -2100,7 +2248,23 @@
       else if (a === 'edit') { closeLayer(L); openEditor(ev); }
       else if (a === 'delete') { closeLayer(L); cancelEvent(ev); }
       else if (a === 'ask') { closeLayer(L); askCancel(ev); }
+      else if (a === 'dup') { closeLayer(L); duplicate(ev); }
       else if (a === 'share') shareEvent(ev);
+      else if (a === 'end' || a === 'extend') {
+        const b = e.target.closest('[data-act]');
+        haptic();
+        setBusy(b, true);
+        try {
+          const r = await api('POST', `api/events/${encodeURIComponent(ev.id)}/${a}`);
+          const end = fmtT(r.event.end);
+          if (a === 'end') { upsertLocal(normalizeEvent(r.event)); closeLayer(L); render(); snackbar(`Зал свободен с ${end}`); }
+          else { reopen(r.event); snackbar(`Продлили до ${end}`); }
+        } catch (err) {
+          setBusy(b, false);
+          if (err.data?.conflict) { upsertLocal(normalizeEvent(err.data.conflict)); reopen(ev); }
+          snackbar(err.message);
+        }
+      }
       else if (a === 'follow' || a === 'unfollow') {
         const b = e.target.closest('[data-act]');
         haptic();
@@ -2171,22 +2335,26 @@
   // Отмена брони — с вводом темы, чтобы не отменить по ошибке. request — отмена по чужой просьбе,
   // onDone — что закрыть после отмены (например, редактор).
   function cancelEvent(ev, request, onDone) {
+    // у серии — отменить только эту встречу или эту и следующие
+    const rest = ev.series && !request ? state.events.filter(e => e.series?.id === ev.series.id && e.date > ev.date).length : 0;
     confirmDialog({
       title: 'Отменить бронь?',
       html: `<b>${esc(ev.title)}</b>, ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}.
         ${request ? `<br>Просит <b>${esc(request.byName)}</b>: ${esc(request.reason)}` : ''}
         <br>Участники получат уведомление в Telegram.`,
+      ...(rest ? { choice: [{ value: 'one', label: 'Только эту встречу' }, { value: 'following', label: `Эту и следующие (ещё ${rest})` }] } : {}),
       match: ev.title, matchLabel: 'Чтобы подтвердить, введите тему встречи',
       ...(request ? {} : { reason: '', reasonLabel: 'Причина (необязательно)', reasonHint: 'Например, встречу перенесли в онлайн' }),
       ok: 'Отменить бронь', cancel: 'Не отменять', danger: true,
-      async onSubmit({ confirm, reason }) {
+      async onSubmit({ confirm, reason, choice }) {
+        let n = 1;
         if (request) {
           await api('POST', `api/cancel-requests/${request.id}`, { approve: true, confirm });
           state.events = state.events.filter(e => e.id !== ev.id);
-        } else await removeEvent(ev.id, { confirm, reason });
+        } else n = await removeEvent(ev.id, { confirm, reason, scope: choice === 'following' ? 'following' : undefined });
         if (onDone) onDone();
         render();
-        snackbar('Бронь отменена');
+        snackbar(n > 1 ? `Отменено ${n} ${plural(n, 'встреча', 'встречи', 'встреч')}` : 'Бронь отменена');
       },
     });
   }
@@ -2209,7 +2377,7 @@
   }
 
   // Диалог подтверждения по центру экрана. match — что нужно ввести, чтобы кнопка стала активной;
-  // reason — поле для причины. Ошибку из onSubmit показывает в самом диалоге.
+  // reason — поле для причины; choice — варианты [{ value, label }], выбран первый. Ошибку из onSubmit показывает в самом диалоге.
   function confirmDialog(o) {
     const el = document.createElement('div');
     el.className = 'name-card confirm-card';
@@ -2218,6 +2386,8 @@
     el.innerHTML = `
       <h2 id="cdT">${esc(o.title)}</h2>
       <p class="sub">${o.html || ''}</p>
+      ${o.choice ? `<div class="cd-choice" role="radiogroup">${o.choice.map((c, i) =>
+        `<label class="cd-opt"><input type="radio" name="cdChoice" value="${esc(c.value)}"${i ? '' : ' checked'}><span>${esc(c.label)}</span></label>`).join('')}</div>` : ''}
       ${o.match != null ? `<label class="f-label" for="cdMatch">${esc(o.matchLabel)}</label>
         <input id="cdMatch" class="f-input" placeholder="${esc(o.match)}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200">` : ''}
       ${o.reason !== undefined ? `<label class="f-label" for="cdReason">${esc(o.reasonLabel)}</label>
@@ -2239,7 +2409,10 @@
       busy = true;
       setBusy(btn, true);
       try {
-        await o.onSubmit({ confirm: m ? m.value.trim() : undefined, reason: r ? r.value.trim() : undefined });
+        await o.onSubmit({
+          confirm: m ? m.value.trim() : undefined, reason: r ? r.value.trim() : undefined,
+          choice: $('[name=cdChoice]:checked', el)?.value,
+        });
         closeLayer(L);
       } catch (e) { err.textContent = e.message; err.hidden = false; busy = false; setBusy(btn, false); sync(); }
     }
@@ -2253,7 +2426,7 @@
       if (e.key === 'Enter' && (e.target === m || e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
     });
     sync();
-    setTimeout(() => (m || r || btn).focus(), 60);
+    setTimeout(() => (m || r || $('[name=cdChoice]:checked', el) || btn).focus(), 60);
     return L;
   }
 
@@ -2347,6 +2520,7 @@
       author: src.author ? { ...src.author } : (isNew && self ? self : null),
       team: src.team || '',
       color: src.color || DEFAULT_COLOR,
+      rule: '', until: '', // повтор — только у новой брони
     };
 
     const el = document.createElement('div');
@@ -2370,6 +2544,11 @@
             <input class="f-chip f-time" data-pick="end" aria-label="Окончание" autocomplete="off" inputmode="numeric">
             <span class="f-dur"></span>
           </div></div></div>
+        ${isNew ? `<div class="f-row">${icon('repeat')}<div class="f-field">
+          <div class="f-when"><button type="button" class="f-chip f-rule" data-pick="rule" aria-label="Повтор"></button>
+            <span class="f-until-w" hidden><span>до</span><button type="button" class="f-chip f-until" data-pick="until" aria-label="Повторять до"></button></span></div>
+          <div class="f-hint f-rep-note" hidden></div></div></div>`
+          : src.series ? `<div class="f-row">${icon('repeat')}<div class="f-field"><div class="f-static">${repeatText(src.series)}</div></div></div>` : ''}
         <div class="f-error" role="alert" hidden></div>
         <div class="f-row">${icon('person')}<div class="f-field">
           <label class="f-label" for="fAuthor">Автор</label>
@@ -2431,6 +2610,7 @@
       errEl._slot = slot;
       errEl.innerHTML = `${icon('warn', 18)}<div>Зал уже занят: ${c.hidden ? '' : `<b>${esc(c.title) || '(Без названия)'}</b>, `}${fmtT(c.start)} – ${fmtT(c.end)}${c.hidden && c.author ? ` (${esc(personLabel(c.author))})` : ''}.
         ${slot ? `<button type="button" class="btn-link" data-act="use-slot">Ближайшее свободное время: ${fmtT(slot.start)} – ${fmtT(slot.end)}</button>` : 'В этот день подходящего свободного окна нет.'}
+        <button type="button" class="btn-link" data-act="find-slot">Найти время в другие дни</button>
         ${w ? `<div class="f-watch">${icon('bell', 16)}Сообщим, когда ${fmtT(w.start)} – ${fmtT(w.end)} освободится</div>`
           : canWatch ? `<button type="button" class="btn-link" data-act="watch-slot">Сообщить, если это время освободится</button>` : ''}</div>`;
       errEl.hidden = false;
@@ -2449,6 +2629,43 @@
       durEl.textContent = fmtDur(f.end - f.start);
       checkConflict();
       syncGhost();
+      syncRepeat();
+    }
+
+    // --- повтор ---
+    const ruleBtn = q('[data-pick=rule]'), untilBtn = q('[data-pick=until]'), repNote = q('.f-rep-note');
+    // что получится: сколько встреч, какие даты заняты (их пропустим) — или почему так нельзя
+    function repeatPlan() {
+      if (!f.rule) return null;
+      if (f.rule === 'weekdays' && wdi(parseYmd(f.date)) > 4) return { error: 'По будням — начните с буднего дня' };
+      if ((parseYmd(f.until) - parseYmd(f.date)) / 864e5 > SERIES_DAYS) return { error: 'Повторять можно не дольше полугода' };
+      const dates = seriesDates(f.date, f.rule, f.until);
+      if (dates.length < 2) return { error: 'Выходит одна встреча — выберите дату окончания позже' };
+      return { dates, busy: dates.filter(date => findConflict({ id: null, date, start: f.start, end: f.end })) };
+    }
+    function syncRepeat() {
+      if (!ruleBtn) return;
+      ruleBtn.textContent = f.rule ? RULES[f.rule] : 'Не повторять';
+      untilBtn.parentElement.hidden = !f.rule;
+      const p = repeatPlan();
+      repNote.hidden = !p;
+      if (!p) return;
+      untilBtn.textContent = shortDate(f.until);
+      repNote.classList.toggle('err', !!p.error);
+      repNote.textContent = p.error || `${p.dates.length} ${plural(p.dates.length, 'встреча', 'встречи', 'встреч')}`
+        + (p.busy.length ? `. Заняты — пропустим: ${p.busy.map(shortDate).join(', ')}` : '')
+        + (p.dates.length >= SERIES_MAX ? `. Больше ${SERIES_MAX} встреч сразу не бронируем` : '');
+    }
+    if (ruleBtn) {
+      ruleBtn.addEventListener('click', () => {
+        const items = [{ value: '', label: 'Не повторять' }, ...Object.entries(RULES).map(([value, label]) => ({ value, label }))];
+        openMenu(ruleBtn, items, v => {
+          f.rule = v;
+          if (v && (!f.until || f.until <= f.date)) f.until = ymd(addDays(parseYmd(f.date), RULE_DAYS[v]));
+          syncRepeat();
+        }, { selected: f.rule });
+      });
+      untilBtn.addEventListener('click', () => openDatePicker(untilBtn, parseYmd(f.until), d => { f.until = ymd(d); syncRepeat(); }));
     }
     function setTime(which, v) {
       if (which === 'start') {
@@ -2633,6 +2850,8 @@
         return;
       }
       if (checkConflict()) return;
+      const plan = repeatPlan();
+      if (plan?.error) { showErr(plan.error); return; }
       const links = [];
       for (const raw of f.links) {
         const u = normUrl(raw);
@@ -2646,23 +2865,47 @@
         author: f.author, team: f.team,
         createdAt: src.createdAt || Date.now(), updatedAt: Date.now(),
       };
+      // встреча серии в тот же день: изменить только её или эту и следующие
+      const rest = src.series && f.date === src.date
+        ? state.events.filter(e => e.series?.id === src.series.id && e.date > src.date).length : 0;
+      if (rest) {
+        confirmDialog({
+          title: 'Изменить повторяющуюся встречу',
+          html: `<b>${esc(src.title)}</b> — ${repeatText(src.series).toLowerCase()}.`,
+          choice: [{ value: 'one', label: 'Только эту встречу' }, { value: 'following', label: `Эту и следующие (ещё ${rest})` }],
+          ok: 'Сохранить',
+          onSubmit: async ({ choice }) => { commit(ev, choice === 'following' ? { scope: 'following' } : undefined); },
+        });
+        return;
+      }
+      commit(ev, f.rule ? { repeat: { rule: f.rule, until: f.until } } : undefined);
+    }
+    async function commit(ev, extra) {
       const saveBtns = $$('[data-act=save]', el);
       saving = true;
       saveBtns.forEach(b => setBusy(b, true));
+      let r;
       try {
-        await putEvent(ev);
+        r = await putEvent(ev, extra);
       } catch (e) {
         saving = false;
         saveBtns.forEach(b => setBusy(b, false));
-        // кто-то занял это время раньше — показываем ту бронь и ближайшее свободное окно
-        if (e.status === 409 && e.data.conflict) { upsertLocal(normalizeEvent(e.data.conflict)); renderSidebar(); checkConflict(); }
-        else showErr(e.message);
+        // кто-то занял это время раньше — показываем ту бронь и ближайшее свободное окно;
+        // у серии время может быть занято в другие дни — их перечисляет сервер
+        if (e.status === 409 && e.data.conflict) {
+          upsertLocal(normalizeEvent(e.data.conflict));
+          renderSidebar();
+          if (!checkConflict()) showErr(e.message);
+        } else showErr(e.message);
         return;
       }
       closeLayer(L);
-      setCursor(parseYmd(ev.date));
+      setCursor(parseYmd(r.event.date));
       render();
-      snackbar(isNew ? `Зал забронирован: ${fmtDateLong(parseYmd(ev.date))}, ${fmtT(ev.start)} – ${fmtT(ev.end)}` : 'Изменения сохранены');
+      const n = r.events.length, skip = r.skipped.length ? `. Заняты — пропустили: ${r.skipped.map(shortDate).join(', ')}` : '';
+      snackbar(extra?.repeat ? `Забронировано ${n} ${plural(n, 'встреча', 'встречи', 'встреч')} — ${repeatText({ rule: f.rule, until: f.until }).toLowerCase()}${skip}`
+        : isNew ? `Зал забронирован: ${fmtDateLong(parseYmd(ev.date))}, ${fmtT(ev.start)} – ${fmtT(ev.end)}`
+          : n > 1 ? `Изменено ${n} ${plural(n, 'встреча', 'встречи', 'встреч')}` : 'Изменения сохранены');
     }
 
     el.addEventListener('click', e => {
@@ -2671,6 +2914,10 @@
       if (act === 'save') { save(); return; }
       if (act === 'delete') { const ev = state.events.find(x => x.id === f.id); if (ev) cancelEvent(ev, null, () => closeLayer(L)); return; }
       if (act === 'use-slot' && errEl._slot) { f.start = errEl._slot.start; f.end = errEl._slot.end; syncWhen(); return; }
+      if (act === 'find-slot') {
+        openFinder({ dur: f.end - f.start, excludeId: f.id, onPick: s => { Object.assign(f, s); syncWhen(); } });
+        return;
+      }
       if (act === 'watch-slot') {
         const b = e.target.closest('[data-act]');
         setBusy(b, true);
@@ -2846,13 +3093,18 @@
   $('#tbMine').addEventListener('click', () => { haptic(); openMine(); });
   $('#tbNotif').addEventListener('click', () => { haptic(); openNotifications(); });
   $('#tbMenu').addEventListener('click', () => { haptic(); openUserMenu(); });
-  // плашка статуса зала: текущая или следующая бронь, а если день свободен — новая бронь
+  // плашка статуса зала: занят — текущая бронь, свободен — «Занять сейчас» и следующая бронь
   $('#roomPill').addEventListener('click', e => {
-    const id = e.currentTarget.dataset.id;
-    if (id) openDetails(id, e.currentTarget); else openCreate();
+    const pill = e.currentTarget, id = pill.dataset.id, now = takeNowOptions();
+    haptic();
+    if (!now) { if (id) openDetails(id, pill); else openCreate(); return; }
+    openTakeNow(pill, id);
   });
 
   $('#sidebar').addEventListener('click', e => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'take-now') { openTakeNow(e.target.closest('[data-act]')); return; }
+    if (act === 'find') { openFinder(); return; }
     const nav = e.target.closest('[data-mnav]');
     if (nav) {
       state.miniMonth = new Date(state.miniMonth.getFullYear(), state.miniMonth.getMonth() + Number(nav.dataset.mnav), 1);
@@ -2877,7 +3129,7 @@
     const actions = {
       KeyT: goToday, KeyD: () => setView('day'), KeyW: () => setView('week'), KeyM: () => setView('month'),
       KeyA: () => setView('schedule'), KeyJ: () => navigate(1), KeyN: () => navigate(1),
-      KeyK: () => navigate(-1), KeyP: () => navigate(-1), KeyC: openCreate,
+      KeyK: () => navigate(-1), KeyP: () => navigate(-1), KeyC: openCreate, KeyF: () => openFinder(),
     };
     const fn = actions[e.code];
     if (fn) { e.preventDefault(); fn(); }
