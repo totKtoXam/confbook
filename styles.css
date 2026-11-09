@@ -1088,6 +1088,17 @@ label.menu-item { cursor: pointer; }
 .req-note .btn-link { padding: 0; color: var(--primary); font-weight: 700; }
 .f-watch { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 700; }
 .ask-btn { gap: 8px; color: var(--text2); }
+.ask-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.req.move {
+  background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--primary) 20%, var(--line));
+}
+.req.move .req-h .ic { color: var(--primary); }
+.req-slot b { color: var(--text); font-weight: 600; }
+.cd-when { display: flex; gap: 8px; margin-bottom: 6px; }
+.cd-when .f-input { flex: 1; min-width: 0; }
+.cd-hint { margin: 0 0 14px; font-size: 13px; line-height: 1.4; color: var(--text3); }
+.cd-hint.bad { color: var(--busy); }
 .ask-btn .ic { color: var(--text3); }
 
 .btn-filled.danger { background: var(--err); color: var(--surface); }

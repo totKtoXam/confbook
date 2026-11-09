@@ -47,6 +47,7 @@
     edit: '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
     delete: '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
     lock: '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>',
+    update: '<path d="M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1-2.73 2.71-2.73 7.08 0 9.79s7.15 2.71 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58s9.14-3.47 12.65 0L21 3v7.12zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8h1.5z"/>',
     event_busy: '<path d="M9.31 17l2.44-2.44L14.19 17l1.06-1.06-2.44-2.44 2.44-2.44L14.19 10l-2.44 2.44L9.31 10l-1.06 1.06 2.44 2.44-2.44 2.44L9.31 17zM19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z"/>',
     time: '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>',
     notes: '<path d="M3 18h12v-2H3v2zM3 6v2h18V6H3zm0 7h18v-2H3v2z"/>',
@@ -1206,12 +1207,11 @@
         <div class="req-a"><button type="button" class="btn-outline" data-rsvp="declined" data-id="${esc(a.e.id)}">${icon('close', 18)}Не приду</button>
           <button type="button" class="btn-filled" data-rsvp="accepted" data-id="${esc(a.e.id)}">${icon('check', 18)}Приду</button></div></div>`;
       }
-      return `<div class="nt-ask warn">
-        <div class="req-h">${icon('warn', 18)}<span><b>${esc(a.r.byName)}</b> просит отменить бронь</span></div>${ev}
-        <div class="req-r">${esc(a.r.reason)}</div>
+      return `<div class="nt-ask${a.r.kind === 'move' ? '' : ' warn'}">
+        <div class="req-h">${reqHead(a.r)}</div>${ev}
+        ${reqSlot(a.r)}<div class="req-r">${esc(a.r.reason)}</div>
         ${a.r.at ? `<div class="nt-at">Попросили ${fmtAgo(a.r.at)}</div>` : ''}
-        <div class="req-a"><button type="button" class="btn-text" data-keep="${a.r.id}">Оставить</button>
-          <button type="button" class="btn-filled danger" data-approve="${a.r.id}" data-id="${esc(a.e.id)}">Отменить бронь</button></div></div>`;
+        <div class="req-a">${reqButtons(a.r, a.e.id)}</div></div>`;
     };
     const itemHTML = n => `<button type="button" class="nt-item${fresh.has(n.id) ? ' unread' : ''}" data-n="${n.id}">
       <span class="nt-ic k-${esc(n.kind)}">${icon(NOTIF_IC[n.kind] || 'bell', 20)}</span>
@@ -1228,7 +1228,7 @@
       shown = tab;
       const body = $('.nt-body', el);
       if (tab === 'asks') body.innerHTML = asks.length ? asks.map(askHTML).join('')
-        : '<div class="mine-empty">Ничего не ждёт вашего ответа. Здесь появятся приглашения на встречи и просьбы отменить ваши брони.</div>';
+        : '<div class="mine-empty">Ничего не ждёт вашего ответа. Здесь появятся приглашения на встречи и просьбы отменить или перенести ваши брони.</div>';
       else if (tab === 'feed') body.innerHTML = (notif.items.length ? notif.items.map(itemHTML).join('')
         : '<div class="mine-empty">Здесь будет всё, что присылает бот: приглашения, переносы, отмены и ответы на ваши просьбы.</div>')
         + (notif.more ? '<button type="button" class="btn-text nt-more" data-more>Показать ещё</button>' : '');
@@ -1295,6 +1295,14 @@
         const ev = state.events.find(x => x.id === approve.dataset.id);
         const r = ev && (ev.requests || []).find(x => String(x.id) === approve.dataset.approve);
         if (r) cancelEvent(ev, r, refresh);
+        return;
+      }
+      const mv = e.target.closest('[data-move], [data-pick]');
+      if (mv) {
+        const ev = state.events.find(x => x.id === mv.dataset.id);
+        const r = ev && (ev.requests || []).find(x => String(x.id) === (mv.dataset.move || mv.dataset.pick));
+        if (!r) return;
+        if (mv.dataset.move) { if (await acceptMove(r, mv)) refresh(); } else { closeLayer(L); pickMoveTime(ev, r); }
         return;
       }
       const more = e.target.closest('[data-more]');
@@ -2225,11 +2233,10 @@
         <div class="sub">${fmtDateLong(d)} · ${fmtT(ev.start)} – ${fmtT(ev.end)}</div>
         ${ev.series ? `<div class="sub pop-rep">${icon('repeat', 16)}${repeatText(ev.series)}</div>` : ''}
         ${remote ? `<span class="rel-badge rel-${rel}">${relMark(rel, 14)}${REL[rel].label}</span>` : ''}</div></div>
-      ${requests.map(r => `<div class="req">
-        <div class="req-h">${icon('warn', 18)}<span><b>${esc(r.byName)}</b> просит отменить бронь</span></div>
-        <div class="req-r">${esc(r.reason)}</div>
-        <div class="req-a"><button type="button" class="btn-text" data-keep="${r.id}">Оставить</button>
-          <button type="button" class="btn-filled danger" data-approve="${r.id}">Отменить бронь</button></div></div>`).join('')}
+      ${requests.map(r => `<div class="req${r.kind === 'move' ? ' move' : ''}">
+        <div class="req-h">${reqHead(r)}</div>
+        ${reqSlot(r)}<div class="req-r">${esc(r.reason)}</div>
+        <div class="req-a">${reqButtons(r)}</div></div>`).join('')}
       ${live ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main"><div class="live-acts">
         ${ev.ended ? '' : `<button type="button" class="btn-outline ask-btn" data-act="end">${icon('check', 18)}Закончили</button>`}
         <button type="button" class="btn-outline ask-btn" data-act="extend" data-min="15"${b15 ? ' disabled' : ''} aria-label="Продлить на 15 минут">+15 мин</button>
@@ -2260,8 +2267,11 @@
             <button type="button" class="btn-link" data-act="unwatch">Не ждать</button></span></div>`
         : `<button type="button" class="btn-outline ask-btn" data-act="watch">${icon('bell', 18)}Сообщить, если освободится</button>`}</div></div>` : ''}
       ${canAsk ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
-        ? `<div class="req-note">${icon('time', 18)}<span>Вы попросили отменить бронь — ждём решения автора.</span></div>`
-        : `<button type="button" class="btn-outline ask-btn" data-act="ask">${icon('event_busy', 18)}Попросить отменить</button>`}</div></div>` : ''}`;
+        ? `<div class="req-note">${icon('time', 18)}<span>${asked.kind === 'move' ? `Вы попросили перенести бронь${asked.date
+          ? ` на ${fmtDateLong(parseYmd(asked.date)).toLowerCase()}, ${fmtT(asked.start)} – ${fmtT(asked.end)}` : ''}` : 'Вы попросили отменить бронь'} — ждём решения автора.</span></div>`
+        : `<div class="pp-k">Попросить автора</div><div class="ask-acts">
+          <button type="button" class="btn-outline ask-btn" data-act="ask-move" aria-label="Попросить перенести">${icon('update', 18)}Перенести</button>
+          <button type="button" class="btn-outline ask-btn" data-act="ask" aria-label="Попросить отменить">${icon('event_busy', 18)}Отменить</button></div>`}</div></div>` : ''}`;
     const L = pushLayer(el, { scrim: mobile });
     if (!mobile) placeBeside(el, anchor.getBoundingClientRect());
     // после ответа или решения карточка открывается заново уже с новыми данными
@@ -2277,6 +2287,7 @@
       else if (a === 'edit') { closeLayer(L); openEditor(ev); }
       else if (a === 'delete') { closeLayer(L); cancelEvent(ev); }
       else if (a === 'ask') { closeLayer(L); askCancel(ev); }
+      else if (a === 'ask-move') { closeLayer(L); askMove(ev); }
       else if (a === 'dup') { closeLayer(L); duplicate(ev); }
       else if (a === 'share') shareEvent(ev);
       else if (a === 'end' || a === 'extend') {
@@ -2338,6 +2349,12 @@
         closeLayer(L);
         cancelEvent(ev, r);
       }
+      const mv = e.target.closest('[data-move], [data-pick]');
+      if (mv) {
+        const r = requests.find(x => String(x.id) === (mv.dataset.move || mv.dataset.pick));
+        if (mv.dataset.pick) { closeLayer(L); pickMoveTime(ev, r); }
+        else if (await acceptMove(r, mv)) closeLayer(L);
+      }
     });
   }
 
@@ -2388,6 +2405,90 @@
     });
   }
 
+  // Просьба отменить или перенести бронь — у владельца, в карточке и в уведомлениях
+  const reqHead = r => (r.kind === 'move'
+    ? `${icon('update', 18)}<span><b>${esc(r.byName)}</b> просит перенести бронь</span>`
+    : `${icon('warn', 18)}<span><b>${esc(r.byName)}</b> просит отменить бронь</span>`);
+  const slotLong = r => `${fmtDateLong(parseYmd(r.date)).toLowerCase()}, ${fmtT(r.start)} – ${fmtT(r.end)}`;
+  const reqSlot = r => (r.kind === 'move' && r.date ? `<div class="req-r req-slot">Предлагает: <b>${slotLong(r)}</b></div>` : '');
+  // id брони — в уведомлениях, где кнопки не внутри карточки
+  function reqButtons(r, id) {
+    const at = id ? ` data-id="${esc(id)}"` : '';
+    const keep = `<button type="button" class="btn-text" data-keep="${r.id}">Оставить</button>`;
+    if (r.kind !== 'move') return `${keep}<button type="button" class="btn-filled danger" data-approve="${r.id}"${at}>Отменить бронь</button>`;
+    return `${keep}<button type="button" class="${r.date ? 'btn-text' : 'btn-filled'}" data-pick="${r.id}"${at}>${r.date ? 'Другое время' : 'Выбрать время'}</button>` +
+      (r.date ? `<button type="button" class="btn-filled" data-move="${r.id}"${at}>Перенести</button>` : '');
+  }
+  // «Перенести» — на предложенное время, сразу; просивший узнает в Telegram
+  async function acceptMove(r, btn) {
+    haptic();
+    setBusy(btn, true);
+    try {
+      const res = await api('POST', `api/cancel-requests/${r.id}`, { approve: true });
+      upsertLocal(normalizeEvent(res.event));
+      render();
+      snackbar(`Перенесли на ${slotLong(r)} — ${r.byName} узнает в Telegram`);
+      return true;
+    } catch (err) {
+      setBusy(btn, false);
+      if (err.data?.conflict) upsertLocal(normalizeEvent(err.data.conflict));
+      snackbar(err.message);
+      return false;
+    }
+  }
+  // «Выбрать время» — обычное изменение брони; после переноса просьба закроется сама
+  function pickMoveTime(ev, r) {
+    openEditor(r?.date && !findConflict({ id: ev.id, date: r.date, start: r.start, end: r.end })
+      ? { ...ev, date: r.date, start: r.start, end: r.end } : ev);
+  }
+
+  // Попросить автора перенести чужую бронь: причина и, если хочется, свободное время, на которое перенести
+  function askMove(ev) {
+    const dur = ev.end - ev.start;
+    let hint = null;
+    const slot = el => {
+      const d = $('#cdDate', el).value, t = $('#cdTime', el).value;
+      if (!d && !t) return null;
+      const [h, m] = t ? t.split(':').map(Number) : [NaN, NaN];
+      return { date: d, start: h * 60 + m, end: h * 60 + m + dur };
+    };
+    confirmDialog({
+      title: 'Попросить перенести бронь',
+      html: `<b>${esc(ev.title) || 'Бронь'}</b>, ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}.
+        <br>Автор брони получит просьбу в Telegram и решит, переносить ли её. Ответ придёт вам в бота.`,
+      extra: `<label class="f-label" for="cdDate">Предложить время — необязательно</label>
+        <div class="cd-when"><input id="cdDate" class="f-input" type="date" min="${ymd(new Date())}" aria-label="День">
+          <input id="cdTime" class="f-input" type="time" step="900" aria-label="Начало"></div>
+        <div class="cd-hint" id="cdHint">Встреча займёт столько же — ${fmtDur(dur)}. Можно не указывать: время выберет автор</div>`,
+      reason: '', reasonLabel: 'Причина', reasonHint: 'Например, на это время нужен зал для собеседования', reasonRequired: true,
+      ok: 'Отправить',
+      // время — оба поля или ни одного, свободное и ещё не прошедшее
+      invalid(el) {
+        hint ||= $('#cdHint', el);
+        const s = slot(el);
+        let msg = `Встреча займёт столько же — ${fmtDur(dur)}. Можно не указывать: время выберет автор`, bad = false;
+        if (s && (!s.date || Number.isNaN(s.start))) { msg = 'Укажите и день, и время — или оставьте оба поля пустыми'; bad = true; }
+        else if (s && s.end > 1440) { msg = 'Встреча не помещается до полуночи'; bad = true; }
+        else if (s && started(s.date, s.start)) { msg = 'Это время уже прошло'; bad = true; }
+        else if (s && s.date === ev.date && s.start === ev.start) { msg = 'Бронь и так в это время'; bad = true; }
+        else if (s) {
+          const c = findConflict({ id: ev.id, ...s });
+          msg = c ? `В это время зал занят: ${fmtT(c.start)} – ${fmtT(c.end)}` : `Будет ${slotLong(s)}`;
+          bad = !!c;
+        }
+        hint.textContent = msg;
+        hint.classList.toggle('bad', bad);
+        return bad;
+      },
+      async onSubmit({ reason, el }) {
+        const r = await api('POST', `api/events/${encodeURIComponent(ev.id)}/move-request`, { reason, ...slot(el) });
+        upsertLocal(normalizeEvent(r.event));
+        render();
+        snackbar(r.delivered ? 'Просьба отправлена автору' : 'Просьба сохранена — автор увидит её в карточке брони');
+      },
+    });
+  }
+
   // Чужую бронь нельзя отменить — можно попросить автора, указав причину
   function askCancel(ev) {
     confirmDialog({
@@ -2419,6 +2520,7 @@
         `<label class="cd-opt"><input type="radio" name="cdChoice" value="${esc(c.value)}"${i ? '' : ' checked'}><span>${esc(c.label)}</span></label>`).join('')}</div>` : ''}
       ${o.match != null ? `<label class="f-label" for="cdMatch">${esc(o.matchLabel)}</label>
         <input id="cdMatch" class="f-input" placeholder="${esc(o.match)}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200">` : ''}
+      ${o.extra || ''}
       ${o.reason !== undefined ? `<label class="f-label" for="cdReason">${esc(o.reasonLabel)}</label>
         <textarea id="cdReason" class="f-input f-reason" rows="3" maxlength="500" placeholder="${esc(o.reasonHint || '')}">${esc(o.reason)}</textarea>` : ''}
       <div class="auth-err" role="alert" hidden></div>
@@ -2430,7 +2532,10 @@
     L.wrap.classList.add('center');
     const m = $('#cdMatch', el), r = $('#cdReason', el), err = $('.auth-err', el), btn = $('[data-act=ok]', el);
     const norm = s => String(s).trim().replace(/\s+/g, ' ').replace(/^@/, '').toLowerCase();
-    const sync = () => { btn.disabled = !!(m && norm(m.value) !== norm(o.match)) || !!(o.reasonRequired && !r.value.trim()); };
+    const sync = () => {
+      const bad = !!o.invalid?.(el);
+      btn.disabled = bad || !!(m && norm(m.value) !== norm(o.match)) || !!(o.reasonRequired && !r.value.trim());
+    };
     let busy = false;
     async function submit() {
       sync();
@@ -2440,7 +2545,7 @@
       try {
         await o.onSubmit({
           confirm: m ? m.value.trim() : undefined, reason: r ? r.value.trim() : undefined,
-          choice: $('[name=cdChoice]:checked', el)?.value,
+          choice: $('[name=cdChoice]:checked', el)?.value, el,
         });
         closeLayer(L);
       } catch (e) { err.textContent = e.message; err.hidden = false; busy = false; setBusy(btn, false); sync(); }

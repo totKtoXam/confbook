@@ -121,6 +121,12 @@ create table if not exists cancel_requests (
   created_at    timestamptz not null default now()
 );
 create index if not exists cancel_requests_open on cancel_requests(booking_id) where status = 'pending';
+-- просьба перенести: kind = 'move', предложенное время (может не быть — тогда время выбирает автор);
+-- закрывается (approved), когда бронь переносят — кнопкой из просьбы или обычным изменением
+alter table cancel_requests add column if not exists kind text not null default 'cancel';
+alter table cancel_requests add column if not exists new_day date;
+alter table cancel_requests add column if not exists new_start int;
+alter table cancel_requests add column if not exists new_end int;
 
 -- настройки, которые меняет администратор: токен бота, группа для уведомлений
 create table if not exists settings (
@@ -317,7 +323,9 @@ const BOOKING_SELECT = `
          ), '[]') as participants,
          coalesce((
            select json_agg(json_build_object('id', r.id, 'by', r.requested_by, 'byName', ${userName('ru')},
-                                             'reason', r.reason, 'at', round(extract(epoch from r.created_at) * 1000)) order by r.id)
+                                             'reason', r.reason, 'at', round(extract(epoch from r.created_at) * 1000),
+                                             'kind', r.kind, 'date', to_char(r.new_day, 'YYYY-MM-DD'),
+                                             'start', r.new_start, 'end', r.new_end) order by r.id)
            from cancel_requests r join users ru on ru.id = r.requested_by
            where r.booking_id = b.id and r.status = 'pending'
          ), '[]') as requests
@@ -440,6 +448,15 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
     await c.query('update users set team_id = $2 where id = (select tg_user_id from people where id = $1)', [authorId, teamId]);
   }
 
+  // бронь перенесли — просьбы перенести её выполнены; was — прежнее время, его просившему могут предложить занять
+  const moveDone = moved
+    ? (await c.query(
+      `update cancel_requests r set status = 'approved', decided_by = $2, decided_at = now()
+       from users u where u.id = r.requested_by and r.booking_id = $1 and r.kind = 'move' and r.status = 'pending'
+       returning r.id, r.booking_id, r.requested_by, r.reason, ${userName('u')} as by_name`, [b.id, userId])).rows
+      .map(r => ({ ...toRequest(r), kind: 'move', was: { date: prev.date, start: prev.start_min, end: prev.end_min } }))
+    : [];
+
   // Кому писать в Telegram: новым участникам и новому автору — приглашение,
   // остальным, кого попросили ответить заново, — что встречу перенесли.
   const kinds = new Map();
@@ -464,7 +481,7 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
        where id = any($1) and tg_user_id is null and (email like '@%' or tg_id is not null) order by id`,
       [[...kinds.keys()]])).rows.map(r => ({ name: r.name, email: r.email, tgId: r.tg_id ? Number(r.tg_id) : null }))
     : [];
-  return { event: await getBooking(b.id, c), created: !prev, moved, notify, mention };
+  return { event: await getBooking(b.id, c), created: !prev, moved, notify, mention, moveDone };
 }
 
 // Отмена брони — запись остаётся с отметкой, кто, когда и почему отменил.
@@ -541,13 +558,15 @@ async function saveSeriesFrom(b, userId) {
     }
     if (conflicts.length) return { conflicts, conflict };
     let first = null;
+    const moveDone = [];
     for (const o of occ) {
       const r = await saveBookingTx(c, { ...b, id: o.id, date: o.date }, userId, { counters: !first });
       first ||= r;
+      moveDone.push(...r.moveDone);
     }
     const events = [];
     for (const o of occ) events.push(await getBooking(o.id, c));
-    return { events, moved: first.moved, notify: first.notify, mention: first.mention };
+    return { events, moved: first.moved, notify: first.notify, mention: first.mention, moveDone };
   });
 }
 
@@ -599,9 +618,18 @@ async function setBookingEnd(id, end, ended) {
   });
 }
 
-// ============ Просьбы об отмене ============
-// Один человек — одна открытая просьба на бронь. Возвращает { request } или { exists } / { gone }.
-async function createCancelRequest(bookingId, userId, reason) {
+// ============ Просьбы отменить и перенести ============
+const REQUEST_COLS = `r.id, r.booking_id, r.requested_by, r.reason, r.status, r.kind,
+  to_char(r.new_day, 'YYYY-MM-DD') as new_day, r.new_start, r.new_end`;
+const toRequest = r => ({
+  id: r.id, bookingId: r.booking_id, by: Number(r.requested_by), byName: r.by_name, reason: r.reason,
+  ...(r.status && { status: r.status }), ...(r.kind && { kind: r.kind }),
+  ...(r.new_day && { date: r.new_day, start: r.new_start, end: r.new_end }),
+});
+
+// Один человек — одна открытая просьба на бронь. kind: cancel | move; slot { date, start, end } — предложенное время
+// для переноса (необязательно). Возвращает { request } или { exists } / { gone } / { past } / { busy: бронь в это время }.
+async function createCancelRequest(bookingId, userId, reason, kind = 'cancel', slot = null) {
   return tx(async c => {
     const b = (await c.query(
       `select deleted_at, not ${NOT_ENDED} as past from bookings b where id = $1 for update`, [bookingId])).rows[0];
@@ -611,30 +639,48 @@ async function createCancelRequest(bookingId, userId, reason) {
       `select id from cancel_requests where booking_id = $1 and requested_by = $2 and status = 'pending'`,
       [bookingId, userId])).rows[0];
     if (open) return { exists: open.id };
+    if (slot) {
+      const clash = (await c.query(
+        `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null
+         order by start_min limit 1`, [bookingId, slot.date, slot.start, slot.end])).rows[0];
+      if (clash) return { busy: await getBooking(clash.id, c) };
+    }
     const r = (await c.query(
-      'insert into cancel_requests (booking_id, requested_by, reason) values ($1, $2, $3) returning id',
-      [bookingId, userId, reason])).rows[0];
-    return { request: { id: r.id, bookingId, by: userId, reason } };
+      `insert into cancel_requests (booking_id, requested_by, reason, kind, new_day, new_start, new_end)
+       values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+      [bookingId, userId, reason, kind, slot?.date ?? null, slot?.start ?? null, slot?.end ?? null])).rows[0];
+    return { request: { id: r.id, bookingId, by: userId, reason, kind, ...slot } };
   });
 }
 
 async function getCancelRequest(id) {
   const r = (await pool.query(
-    `select r.id, r.booking_id, r.requested_by, r.reason, r.status, ${userName('u')} as by_name
+    `select ${REQUEST_COLS}, ${userName('u')} as by_name
      from cancel_requests r join users u on u.id = r.requested_by where r.id = $1`, [id])).rows[0];
-  return r && { id: r.id, bookingId: r.booking_id, by: Number(r.requested_by), byName: r.by_name, reason: r.reason, status: r.status };
+  return r && toRequest(r);
 }
 
-// Решение по просьбе. approve — бронь отменяется с причиной из просьбы.
-// Возвращает { request, event, notify } или { stale: status }, если по просьбе уже решили.
+// Решение по просьбе. approve: просьба отменить — бронь отменяется с причиной из просьбы, просьба перенести —
+// бронь переносится на предложенное время. Возвращает { request, event, notify } (отмена), { request, event, saved }
+// (перенос, saved — как у saveBooking), { request, conflict } — предложенное время занято,
+// или { stale: status }, если по просьбе уже решили.
 async function decideCancelRequest(id, deciderId, approve) {
   return tx(async c => {
     const r = (await c.query(
-      `select r.id, r.booking_id, r.requested_by, r.reason, r.status, ${userName('u')} as by_name
+      `select ${REQUEST_COLS}, ${userName('u')} as by_name
        from cancel_requests r join users u on u.id = r.requested_by where r.id = $1 for update of r`, [id])).rows[0];
     if (!r) return null;
     if (r.status !== 'pending') return { stale: r.status };
-    const request = { id: r.id, bookingId: r.booking_id, by: Number(r.requested_by), byName: r.by_name, reason: r.reason };
+    const request = toRequest(r);
+    delete request.status;
+    if (approve && r.kind === 'move') {
+      const ev = await getBooking(r.booking_id, c);
+      if (!ev || ev.deleted) return { stale: 'void' };
+      // просьба закрывается вместе с остальными просьбами перенести — в saveBookingTx
+      const saved = await saveBookingTx(c, { ...ev, date: request.date, start: request.start, end: request.end }, deciderId);
+      if (saved.conflict) return { request, conflict: saved.conflict };
+      return { request, event: saved.event, saved };
+    }
     await c.query(
       'update cancel_requests set status = $2, decided_by = $3, decided_at = now() where id = $1',
       [id, approve ? 'approved' : 'rejected', deciderId]);

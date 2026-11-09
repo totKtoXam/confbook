@@ -566,9 +566,41 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
   });
 }
 
-function cancelRequestText(req, ev) {
-  return `🙏 Просят отменить бронь\n\n${eventLines(ev)}\n\nПросит: <b>${esc(req.byName)}</b>\nПричина: ${esc(req.reason)}`;
+const slotText = q => `${fmtDay(q.date)} · ${fmtMin(q.start)}–${fmtMin(q.end)}`;
+// Просьба отменить или перенести бронь (kind: cancel | move); у переноса может быть предложенное время
+function requestText(req, ev) {
+  const move = req.kind === 'move';
+  return `${move ? '🕑 Просят перенести бронь' : '🙏 Просят отменить бронь'}\n\n${eventLines(ev)}\n\nПросит: <b>${esc(req.byName)}</b>` +
+    (move && req.date ? `\nПредлагает: ${slotText(req)}` : '') + `\nПричина: ${esc(req.reason)}`;
 }
+// «Отменить бронь» или «Перенести на …» (если предложили время), «Оставить» и «Открыть в календаре»
+function requestKeyboard(req, ev) {
+  const yes = req.kind !== 'move' ? 'Отменить бронь'
+    : req.date && `Перенести на ${req.date === ev.date ? '' : fmtDate(req.date) + ', '}${fmtMin(req.start)}`;
+  return [[yes && { text: yes, data: `cr:${req.id}:a` }, { text: 'Оставить', data: `cr:${req.id}:r` }].filter(Boolean), openRow(ev)]
+    .filter(Boolean);
+}
+
+// Бронь перенесли — просьбы перенести её выполнены: просившим пишем новое время, а прежнее, если оно ещё впереди
+// и теперь свободно, предлагаем занять
+function movedOnRequest(done, events, by) {
+  const now = localNow();
+  for (const q of done) {
+    const ev = events.find(e => e.id === q.bookingId);
+    if (!ev) continue;
+    const full = canSee(q.by, ev), w = q.was;
+    const overlap = w.date === ev.date && w.start < ev.end && ev.start < w.end;
+    const free = !overlap && (w.date > now.date || (w.date === now.date && w.start > now.min));
+    informLater([q.by], {
+      kind: 'request-done', title: 'Бронь перенесли по вашей просьбе', event: snap(ev, full),
+      note: `Было: ${slotText(w)}${by ? ` · Решение: ${by.name}` : ''}`,
+    }, `✅ Бронь перенесли по вашей просьбе\n\n${eventLines(ev, full)}\n\nБыло: ${slotText(w)}` +
+      (by ? `\nРешение: ${esc(by.name)}` : '') + (free ? '\nПрежнее время теперь свободно.' : ''),
+    { keyboard: free && WEBAPP_URL ? [[{ text: 'Забронировать прежнее время', app: bookUrl(w) }]] : undefined });
+  }
+}
+// тем, кто просил перенести, хватает сообщения о просьбе — обычное «перенесли» им не шлём
+const exceptAsked = (notify, done) => notify.filter(x => !done.some(q => q.by === x.tgId));
 
 // Отменённую бронь убираем у всех и сообщаем участникам и группе; more — остальные отменённые встречи серии,
 // о них отдельно не пишем
@@ -596,25 +628,46 @@ async function notifyFreed() {
 }
 const freedLater = () => notifyFreed().catch(e => console.error('Ожидания:', e.message));
 
-// Решение по просьбе об отмене — из приложения или кнопкой в боте. Возвращает { error } или { event }.
+// Решение по просьбе отменить или перенести — из приложения или кнопкой в боте. Возвращает { error } или { event }.
+// approve у просьбы перенести — перенести на предложенное время.
 async function decideRequest(me, id, approve) {
   const req = await db.getCancelRequest(id);
   if (!req) return { status: 404, error: 'Просьба не найдена' };
   const ev = await db.getBooking(req.bookingId);
   if (!canEdit(me, ev)) return { status: 403, error: 'Решать могут автор брони, тот, кто бронировал, и администратор' };
   if (req.by === me.id) return { status: 403, error: 'По своей просьбе решает владелец брони' };
+  const move = req.kind === 'move';
+  if (approve && move && req.status === 'pending') {
+    if (!req.date) return { status: 400, error: 'Время не предложено — перенесите бронь сами', req, event: ev };
+    const now = localNow();
+    if (req.date < now.date || (req.date === now.date && req.start <= now.min)) {
+      return { status: 400, error: 'Предложенное время уже прошло — перенесите бронь сами', req, event: ev };
+    }
+  }
   const r = await db.decideCancelRequest(id, me.id, approve);
-  if (!r || r.stale) return { status: 409, error: 'По этой просьбе уже решили', req, event: ev };
+  if (!r || r.stale) return { status: 409, error: 'По этой просьбе уже решили', stale: true, req, event: ev };
+  if (r.conflict) {
+    return { status: 409, error: `Предложенное время уже занято: ${fmtMin(r.conflict.start)}–${fmtMin(r.conflict.end)}`, req, event: ev };
+  }
   const full = canSee(req.by, r.event);
-  if (approve) {
+  if (approve && move) {
+    const sv = r.saved;
+    broadcastEvent(sv.event);
+    broadcast({ type: 'directory' });
+    notifySaved(sv.event, exceptAsked(sv.notify, sv.moveDone), me);
+    freedLater();
+    notifyGroup('moved', sv.event, me, '', sv.mention);
+    movedOnRequest(sv.moveDone, [sv.event], me);
+  } else if (approve) {
     afterCancel(r.event, r.notify, me, `по просьбе ${req.byName}: ${req.reason}`);
     informLater([req.by], { kind: 'request-done', title: 'Бронь отменили по вашей просьбе', event: snap(r.event, full), note: `Решение: ${me.name}` },
       `✅ Бронь отменили по вашей просьбе\n\n${eventLines(r.event, full)}\n\nРешение: ${esc(me.name)}`);
   } else {
     broadcastEvent(r.event);
+    const head = move ? 'Бронь оставили на прежнем времени' : 'Бронь оставили';
     informLater([req.by], {
-      kind: 'request-done', title: 'Бронь оставили', event: snap(r.event, full), note: `Ваша просьба: ${req.reason} · Решение: ${me.name}`,
-    }, `Бронь оставили\n\n${eventLines(r.event, full)}\n\nВаша просьба: ${esc(req.reason)}\nРешение: ${esc(me.name)}`);
+      kind: 'request-done', title: head, event: snap(r.event, full), note: `Ваша просьба: ${req.reason} · Решение: ${me.name}`,
+    }, `${head}\n\n${eventLines(r.event, full)}\n\nВаша просьба: ${esc(req.reason)}\nРешение: ${esc(me.name)}`);
   }
   return { req, event: r.event };
 }
@@ -622,12 +675,15 @@ async function decideRequest(me, id, approve) {
 async function botDecide(me, id, approve) {
   const r = await decideRequest(me, id, approve);
   if (!r.req) return { toast: r.error, alert: true };
-  const text = cancelRequestText(r.req, r.event);
-  if (r.error) return { toast: r.error, html: text + (r.status === 409 ? '\n\nПо просьбе уже решили.' : ''), keyboard: [openRow(r.event)] };
+  // занято или время прошло — сообщение с кнопками остаётся, можно оставить бронь или перенести её в приложении
+  if (r.error && !r.stale) return { toast: r.error, alert: true };
+  const text = requestText(r.req, r.event);
+  if (r.error) return { toast: r.error, html: text + '\n\nПо просьбе уже решили.', keyboard: [openRow(r.event)].filter(Boolean) };
+  const move = r.req.kind === 'move';
   return {
-    toast: approve ? 'Бронь отменена' : 'Бронь оставлена',
-    html: text + (approve ? '\n\n✅ Вы отменили бронь.' : '\n\nВы оставили бронь.'),
-    keyboard: approve ? undefined : [openRow(r.event)],
+    toast: approve ? (move ? 'Бронь перенесена' : 'Бронь отменена') : 'Бронь оставлена',
+    html: text + (approve ? (move ? '\n\n✅ Вы перенесли бронь.' : '\n\n✅ Вы отменили бронь.') : '\n\nВы оставили бронь.'),
+    keyboard: approve && !move ? undefined : [openRow(r.event)].filter(Boolean),
   };
 }
 
@@ -1261,7 +1317,7 @@ async function handleApi(req, res, url) {
     // в приложении отмена по просьбе, как и обычная, подтверждается вводом темы; в боте хватает кнопки
     if (approve === true) {
       const cr = await db.getCancelRequest(Number(m[1]));
-      const ev = cr && await db.getBooking(cr.bookingId);
+      const ev = cr && cr.kind !== 'move' && await db.getBooking(cr.bookingId);
       if (ev && !same(confirm, ev.title)) return send(res, 400, { error: 'Введите тему встречи, чтобы подтвердить отмену' });
     }
     const r = await decideRequest(user, Number(m[1]), approve === true);
@@ -1269,7 +1325,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
-  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|rsvp|follow|end|extend))?$/);
+  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|move-request|rsvp|follow|end|extend))?$/);
   if (!m) return send(res, 404, { error: 'Не найдено' });
   const [, id, action] = m;
 
@@ -1313,7 +1369,8 @@ async function handleApi(req, res, url) {
       }
       r.events.forEach(broadcastEvent);
       broadcast({ type: 'directory' });
-      notifySaved(r.events[0], r.notify, user, true);
+      notifySaved(r.events[0], exceptAsked(r.notify, r.moveDone), user, true);
+      movedOnRequest(r.moveDone, r.events, user);
       freedLater();
       if (r.moved || r.mention.length) notifyGroup(r.moved ? 'moved' : 'invited', r.events[0], user, '', r.mention);
       return send(res, 200, { event: viewFor(user?.id, r.events[0]), events: views(r.events) });
@@ -1322,7 +1379,8 @@ async function handleApi(req, res, url) {
     if (r.conflict) return send(res, 409, { error: 'Зал уже занят', conflict: viewFor(user?.id, r.conflict) });
     broadcastEvent(r.event);
     broadcast({ type: 'directory' });
-    notifySaved(r.event, r.notify, user);
+    notifySaved(r.event, exceptAsked(r.notify, r.moveDone), user);
+    movedOnRequest(r.moveDone, [r.event], user);
     if (!r.created) freedLater(); // перенос мог освободить чьё-то ожидаемое время
     if (user && await db.dropOwnWatches(user.id, r.event)) sendTo(user.id, { type: 'watches' });
     if (r.created || r.moved || r.mention.length) {
@@ -1377,32 +1435,44 @@ async function handleApi(req, res, url) {
     return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
-  // Просьба отменить чужую бронь: уходит автору и тому, кто бронировал, с кнопками «Отменить» и «Оставить»
-  if (action === 'cancel-request' && req.method === 'POST') {
+  // Просьба отменить или перенести чужую бронь: уходит автору и тому, кто бронировал, с кнопками решения.
+  // Перенести: { reason, date?, start?, end? } — можно предложить свободное время, тогда автор переносит одной кнопкой
+  if ((action === 'cancel-request' || action === 'move-request') && req.method === 'POST') {
     if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
-    const reason = str(((await readBody(req)) || {}).reason, 500);
+    const body = (await readBody(req)) || {};
+    const reason = str(body.reason, 500);
     if (!reason) return send(res, 400, { error: 'Напишите причину' });
+    const move = action === 'move-request';
     const ev = await db.getBooking(id);
     if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
-    if (isOwner(user, ev)) return send(res, 400, { error: 'Эту бронь вы можете отменить сами' });
+    if (isOwner(user, ev)) return send(res, 400, { error: `Эту бронь вы можете ${move ? 'перенести' : 'отменить'} сами` });
     if (user.admin && !ev.createdBy?.id && !ev.author?.userId) {
-      return send(res, 400, { error: 'У брони нет владельца в Telegram — отмените её сами' });
+      return send(res, 400, { error: `У брони нет владельца в Telegram — ${move ? 'перенесите' : 'отмените'} её сами` });
     }
-    const r = await db.createCancelRequest(id, user.id, reason);
+    let slot = null;
+    if (move && body.date != null) {
+      const date = String(body.date), start = Number(body.start), end = Number(body.end);
+      if (!validDate(date) || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 1440 || end <= start) {
+        return send(res, 400, { error: 'Некорректное время' });
+      }
+      const now = localNow();
+      if (date < now.date || (date === now.date && start <= now.min)) return send(res, 400, { error: 'Это время уже прошло' });
+      if (date === ev.date && start === ev.start && end === ev.end) return send(res, 400, { error: 'Бронь и так в это время' });
+      slot = { date, start, end };
+    }
+    const r = await db.createCancelRequest(id, user.id, reason, move ? 'move' : 'cancel', slot);
     if (r.gone) return send(res, 410, { error: 'Бронь уже отменена' });
     if (r.past) return send(res, 400, { error: 'Встреча уже прошла' });
-    if (r.exists) return send(res, 409, { error: 'Вы уже попросили отменить эту бронь' });
+    if (r.exists) return send(res, 409, { error: 'Вы уже попросили автора об этой брони — дождитесь решения' });
+    if (r.busy) {
+      return send(res, 409, { error: `В это время зал занят: ${fmtMin(r.busy.start)}–${fmtMin(r.busy.end)}`, conflict: viewFor(user.id, r.busy) });
+    }
     const fresh = await db.getBooking(id);
     broadcastEvent(fresh);
     const req2 = { ...r.request, byName: user.name };
     const sent = await inform(ownersOf(fresh).filter(to => to !== user.id),
-      { kind: 'request', title: 'Просят отменить бронь', event: snap(fresh), note: `${user.name}: ${reason}` },
-      cancelRequestText(req2, fresh), {
-        keyboard: [[
-          { text: 'Отменить бронь', data: `cr:${req2.id}:a` },
-          { text: 'Оставить', data: `cr:${req2.id}:r` },
-        ], openRow(fresh)],
-      });
+      { kind: 'request', title: move ? 'Просят перенести бронь' : 'Просят отменить бронь', event: snap(fresh), note: `${user.name}: ${reason}` },
+      requestText(req2, fresh), { keyboard: requestKeyboard(req2, fresh) });
     return send(res, 201, { event: viewFor(user.id, fresh), delivered: sent.length > 0 });
   }
 
