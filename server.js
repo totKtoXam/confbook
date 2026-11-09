@@ -1209,16 +1209,16 @@ async function handleAdmin(req, res, url, user) {
     const b = (await readBody(req)) || {};
     const chatId = str(b.groupChatId, 64), topicId = str(b.groupTopicId, 20);
     if (chatId && !/^(-?\d{5,20}|@\w{4,64})$/.test(chatId)) {
-      return send(res, 400, { error: 'id группы — число вида -1001234567890 (или @имя публичной группы)' });
+      return send(res, 400, { error: 'id группы — число вида -1001234567890 (или @имя публичной группы)', field: 'chat' });
     }
-    if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число' });
+    if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число', field: 'topic' });
     const every = b.sweepEvery === undefined ? sweepEvery() : Number(b.sweepEvery);
-    if (!SWEEP_STEPS.includes(every)) return send(res, 400, { error: 'Периодичность сверки — одно из значений списка' });
-    if ((b.groupNotify || b.groupAccess || b.groupSweep) && !chatId) return send(res, 400, { error: 'Укажите id группы' });
+    if (!SWEEP_STEPS.includes(every)) return send(res, 400, { error: 'Периодичность сверки — одно из значений списка', field: 'every' });
+    if ((b.groupNotify || b.groupAccess || b.groupSweep) && !chatId) return send(res, 400, { error: 'Укажите id группы', field: 'chat' });
     // доступ и проверку по группе включаем, только если бот видит группу, а сам администратор в ней есть — иначе он себя запрёт
     if ((b.groupAccess || b.groupSweep) && bot) {
       const st = await botGroupStatus(chatId);
-      if (st === 'left' || st === 'kicked') return send(res, 400, { error: 'Бот не видит эту группу — добавьте его туда' });
+      if (st === 'left' || st === 'kicked') return send(res, 400, { error: 'Бот не видит эту группу — добавьте его туда', field: 'chat' });
       if (b.groupAccess && !user.root) {
         let me = null;
         try { me = await bot.request('getChatMember', { chat_id: chatId, user_id: user.id }); } catch { /* нет в группе */ }
@@ -1409,6 +1409,19 @@ async function handleApi(req, res, url) {
     if (team.kind === 'all' && !(sub === 'members' && !personId && req.method === 'PATCH')) return send(res, 400, { error: ALL_FIXED });
     // своя группа (и тема) команды для уведомлений о её бронях; пустой chatId — без своей группы.
     // Новую группу проверяем сообщением: не дошло — не сохраняем
+    // проверочное сообщение в группу команды: при смене группы и по кнопке «Проверить группу»
+    const chatTest = async (chatId, topicId, text) => {
+      if (!bot) return 'Бот не подключён';
+      try { await bot.send(chatId, text, { threadId: Number(topicId) || undefined }); return null; }
+      catch (e) { return `Telegram не принял сообщение: ${e.message.replace(/^sendMessage: /, '')}. Бот добавлен в группу?`; }
+    };
+    if (sub === 'chat' && !personId && req.method === 'POST') {
+      if (!teamManager(user.id, team)) return send(res, 403, { error: 'Проверить группу могут владелец и администратор' });
+      if (!team.chat) return send(res, 400, { error: 'У команды нет своей группы' });
+      const err = await chatTest(team.chat.id, team.chat.topic,
+        `✅ Переговорка: проверка связи. Сюда приходят новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nПроверил: ${esc(user.name)}`);
+      return err ? send(res, 400, { error: err }) : send(res, 200, { ok: true });
+    }
     if (sub === 'chat' && !personId && req.method === 'PUT') {
       if (!teamManager(user.id, team)) return send(res, 403, { error: 'Группу для уведомлений указывают владелец и администратор' });
       const b = (await readBody(req)) || {};
@@ -1418,13 +1431,9 @@ async function handleApi(req, res, url) {
       }
       if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число' });
       if (chatId && (chatId !== team.chat?.id || topicId !== team.chat?.topic)) {
-        if (!bot) return send(res, 400, { error: 'Бот не подключён' });
-        try {
-          await bot.send(chatId, `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nНастроил: ${esc(user.name)}`,
-            { threadId: Number(topicId) || undefined });
-        } catch (e) {
-          return send(res, 400, { error: `Telegram не принял сообщение: ${e.message.replace(/^sendMessage: /, '')}. Бот добавлен в группу?` });
-        }
+        const err = await chatTest(chatId, topicId,
+          `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nНастроил: ${esc(user.name)}`);
+        if (err) return send(res, 400, { error: err });
       }
       await db.setTeamChat(team.id, chatId, topicId);
       broadcast({ type: 'teams' });

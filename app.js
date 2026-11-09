@@ -45,6 +45,10 @@
     close: '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>',
     edit: '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
     delete: '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
+    visibility: '<path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>',
+    sync: '<path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>',
+    test: '<path d="M19.8 18.4 14 10.67V6.5l1.35-1.69c.26-.33.03-.81-.39-.81H9.04c-.42 0-.65.48-.39.81L10 6.5v4.17L4.2 18.4c-.49.66-.02 1.6.8 1.6h14c.82 0 1.29-.94.8-1.6z"/>',
+    save: '<path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/>',
     visibility_off: '<path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/>',
     lock: '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>',
     update: '<path d="M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1-2.73 2.71-2.73 7.08 0 9.79s7.15 2.71 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58s9.14-3.47 12.65 0L21 3v7.12zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8h1.5z"/>',
@@ -86,6 +90,7 @@
     key: '<path d="M12.65 10A5.99 5.99 0 0 0 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 0 0 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>',
     badge: '<path d="M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM9 12c.83 0 1.5.67 1.5 1.5S9.83 15 9 15s-1.5-.67-1.5-1.5S8.17 12 9 12zm3 6H6v-.75c0-1 2-1.5 3-1.5s3 .5 3 1.5V18zm1-9h-2V4h2v5zm5 7.5h-4V15h4v1.5zm0-3h-4V12h4v1.5z"/>',
     tune: '<path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>',
+    person_remove: '<path d="M14 8c0-2.21-1.79-4-4-4S6 5.79 6 8s1.79 4 4 4 4-1.79 4-4zm3 2v2h6v-2h-6zM2 18v2h16v-2c0-2.66-5.33-4-8-4s-8 1.34-8 4z"/>',
     history: '<path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.95 8.95 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/>',
     search: '<path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   };
@@ -1038,14 +1043,15 @@
 
   // ============ Snackbar ============
   let snackTimer = 0;
-  function snackbar(msg, action, fn) {
+  function snackbar(msg, action, fn, error) {
     const s = $('#snackbar');
-    s.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action)}</button>` : ''}`;
+    s.innerHTML = `${error ? icon('warn', 20) : ''}<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action)}</button>` : ''}`;
+    s.classList.toggle('err', !!error);
     const hide = () => s.classList.remove('show');
     if (action) s.querySelector('button').onclick = () => { hide(); fn(); };
     s.classList.add('show');
     clearTimeout(snackTimer);
-    snackTimer = setTimeout(hide, action ? 6000 : 3000);
+    snackTimer = setTimeout(hide, error ? 8000 : action ? 6000 : 3000);
   }
 
   // ============ Рендер: шапка и сайдбар ============
@@ -1618,12 +1624,13 @@
         <button type="button" class="icon-btn tm-del" data-del aria-label="Удалить команду" title="Удалить команду">${icon('delete', 20)}</button>` : '');
       return head(t.name, true, tools)
         + `<div class="tm-info">${icon(kindOf(t)[0], 18)}<span><b>${kindOf(t)[1]}</b> — ${kindOf(t)[2].toLowerCase()}${t.owner ? `. Владелец — ${esc(t.owner.name)}` : ''}</span>
-          ${mgr ? '<button type="button" class="btn-outline sm" data-kind>Кто видит</button>' : ''}</div>`
+          ${mgr ? `<button type="button" class="icon-btn sm" data-kind aria-label="Кто видит команду" title="Кто видит команду">${icon('visibility', 20)}</button>` : ''}</div>`
         // своя группа для уведомлений о бронях — её видят и меняют владелец и администратор
         + (mgr ? `<div class="tm-info">${icon('bell', 18)}<span>${t.chat
           ? `Брони команды бот пишет и в её группу <b>${esc(t.chat.id)}</b>${t.chat.topic ? `, тема <b>${esc(t.chat.topic)}</b>` : ''}`
           : 'Своей группы для уведомлений нет — о бронях пишем только в общую группу'}</span>
-          <button type="button" class="btn-outline sm" data-chat>${t.chat ? 'Изменить' : 'Указать группу'}</button></div>` : '')
+          ${t.chat ? `<button type="button" class="icon-btn sm" data-chat-test aria-label="Проверить группу" title="Проверить группу — бот пришлёт туда сообщение">${icon('test', 20)}</button>` : ''}
+          <button type="button" class="icon-btn sm" data-chat aria-label="${t.chat ? 'Изменить группу' : 'Указать группу'}" title="${t.chat ? 'Изменить группу' : 'Указать группу'}">${icon(t.chat ? 'edit' : 'add', 20)}</button></div>` : '')
         + (!inTeam(t) && t.kind === 'public' ? '<div class="tm-acts"><button type="button" class="btn-filled sm" data-join>Вступить</button></div>'
           : selfM && !(t.owner && t.owner.id === state.me.id)
             ? `<div class="tm-acts"><button type="button" class="btn-outline sm danger" data-rm="${selfM.id}">${icon('logout', 18)}Выйти из команды</button></div>` : '')
@@ -1648,14 +1655,16 @@
       const n = ms.length + xs.length;
       bar.hidden = !n;
       if (!n) return;
-      const b = (act, label, k, cls = 'btn-outline') => (k ? `<button type="button" class="${cls} sm" data-bulk="${act}">${label} · ${k}</button>` : '');
+      // действие — значок и число, к скольким выбранным оно применится; полное название — в подсказке
+      const b = (act, ic, label, k, cls = '') => (k ? `<button type="button" class="btn-outline sm${cls}" data-bulk="${act}"
+        aria-label="${label}: ${k}" title="${label}: ${k}">${icon(ic, 18)}${k}</button>` : '');
       const acts = t.kind === 'all'
-        ? b('exclude', 'Исключить', ms.length, 'btn-outline danger') + b('include', 'Вернуть', xs.length)
-        : b('remove', 'Убрать', ms.length, 'btn-outline danger')
-          + (teamManager(t) ? b('manager', 'Сделать менеджерами', ms.filter(m => !m.manager && m.tg).length)
-            + b('unmanager', 'Снять менеджеров', ms.filter(m => m.manager).length) : '');
-      bar.innerHTML = `<div class="tm-bulk-h"><b>Выбрано: ${n}</b><button type="button" class="btn-text sm" data-selnone>Снять выбор</button></div>
-        <div class="tm-bulk-acts">${acts}</div>`;
+        ? b('exclude', 'block', 'Исключить из «Все»', ms.length, ' danger') + b('include', 'add', 'Вернуть в «Все»', xs.length)
+        : (teamManager(t) ? b('manager', 'badge', 'Сделать менеджерами', ms.filter(m => !m.manager && m.tg).length)
+            + b('unmanager', 'badge', 'Снять менеджеров', ms.filter(m => m.manager).length, ' on') : '')
+          + b('remove', 'person_remove', 'Убрать из команды', ms.length, ' danger');
+      bar.innerHTML = `<button type="button" class="icon-btn sm" data-selnone aria-label="Снять выбор" title="Снять выбор">${icon('close', 20)}</button>
+        <b>Выбрано: ${n}</b><span class="tm-bulk-acts">${acts}</span>`;
     }
     // Массовое действие: ids — кого именно (для «менеджеров» — только тех, к кому оно применимо)
     async function bulk(t, action, ids) {
@@ -1820,6 +1829,10 @@
           invalid: d => !$('#cdTeam', d).value.trim() || $('#cdTeam', d).value.trim() === t.name,
           async onSubmit({ el: d }) { await put({ name: $('#cdTeam', d).value.trim() }); },
         });
+      } else if (q('[data-chat-test]')) {
+        btn.disabled = true;
+        api('POST', `api/teams/${t.id}/chat`).then(() => snackbar('Бот отправил в группу проверочное сообщение'), x => snackbar(x.message))
+          .finally(() => { btn.disabled = false; });
       } else if (q('[data-chat]')) {
         const chatPut = body => api('PUT', `api/teams/${t.id}/chat`, body).then(r => { state.teams = r.teams; render(); });
         confirmDialog({
@@ -1959,17 +1972,16 @@
       const root = !!(state.me && state.me.root);
       list.innerHTML = shown.length ? shown.map(u => {
         // назначать и снимать администраторов может только главный; главного не трогает никто
+        const ib = (act, ic, label, cls = '', pressed) => `<button type="button" class="icon-btn sm${cls}" data-uact="${act}" data-uid="${u.id}"
+          aria-label="${label}: ${esc(u.name)}" title="${label}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}>${icon(ic, 20)}</button>`;
+        // админ и блокировка — переключатели: нажатый значок — включено, нажать ещё раз — снять
         const role = !root || u.root || u.status === 'blocked' ? ''
-          : u.admin ? `<button type="button" class="btn-text sm" data-uact="drop-admin" data-uid="${u.id}">Снять админа</button>`
-            : `<button type="button" class="btn-text sm" data-uact="make-admin" data-uid="${u.id}">Сделать админом</button>`;
-        const acts = role + (u.admin ? '' : u.status === 'pending'
-          ? `<button type="button" class="btn-filled sm" data-uact="approve" data-uid="${u.id}">Подтвердить</button>
-             <button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`
-          : u.status === 'blocked'
-            ? `<button type="button" class="btn-outline sm" data-uact="unblock" data-uid="${u.id}">Разблокировать</button>`
-            : `<button type="button" class="btn-text danger sm" data-uact="block" data-uid="${u.id}">Заблокировать</button>`)
-          + (u.admin ? '' : `<button type="button" class="btn-text danger sm" data-uact="delete" data-uid="${u.id}">Удалить</button>`);
-        return `<li class="adm-u st-${u.status}">${avatar({ name: u.name, email: u.username }, 36)}
+          : u.admin ? ib('drop-admin', 'shield', 'Снять админа', ' on', true) : ib('make-admin', 'shield', 'Сделать админом', '', false);
+        const acts = (u.admin ? '' : u.status === 'pending' ? ib('approve', 'check', 'Подтвердить', ' ok') : '') + role
+          + (u.admin ? '' : u.status === 'blocked' ? ib('unblock', 'block', 'Разблокировать', ' danger on', true)
+            : ib('block', 'block', 'Заблокировать', ' danger', false))
+          + (u.admin ? '' : ib('delete', 'delete', 'Удалить', ' danger'));
+        return `<li class="adm-u adm-ic st-${u.status}">${avatar({ name: u.name, email: u.username }, 36)}
           <div class="adm-main">
             <div class="adm-n">${esc(u.name)}${u.root ? `<span class="tag root">${icon('shield', 12)}Главный админ</span>`
               : u.admin ? `<span class="tag">${icon('shield', 12)}Админ</span>` : ''}</div>
@@ -2048,7 +2060,7 @@
           <form class="adm-add" data-gp-add>
             <input class="f-input" data-gp-in placeholder="@username, можно несколько" autocomplete="off"
               autocapitalize="off" spellcheck="false" aria-label="Кого добавить в участники">
-            <button type="submit" class="btn-filled">Добавить</button>
+            <button type="submit" class="btn-filled adm-add-btn" aria-label="Добавить" title="Добавить">${icon('add', 24)}</button>
           </form>
           <div class="auth-err" data-err="gp" role="alert" hidden></div>
           <p class="f-hint">Участников подсказывает поле «Участники» при вводе <code>@</code>, даже если они ещё не заходили в Переговорку.
@@ -2077,7 +2089,7 @@
             <div class="adm-n">${esc(p.name || p.email)}</div>
             <div class="pp-e">${sub}</div>
             <div class="adm-st"><span class="st-dot"></span>${p.checkable ? 'В группе — проверяет сверка' : 'Добавлен по @username — сверка не проверит'}</div>
-          </div><div class="adm-act"><button type="button" class="btn-text danger sm" data-gp-del="${p.id}">Убрать</button></div></li>`;
+          </div><div class="adm-act"><button type="button" class="icon-btn sm" data-gp-del="${p.id}" aria-label="Убрать: ${esc(personLabel(p))}" title="Убрать">${icon('close', 20)}</button></div></li>`;
       }).join('') : `<li class="adm-empty">${v.people.length ? 'Никого не нашлось' : 'Список пуст — добавьте участников по @username'}</li>`;
     }
     async function addPeople(btn) {
@@ -2117,7 +2129,7 @@
       body.innerHTML = `<div class="adm-tools">
           <form class="adm-add" data-room-add>
             <input class="f-input" data-room-in placeholder="Название нового зала" maxlength="60" autocomplete="off" aria-label="Название нового зала">
-            <button type="submit" class="btn-filled">Добавить</button>
+            <button type="submit" class="btn-filled adm-add-btn" aria-label="Добавить" title="Добавить">${icon('add', 24)}</button>
           </form>
           <div class="auth-err" data-err="room" role="alert" hidden></div>
           <p class="f-hint">Залы — в поле «Где» у брони и в списке над календарём. Скрытый зал не выбрать для новых броней,
@@ -2129,13 +2141,14 @@
     function renderRooms() {
       const list = $('.adm-list', body);
       if (!list || !v.rooms || v.tab !== 'rooms') return;
-      list.innerHTML = v.rooms.map(r => `<li class="adm-u adm-room ${r.hidden ? 'st-blocked' : 'st-approved'}">
+      list.innerHTML = v.rooms.map(r => `<li class="adm-u adm-ic adm-room ${r.hidden ? 'st-blocked' : 'st-approved'}">
           <span class="adm-room-ic">${icon('room', 22)}</span>
           <div class="adm-main"><div class="adm-n">${esc(r.name)}</div>
             <div class="adm-st"><span class="st-dot"></span>${r.hidden ? 'Скрыт — новые брони не принимает' : 'Открыт'}${
               r.upcoming ? ` · впереди ${r.upcoming} ${plural(r.upcoming, 'бронь', 'брони', 'броней')}` : ''}</div></div>
-          <div class="adm-act"><button type="button" class="btn-text sm" data-room-ren="${r.id}">Переименовать</button>
-            <button type="button" class="btn-text sm${r.hidden ? '' : ' danger'}" data-room-hide="${r.id}">${r.hidden ? 'Показать' : 'Скрыть'}</button></div></li>`).join('');
+          <div class="adm-act"><button type="button" class="icon-btn sm" data-room-ren="${r.id}" aria-label="Переименовать: ${esc(r.name)}" title="Переименовать">${icon('edit', 20)}</button>
+            <button type="button" class="icon-btn sm${r.hidden ? ' danger on' : ''}" data-room-hide="${r.id}" aria-pressed="${!!r.hidden}"
+              aria-label="${r.hidden ? 'Показать' : 'Скрыть'}: ${esc(r.name)}" title="${r.hidden ? 'Показать — снова можно бронировать' : 'Скрыть — новые брони не принимает'}">${icon(r.hidden ? 'visibility_off' : 'visibility', 20)}</button></div></li>`).join('');
     }
     async function addRoom(btn) {
       const inp = $('[data-room-in]', body);
@@ -2180,7 +2193,7 @@
         title: `Скрыть «${r.name}»?`,
         html: `Зал пропадёт из поля «Где» — новые брони в нём сделать будет нельзя.
           ${r.upcoming ? `Брони, что уже есть (впереди — ${r.upcoming}), останутся, их можно менять и отменять.` : 'Будущих броней в нём нет.'}
-          Вернуть зал можно кнопкой «Показать».`,
+          Вернуть зал можно здесь же — нажать на перечёркнутый глаз.`,
         ok: 'Скрыть', danger: true,
         async onSubmit() { await put(true); snackbar(`Зал «${r.name}» скрыт`); },
       });
@@ -2199,13 +2212,13 @@
           <details class="adm-token"><summary>Сменить токен</summary>
             <p class="f-hint">Токен выдаёт @BotFather. После замены вход, приглашения и уведомления пойдут через нового бота —
               коллегам нужно будет открыть его и нажать «Запустить», чтобы получать сообщения.</p>
-            <input class="f-input" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AA…" data-f="token" aria-label="Новый токен">
+            <div class="adm-add"><input class="f-input" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AA…" data-f="token" aria-label="Новый токен">
+              <button type="button" class="btn-filled adm-add-btn" data-act="token" aria-label="Сохранить токен" title="Сохранить токен">${icon('save', 22)}</button></div>
             <div class="auth-err" data-err="token" role="alert" hidden></div>
-            <div class="adm-btns"><button type="button" class="btn-filled" data-act="token">Сохранить токен</button></div>
           </details>
         </section>
         <section class="adm-sec">
-          <h3>${icon('people', 20)}Уведомления в группу</h3>
+          <h3>${icon('people', 20)}Уведомления в группу<span class="spacer"></span><span class="adm-h-tools" data-group-tools>${groupTools(s)}</span></h3>
           <label class="menu-item adm-switch"><span>Сообщать в группу о новых, перенесённых и отменённых встречах</span>
             <span class="spacer"></span><input type="checkbox" class="switch" data-f="notify"${s.groupNotify ? ' checked' : ''}></label>
           <label class="f-label" for="admChat">id группы</label>
@@ -2226,15 +2239,7 @@
             <select class="menu-select" data-f="every" aria-label="Как часто сверять с группой">
               ${s.sweepSteps.map(m => `<option value="${m}"${s.sweepEvery === m ? ' selected' : ''}>${everyText(m)}</option>`).join('')}
             </select></label>
-          ${botNote(s)}
-          ${sweepNote(s)}
-          <div class="auth-err" data-err="group" role="alert" hidden></div>
-          <div class="adm-btns">
-            ${s.groupSweep ? `<button type="button" class="btn-text" data-act="log" title="Все сверки с группой">Журнал</button>
-              <button type="button" class="btn-outline" data-act="sweep" title="Сверить пользователей с группой прямо сейчас">Сверить</button>` : ''}
-            <button type="button" class="btn-outline" data-act="test" title="Отправить проверочное сообщение в группу">Проверить</button>
-            <button type="button" class="btn-filled" data-act="save-group">Сохранить</button>
-          </div>
+          <div data-group-notes>${botNote(s)}${sweepNote(s)}</div>
         </section>
         <section class="adm-sec">
           <h3>${icon('event', 20)}Бронь сообщением</h3>
@@ -2244,8 +2249,13 @@
           <label class="menu-item adm-switch"><span>Спрашивать подтверждение
             <small>Выключено — бот бронирует сразу. Включено — сначала показывает, как понял, и ждёт кнопку «Забронировать».</small></span>
             <span class="spacer"></span><input type="checkbox" class="switch" data-f="confirm"${s.textConfirm ? ' checked' : ''}></label>
-          <div class="adm-btns"><button type="button" class="btn-filled" data-act="save-group">Сохранить</button></div>
         </section>`;
+    }
+    // журнал и сверка — когда сверка включена; проверка — всегда
+    function groupTools(s) {
+      return (s.groupSweep ? `<button type="button" class="icon-btn sm" data-act="log" aria-label="Журнал сверок" title="Журнал — все сверки с группой">${icon('history', 20)}</button>
+        <button type="button" class="icon-btn sm" data-act="sweep" aria-label="Сверить с группой" title="Сверить пользователей с группой прямо сейчас">${icon('sync', 20)}</button>` : '')
+        + `<button type="button" class="icon-btn sm" data-act="test" aria-label="Проверить группу" title="Проверить — бот пришлёт в группу проверочное сообщение">${icon('test', 20)}</button>`;
     }
     // Что бот может в группе: без прав администратора он не видит обычные сообщения и уход участников
     function botNote(s) {
@@ -2268,7 +2278,7 @@
     function sweepNote(s) {
       if (!s.groupSweep) return '';
       const l = s.sweepLast;
-      if (!l) return '<p class="f-hint">Первая сверка — в течение минуты после сохранения.</p>';
+      if (!l) return '<p class="f-hint">Первая сверка — в течение минуты после включения.</p>';
       const facts = [`проверено ${l.checked}`,
         l.blocked.length && `заблокированы: ${esc(l.blocked.join(', '))}`,
         l.unblocked.length && `вернулись: ${esc(l.unblocked.join(', '))}`,
@@ -2281,8 +2291,14 @@
     }
     const field = k => $(`[data-f="${k}"]`, body);
     function err(k, msg) { const e = $(`[data-err="${k}"]`, body); e.textContent = msg || ''; e.hidden = !msg; }
+    // ошибка настроек группы — красной всплывашкой; поле, из-за которого она, — в красной рамке, пока его не поправят
+    function fail(e) {
+      const inp = e.data?.field && field(e.data.field);
+      if (inp) inp.setAttribute('aria-invalid', 'true');
+      snackbar(e.message, inp && 'Исправить', () => { inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); inp.focus({ preventScroll: true }); }, true);
+    }
     async function saveGroup() {
-      await api('PUT', 'api/admin/settings', {
+      return api('PUT', 'api/admin/settings', {
         groupChatId: field('chat').value.trim(), groupTopicId: field('topic').value.trim(), groupNotify: field('notify').checked,
         groupAccess: field('access').checked, textConfirm: field('confirm').checked, groupSweep: field('sweep').checked,
         sweepEvery: Number(field('every').value),
@@ -2291,15 +2307,13 @@
     async function settingsAction(act, btn) {
       setBusy(btn, true);
       try {
-        if (act === 'save-group') { err('group'); await saveGroup(); snackbar('Настройки сохранены'); showSettings(); }
-        else if (act === 'sweep') {
-          err('group');
+        if (act === 'sweep') {
           const l = (await api('POST', 'api/admin/group-sweep')).sweepLast;
           snackbar(l.error || (l.blocked.length || l.unblocked.length
             ? `Заблокировано: ${l.blocked.length}, разблокировано: ${l.unblocked.length}` : 'Все на месте'));
           showSettings();
         }
-        else if (act === 'test') { err('group'); await saveGroup(); await api('POST', 'api/admin/group-test'); snackbar('Проверочное сообщение отправлено в группу'); }
+        else if (act === 'test') { await saving; await api('POST', 'api/admin/group-test'); snackbar('Проверочное сообщение отправлено в группу'); }
         else if (act === 'token') {
           err('token');
           const token = field('token').value.trim();
@@ -2315,7 +2329,7 @@
             },
           });
         }
-      } catch (e) { err(act === 'token' || act === 'people' ? act : 'group', e.message); }
+      } catch (e) { if (act === 'token' || act === 'people') err(act, e.message); else fail(e); }
       finally { setBusy(btn, false); }
     }
 
@@ -2379,6 +2393,29 @@
       }</div></details>` : '';
       return `<li><div class="log-h"><b>${fmtWhen(c.at)}</b><span>${meta}</span></div>${lines.join('')}${who}</li>`;
     }
+
+    // Настройки сохраняются сами: переключатели и список — сразу, поля id — когда из них ушли.
+    // Сохранения идут по очереди; не сохранилось — переключатель возвращается, ошибка — красной всплывашкой.
+    let saving = Promise.resolve();
+    function autoSave(inp) {
+      saving = saving.then(async () => {
+        try {
+          const s = await saveGroup();
+          if (v.tab !== 'settings') return;
+          body.querySelectorAll('[data-f][aria-invalid]').forEach(i => i.removeAttribute('aria-invalid'));
+          $('[data-group-tools]', body).innerHTML = groupTools(s);
+          $('[data-group-notes]', body).innerHTML = botNote(s) + sweepNote(s);
+          snackbar('Сохранено');
+        } catch (e) {
+          if (inp.type === 'checkbox') inp.checked = !inp.checked;
+          fail(e);
+        }
+      });
+    }
+    el.addEventListener('change', e => {
+      const inp = v.tab === 'settings' && e.target.closest('[data-f]');
+      if (inp && inp.dataset.f !== 'token') autoSave(inp);
+    });
 
     function show() {
       syncTabs();
@@ -2846,13 +2883,10 @@
         <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
       ${ev.hidden ? `<div class="pop-row">${icon('lock', 20)}<div class="pop-main pop-hint">Тема, описание и ссылки видны только участникам встречи</div></div>` : ''}
       ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
-      ${following ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
-        <div class="req-note">${icon('bell_on', 18)}<span>${remindNote()}
-            <button type="button" class="btn-link" data-act="unfollow">Не напоминать</button></span></div></div></div>` : ''}
-      ${canWatch ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${watching
-        ? `<div class="req-note">${icon('bell', 18)}<span>Сообщим, когда ${fmtT(watching.start)} – ${fmtT(watching.end)} освободится.
-            <button type="button" class="btn-link" data-act="unwatch">Не ждать</button></span></div>`
-        : `<button type="button" class="btn-outline ask-btn" data-act="watch">${icon('bell', 18)}Сообщить, если освободится</button>`}</div></div>` : ''}
+      ${canWatch ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
+        <div class="req-note watch-note"><span>${watching ? 'Сообщим' : 'Сообщить'}, когда ${fmtT((watching || ev).start)} – ${fmtT((watching || ev).end)} освободится</span>
+          <button type="button" class="icon-btn sm bell-btn${watching ? ' on' : ''}" data-act="${watching ? 'unwatch' : 'watch'}" aria-pressed="${!!watching}"
+            aria-label="Сообщить, когда освободится" title="${watching ? 'Не ждать' : 'Сообщить, когда освободится'}">${icon(watching ? 'bell_on' : 'bell_none', 20)}</button></div></div></div>` : ''}
       ${canAsk ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">${asked
         ? `<div class="req-note">${icon('time', 18)}<span>${asked.kind === 'move' ? `Вы попросили перенести бронь${asked.date
           ? ` на ${fmtDateLong(parseYmd(asked.date)).toLowerCase()}, ${fmtT(asked.start)} – ${fmtT(asked.end)}` : ''}` : 'Вы попросили отменить бронь'} — ждём решения автора.</span></div>`
@@ -3287,6 +3321,7 @@
       <div class="dlg-bar">
         <button type="button" class="icon-btn" data-act="cancel" aria-label="Закрыть" title="Закрыть">${icon('close')}</button>
         <div class="dlg-bar-title">${isNew ? 'Новая бронь' : 'Изменить бронь'}</div>
+        ${isNew ? '' : `<button type="button" class="icon-btn dlg-del hide-d" data-act="delete" aria-label="Отменить бронь" title="Отменить бронь">${icon('delete', 20)}</button>`}
         <button type="button" class="btn-filled hide-d" data-act="save">Сохранить</button>
       </div>
       <div class="dlg-body">
@@ -3334,7 +3369,6 @@
         </div></div>
         <div class="f-row">${icon('link')}<div class="f-field">
           <div class="links-edit"></div>
-          <button type="button" class="btn-text btn-add" data-act="add-link">${icon('add', 18)}Добавить ссылку</button>
         </div></div>
         <div class="f-row">${icon('notes')}<textarea class="f-desc" placeholder="Добавьте описание" rows="3" aria-label="Описание"></textarea></div>
         <div class="f-row">${icon('palette')}<div class="colors" role="radiogroup" aria-label="Цвет"></div></div>
@@ -3431,7 +3465,6 @@
         if (v === cur) return;
         f.room = v === 'online' ? null : asRoom(roomById(v));
         // онлайн-созвону нужна ссылка — сразу поле под неё
-        if (!f.room && !f.links.length) { f.links.push(''); renderLinks(); }
         syncWhere();
         syncWhen();
         if (!f.room) $$('.f-input', linksBox).find(i => !i.value)?.focus();
@@ -3756,14 +3789,25 @@
     });
 
     // --- ссылки ---
+    // Внизу списка всегда пустое поле «Добавьте ссылку»: начали в нём печатать — оно становится ссылкой
+    // с крестиком, а под ним появляется новое пустое
+    const rmLink = i => `<button type="button" class="icon-btn sm" data-rmlink="${i}" aria-label="Удалить ссылку" title="Удалить ссылку">${icon('close', 18)}</button>`;
+    const linkRow = (u, i) => `<div class="link-row"><input class="f-input" type="url" inputmode="url" placeholder="${u === null ? 'Добавьте ссылку' : 'https://…'}"
+      value="${esc(u || '')}" data-li="${i}" autocomplete="off" aria-label="${u === null ? 'Новая ссылка' : `Ссылка ${i + 1}`}">${u === null ? '' : rmLink(i)}</div>`;
     function renderLinks() {
-      linksBox.innerHTML = f.links.map((u, i) =>
-        `<div class="link-row"><input class="f-input" type="url" inputmode="url" placeholder="https://…" value="${esc(u)}" data-li="${i}" autocomplete="off" aria-label="Ссылка ${i + 1}">
-          <button type="button" class="icon-btn sm" data-rmlink="${i}" aria-label="Удалить ссылку">${icon('close', 18)}</button></div>`).join('');
+      linksBox.innerHTML = f.links.map(linkRow).join('') + linkRow(null, f.links.length);
     }
     linksBox.addEventListener('input', e => {
       const i = e.target.dataset.li;
-      if (i != null) f.links[+i] = e.target.value;
+      if (i == null) return;
+      if (+i === f.links.length) {
+        if (!e.target.value) return;
+        e.target.insertAdjacentHTML('afterend', rmLink(i));
+        e.target.placeholder = 'https://…';
+        e.target.setAttribute('aria-label', `Ссылка ${+i + 1}`);
+        linksBox.insertAdjacentHTML('beforeend', linkRow(null, +i + 1));
+      }
+      f.links[+i] = e.target.value;
     });
 
     // --- цвет ---
@@ -3871,12 +3915,6 @@
         watchSlot(f.date, f.start, f.end, f.room)
           .catch(err => snackbar(err.message))
           .finally(() => { errEl._key = ''; checkConflict(); });
-        return;
-      }
-      if (act === 'add-link') {
-        f.links.push('');
-        renderLinks();
-        $$('.f-input', linksBox).pop().focus();
         return;
       }
       const rm = e.target.closest('[data-rm]');
