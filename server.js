@@ -27,7 +27,6 @@ const BOT_TOKEN = process.env.BOT_TOKEN || ''; // без токена вход �
 // Публичный адрес приложения, со слешем в конце. Mini App и кнопки в боте работают только по https.
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/*$/, '/');
 const WEBAPP_URL = PUBLIC_URL.startsWith('https://') ? PUBLIC_URL : '';
-const ROOM_NAME = 'Конференц-зал';
 const MAX_BODY = 64 * 1024;
 const LOGIN_TTL = 10 * 60 * 1000;
 const REMIND_MIN = [0, 5, 10, 15, 30, 60]; // за сколько минут напоминать о встрече; 0 — не напоминать
@@ -71,6 +70,14 @@ function parsePerson(p) {
   return out.name || out.email || out.id ? out : null;
 }
 
+// Место брони: id зала (или { id }), 'online' или null — онлайн-созвон; не указано — прежнее (у новой брони — первый зал).
+// Возвращает [ошибка] или [null, место]
+function parseRoom(room) {
+  if (room === undefined || room === null || room === 'online') return [null, room];
+  const id = Number(room?.id ?? room);
+  return Number.isInteger(id) && id > 0 ? [null, id] : ['Некорректный зал'];
+}
+
 // возвращает [ошибка] или [null, бронь]
 function parseEvent(id, b) {
   if (!b || typeof b !== 'object') return ['Пустой запрос'];
@@ -88,8 +95,10 @@ function parseEvent(id, b) {
     if (u && !links.includes(u)) links.push(u);
   }
   const participants = (Array.isArray(b.participants) ? b.participants.slice(0, 200) : []).map(parsePerson).filter(Boolean);
+  const [rerr, room] = parseRoom(b.room);
+  if (rerr) return [rerr];
   return [null, {
-    id, title, date, start, end,
+    id, title, date, start, end, room,
     description: str(b.description, 5000),
     links, participants,
     author: parsePerson(b.author),
@@ -141,8 +150,9 @@ const isAdmin = id => isRoot(id) || appointed.has(Number(id));
 const allAdmins = () => [...new Set([...ADMIN_IDS, ...appointed])];
 const withRoles = u => ({ ...u, admin: isAdmin(u.id), root: isRoot(u.id) });
 
-// Менять и отменять бронь могут автор, тот, кто бронировал, и администратор. Без входа (нет токена) — все.
-const canEdit = (u, ev) => !u || u.admin || ev.createdBy?.id === u.id || ev.author?.userId === u.id;
+// Менять и отменять бронь могут автор, тот, кто бронировал, и администратор (онлайн-созвон — без администратора:
+// он его не видит). Без входа (нет токена) — все.
+const canEdit = (u, ev) => !u || (u.admin && !!ev.room) || ev.createdBy?.id === u.id || ev.author?.userId === u.id;
 // Владелец брони — автор или тот, кто бронировал; администратор чужую бронь может и отменить сам, и попросить отменить
 const isOwner = (u, ev) => !!u && (ev.createdBy?.id === u.id || ev.author?.userId === u.id);
 // Кому решать по брони: автору и тому, кто бронировал; если их нет в Telegram — администраторам
@@ -152,8 +162,11 @@ function ownersOf(ev) {
 }
 // Детали брони — тема, описание, ссылки, команда, цвет, чужие просьбы об отмене — видны участникам, автору,
 // тому, кто бронировал, и администратору; остальным — только время, автор и участники. Без входа — всем.
-const canSee = (userId, ev) => !AUTH() || (!!userId && (isAdmin(userId) || isOwner({ id: Number(userId) }, ev)
+// Онлайн-созвон (без зала) — только участникам, автору и тому, кто бронировал; остальным его не видно вовсе.
+const canSee = (userId, ev) => !AUTH() || (!!userId && ((isAdmin(userId) && !!ev.room) || isOwner({ id: Number(userId) }, ev)
   || ev.participants.some(p => Number(p.tg) === Number(userId))));
+const visible = (userId, ev) => !!ev.room || canSee(userId, ev);
+const placeName = ev => (ev.room ? ev.room.name : 'Онлайн');
 const viewFor = (userId, ev) => (canSee(userId, ev) ? ev : {
   ...ev, title: '', description: '', links: [], team: '', color: '', hidden: true,
   requests: (ev.requests || []).filter(r => Number(r.by) === Number(userId)),
@@ -470,7 +483,8 @@ const openRow = ev => (WEBAPP_URL ? [{ text: 'Открыть в календар
 
 // full = false — для тех, кому детали не видны (группа, не участники): только время, автор и участники
 function eventLines(ev, full = true) {
-  const lines = [full ? `<b>${esc(ev.title)}</b>` : '<b>Занято</b>', `${fmtDay(ev.date)} · ${fmtMin(ev.start)}–${fmtMin(ev.end)}`, ROOM_NAME];
+  const lines = [full ? `<b>${esc(ev.title)}</b>` : '<b>Занято</b>', `${fmtDay(ev.date)} · ${fmtMin(ev.start)}–${fmtMin(ev.end)}`,
+    ev.room ? esc(ev.room.name) : '💻 Онлайн'];
   if (ev.series) lines.splice(2, 0, `🔁 ${seriesText(ev.series)}`);
   const meta = [
     ev.author && `Автор: ${esc(ev.author.name || ev.author.email)}`,
@@ -540,10 +554,11 @@ function notifyCancelled(ev, ids, by, reason) {
 const mentionHtml = p => (p.email.startsWith('@') ? esc(p.email) : `<a href="tg://user?id=${p.tgId}">${esc(p.name || 'участник')}</a>`);
 const START_BOT = 'Чтобы отвечать «Приду / Не приду» и получать приглашения лично, откройте бота и нажмите «Запустить».';
 
-// Уведомление в группу (и тему), если администратор её указал. kind: created | moved | cancelled | invited;
+// Уведомление в группу (и тему), если администратор её указал, — о бронях залов. kind: created | moved | cancelled | invited;
 // mention — позванные, кто ещё не запускал бота: их бот упоминает, даже если уведомления в группу выключены
 function notifyGroup(kind, ev, by, reason, mention = []) {
-  if (!bot || !settings.group_chat_id) return;
+  // онлайн-созвон видят только его участники — в группу о нём не пишем
+  if (!bot || !settings.group_chat_id || !ev.room) return;
   const full = settings.group_notify === '1' && kind !== 'invited';
   if (!full && !mention.length) return;
   const who = mention.map(mentionHtml).join(', ');
@@ -589,8 +604,9 @@ function movedOnRequest(done, events, by) {
     const ev = events.find(e => e.id === q.bookingId);
     if (!ev) continue;
     const full = canSee(q.by, ev), w = q.was;
-    const overlap = w.date === ev.date && w.start < ev.end && ev.start < w.end;
-    const free = !overlap && (w.date > now.date || (w.date === now.date && w.start > now.min));
+    const overlap = w.date === ev.date && w.start < ev.end && ev.start < w.end && w.room === (ev.room?.id ?? null);
+    // прежнее время онлайн-созвона зал не занимало — предлагать нечего
+    const free = !!w.room && !overlap && (w.date > now.date || (w.date === now.date && w.start > now.min));
     informLater([q.by], {
       kind: 'request-done', title: 'Бронь перенесли по вашей просьбе', event: snap(ev, full),
       note: `Было: ${slotText(w)}${by ? ` · Решение: ${by.name}` : ''}`,
@@ -614,14 +630,15 @@ function afterCancel(ev, notify, by, reason, more = []) {
 // ============ «Сообщить, если освободится» ============
 // После отмены или переноса брони: чьё ожидаемое время теперь целиком свободно — тому пишем (один раз)
 // с кнопкой, открывающей новую бронь на это время
-const bookUrl = w => `${WEBAPP_URL}?book=${w.date}_${w.start}_${w.end}`;
+// w.room — зал или его id
+const bookUrl = w => `${WEBAPP_URL}?book=${w.date}_${w.start}_${w.end}${w.room ? '_' + (w.room.id ?? w.room) : ''}`;
 async function notifyFreed() {
   for (const w of await db.takeFreedWatches()) {
     sendTo(w.userId, { type: 'watches' });
     informLater([w.userId], {
-      kind: 'freed', title: 'Зал освободился', event: { id: '', title: ROOM_NAME, date: w.date, start: w.start, end: w.end },
+      kind: 'freed', title: 'Зал освободился', event: { id: '', title: w.room.name, date: w.date, start: w.start, end: w.end, room: w.room },
       note: 'Вы просили сообщить. Время пока свободно — успейте забронировать',
-    }, `🟢 Зал освободился\n\n<b>${ROOM_NAME}</b>\n${fmtDay(w.date)} · ${fmtMin(w.start)}–${fmtMin(w.end)}\n\n` +
+    }, `🟢 Зал освободился\n\n<b>${esc(w.room.name)}</b>\n${fmtDay(w.date)} · ${fmtMin(w.start)}–${fmtMin(w.end)}\n\n` +
       'Вы просили сообщить. Время пока свободно — успейте забронировать.',
     { keyboard: WEBAPP_URL ? [[{ text: 'Забронировать', app: bookUrl(w) }]] : undefined });
   }
@@ -723,7 +740,7 @@ async function botRsvp(me, bookingId, answer) {
 async function botSeriesRsvp(me, seriesId, answer) {
   const evs = await db.setSeriesRsvp(seriesId, me.id, answer);
   if (!evs.length) return { toast: 'Вы больше не участник этих встреч или их отменили', alert: true, keyboard: [] };
-  evs.forEach(broadcastEvent);
+  evs.forEach(e => broadcastEvent(e));
   const ev = evs[0], n = `${evs.length} ${plural(evs.length, 'встреча', 'встречи', 'встреч')}`;
   if (answer === 'declined') {
     informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на повторяющуюся встречу`, event: snap(ev), note: n },
@@ -966,9 +983,13 @@ function broadcast(msg) {
   const line = `data: ${JSON.stringify(msg)}\n\n`;
   for (const res of clients.keys()) res.write(line);
 }
-// бронь — каждой вкладке в том виде, в каком её видно этому пользователю
-function broadcastEvent(ev) {
-  for (const [res, id] of clients) res.write(`data: ${JSON.stringify({ type: 'put', event: viewFor(id, ev) })}\n\n`);
+// бронь — каждой вкладке в том виде, в каком её видно этому пользователю. Онлайн-созвон тем, кому его не видно,
+// не шлём вовсе, а у кого он был виден до изменения (old) — например, его убрали из участников, — убираем
+function broadcastEvent(ev, old) {
+  for (const [res, id] of clients) {
+    const msg = visible(id, ev) ? { type: 'put', event: viewFor(id, ev) } : old && visible(id, old) ? { type: 'delete', id: ev.id } : null;
+    if (msg) res.write(`data: ${JSON.stringify(msg)}\n\n`);
+  }
 }
 // только открытым вкладкам одного пользователя
 function sendTo(userId, msg) {
@@ -1106,6 +1127,34 @@ async function handleAdmin(req, res, url, user) {
     } else return send(res, 400, { error: 'Неизвестное действие' });
     const users = await db.listUsers();
     return send(res, 200, { users: users.map(withRoles), cancelled });
+  }
+
+  // Залы: добавить { name }, переименовать или скрыть { name?, hidden? }. Скрытый зал не выбрать для новых броней.
+  if (url.pathname === '/api/admin/rooms' && req.method === 'GET') return send(res, 200, { rooms: await db.listRooms() });
+  if (url.pathname === '/api/admin/rooms' && req.method === 'POST') {
+    const name = str(((await readBody(req)) || {}).name, 60);
+    if (!name) return send(res, 400, { error: 'Укажите название зала' });
+    if (/^онлайн$/i.test(name)) return send(res, 400, { error: '«Онлайн» — не зал: онлайн-созвоны есть всегда' });
+    const r = await db.addRoom(name);
+    if (r.exists) return send(res, 409, { error: 'Зал с таким названием уже есть — возможно, скрытый' });
+    broadcast({ type: 'rooms' });
+    return send(res, 201, { rooms: await db.listRooms() });
+  }
+  const rm = url.pathname.match(/^\/api\/admin\/rooms\/(\d{1,10})$/);
+  if (rm && req.method === 'PUT') {
+    const b = (await readBody(req)) || {};
+    const name = b.name === undefined ? undefined : str(b.name, 60);
+    if (name !== undefined && !name) return send(res, 400, { error: 'Укажите название зала' });
+    if (name && /^онлайн$/i.test(name)) return send(res, 400, { error: '«Онлайн» — не зал: онлайн-созвоны есть всегда' });
+    if (b.hidden !== undefined && typeof b.hidden !== 'boolean') return send(res, 400, { error: 'hidden — true или false' });
+    const r = await db.updateRoom(Number(rm[1]), { name, hidden: b.hidden });
+    if (r.gone) return send(res, 404, { error: 'Зал не найден' });
+    if (r.exists) return send(res, 409, { error: 'Зал с таким названием уже есть' });
+    if (r.last) return send(res, 400, { error: 'Последний открытый зал скрыть нельзя' });
+    broadcast({ type: 'rooms' });
+    // название зала — в бронях: обновляем их у всех
+    if (name) for (const e of (await db.listBookings()).filter(e => e.room?.id === Number(rm[1]))) broadcastEvent(e);
+    return send(res, 200, { rooms: await db.listRooms() });
   }
 
   if (url.pathname === '/api/admin/settings' && req.method === 'GET') return send(res, 200, await adminSettings());
@@ -1261,7 +1310,12 @@ async function handleApi(req, res, url) {
   }
 
   if (url.pathname === '/api/events' && req.method === 'GET') {
-    return send(res, 200, { events: (await db.listBookings()).map(e => viewFor(user?.id, e)) });
+    return send(res, 200, { events: (await db.listBookings()).filter(e => visible(user?.id, e)).map(e => viewFor(user?.id, e)) });
+  }
+
+  // Залы — для поля «Где» и фильтра; скрытые тоже: у них могут остаться брони
+  if (url.pathname === '/api/rooms' && req.method === 'GET') {
+    return send(res, 200, { rooms: (await db.listRooms()).map(({ id, name, hidden }) => ({ id, name, hidden })) });
   }
 
   if (url.pathname === '/api/directory' && req.method === 'GET') {
@@ -1292,7 +1346,9 @@ async function handleApi(req, res, url) {
     if (!validDate(date) || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 1440 || end <= start) {
       return send(res, 400, { error: 'Некорректное время' });
     }
-    const r = await db.addWatch(user.id, { date, start, end });
+    const [rerr, room] = parseRoom(b.room);
+    if (rerr || room === 'online' || room === null) return send(res, 400, { error: 'Ждать можно только зал' });
+    const r = await db.addWatch(user.id, { date, start, end, room });
     if (r.past) return send(res, 400, { error: 'Это время уже наступило' });
     if (r.free) return send(res, 409, { error: 'Это время уже свободно — бронируйте', free: true });
     if (r.limit) return send(res, 400, { error: 'Ждать можно не больше 20 освобождений сразу — снимите ненужные' });
@@ -1335,6 +1391,7 @@ async function handleApi(req, res, url) {
     if (err) return send(res, 400, { error: err });
     const old = await db.getBooking(id);
     if (old?.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (old && !visible(user?.id, old)) return send(res, 404, { error: 'Бронь не найдена' });
     if (old && !canEdit(user, old)) {
       return send(res, 403, { error: 'Менять бронь могут автор, тот, кто бронировал, и администратор' });
     }
@@ -1345,8 +1402,9 @@ async function handleApi(req, res, url) {
       if (rerr) return send(res, 400, { error: rerr });
       if (id.length > 60) return send(res, 400, { error: 'Слишком длинный id брони' });
       const r = await db.saveSeries(ev, rep, user ? user.id : null);
+      if (r.badRoom) return send(res, 400, { error: 'Такого зала нет — выберите другой' });
       if (r.conflict) return send(res, 409, { error: 'Зал занят во все эти дни', conflict: viewFor(user?.id, r.conflict) });
-      r.events.forEach(broadcastEvent);
+      r.events.forEach(e => broadcastEvent(e, old));
       broadcast({ type: 'directory' });
       notifySaved(r.events[0], r.notify, user, true);
       if (user) {
@@ -1361,13 +1419,14 @@ async function handleApi(req, res, url) {
       if (ev.date !== old.date) return send(res, 400, { error: 'На другой день можно перенести только одну встречу серии' });
       const r = await db.saveSeriesFrom(ev, user ? user.id : null);
       if (!r) return send(res, 410, { error: 'Бронь уже отменена' });
+      if (r.badRoom) return send(res, 400, { error: 'Такого зала нет — выберите другой' });
       if (r.conflicts) {
         return send(res, 409, {
           error: `Зал занят: ${r.conflicts.map(fmtDate).join(', ')}. Выберите другое время или измените только эту встречу`,
           conflict: viewFor(user?.id, r.conflict), dates: r.conflicts,
         });
       }
-      r.events.forEach(broadcastEvent);
+      r.events.forEach(e => broadcastEvent(e, old));
       broadcast({ type: 'directory' });
       notifySaved(r.events[0], exceptAsked(r.notify, r.moveDone), user, true);
       movedOnRequest(r.moveDone, r.events, user);
@@ -1376,8 +1435,9 @@ async function handleApi(req, res, url) {
       return send(res, 200, { event: viewFor(user?.id, r.events[0]), events: views(r.events) });
     }
     const r = await db.saveBooking(ev, user ? user.id : null);
+    if (r.badRoom) return send(res, 400, { error: 'Такого зала нет — выберите другой' });
     if (r.conflict) return send(res, 409, { error: 'Зал уже занят', conflict: viewFor(user?.id, r.conflict) });
-    broadcastEvent(r.event);
+    broadcastEvent(r.event, old);
     broadcast({ type: 'directory' });
     notifySaved(r.event, exceptAsked(r.notify, r.moveDone), user);
     movedOnRequest(r.moveDone, [r.event], user);
@@ -1393,7 +1453,7 @@ async function handleApi(req, res, url) {
   if (!action && req.method === 'DELETE') {
     const b = (await readBody(req)) || {};
     const ev = await db.getBooking(id);
-    if (!ev) return send(res, 404, { error: 'Бронь не найдена' });
+    if (!ev || !visible(user?.id, ev)) return send(res, 404, { error: 'Бронь не найдена' });
     if (ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
     if (!canEdit(user, ev)) return send(res, 403, { error: 'Отменить бронь могут автор, тот, кто бронировал, и администратор — попросите их' });
     if (!same(b.confirm, ev.title)) return send(res, 400, { error: 'Введите тему встречи, чтобы подтвердить отмену' });
@@ -1417,6 +1477,7 @@ async function handleApi(req, res, url) {
   if ((action === 'end' || action === 'extend') && req.method === 'POST') {
     const ev = await db.getBooking(id);
     if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (!visible(user?.id, ev)) return send(res, 404, { error: 'Бронь не найдена' });
     if (!canEdit(user, ev)) return send(res, 403, { error: 'Менять бронь могут автор, тот, кто бронировал, и администратор' });
     const now = localNow();
     if (ev.date !== now.date || ev.start > now.min || ev.end <= now.min) return send(res, 400, { error: 'Встреча сейчас не идёт' });
@@ -1445,6 +1506,7 @@ async function handleApi(req, res, url) {
     const move = action === 'move-request';
     const ev = await db.getBooking(id);
     if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (!visible(user.id, ev)) return send(res, 404, { error: 'Бронь не найдена' });
     if (isOwner(user, ev)) return send(res, 400, { error: `Эту бронь вы можете ${move ? 'перенести' : 'отменить'} сами` });
     if (user.admin && !ev.createdBy?.id && !ev.author?.userId) {
       return send(res, 400, { error: `У брони нет владельца в Telegram — ${move ? 'перенесите' : 'отмените'} её сами` });
@@ -1482,6 +1544,7 @@ async function handleApi(req, res, url) {
     const on = ((await readBody(req)) || {}).on === true;
     const ev = await db.getBooking(id);
     if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (on && !visible(user.id, ev)) return send(res, 404, { error: 'Бронь не найдена' });
     if (on) {
       const now = localNow();
       if (ev.date < now.date || (ev.date === now.date && ev.start <= now.min)) return send(res, 400, { error: 'Встреча уже началась' });

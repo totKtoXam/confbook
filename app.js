@@ -2,7 +2,6 @@
   'use strict';
 
   // ============ Настройки ============
-  const ROOM_NAME = 'Конференц-зал';
   const PREFS_KEY = 'confbook.prefs.v1';
   const STEP = 15; // шаг выбора времени, мин
 
@@ -265,6 +264,7 @@
     author: e.author && personLabel(e.author) ? e.author : null,
     team: String(e.team || ''),
     color: e.hidden ? 'graphite' : COLORS.some(c => c.id === e.color) ? e.color : DEFAULT_COLOR,
+    room: e.room && Number.isInteger(e.room.id) ? { id: e.room.id, name: String(e.room.name || '') } : null,
   });
 
   // Брони общие и живут на сервере (node server.js), сюда приходят вживую.
@@ -393,7 +393,7 @@
     $('#offline').hidden = true;
     hideLogin();
     try {
-      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory(), loadWatches(), loadFollows()]);
+      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory(), loadWatches(), loadFollows(), loadRooms()]);
     } catch (e) { if (blocked) return; snackbar(e.message); }
     renderUser();
     render();
@@ -412,11 +412,12 @@
       openAdmin();
       return;
     }
-    // ?book=<дата>_<начало>_<конец> — «Зал освободился»: сразу новая бронь на это время
-    const book = /^(\d{4}-\d{2}-\d{2})_(\d{1,4})_(\d{1,4})$/.exec(qs.get('book') || '');
+    // ?book=<дата>_<начало>_<конец>[_<зал>] — «Зал освободился»: сразу новая бронь на это время в этом зале
+    const book = /^(\d{4}-\d{2}-\d{2})_(\d{1,4})_(\d{1,4})(?:_(\d{1,10}))?$/.exec(qs.get('book') || '');
     if (book && +book[2] < +book[3] && +book[3] <= 1440) {
       history.replaceState(null, '', location.pathname);
-      bookSlot({ date: book[1], start: +book[2], end: +book[3] });
+      const r = book[4] && roomById(+book[4]);
+      bookSlot({ date: book[1], start: +book[2], end: +book[3], room: r ? asRoom(r) : undefined });
       return;
     }
     if (!id) return;
@@ -430,10 +431,10 @@
 
   // ============ «Сообщить, если освободится» ============
   // Занятое время можно ждать: когда в нём не останется броней, бот напишет (и в ленту), ожидание снимется само
-  const watchOf = (date, start, end) => state.watches.find(w => w.date === date && w.start < end && start < w.end);
+  const watchOf = (date, start, end, room) => room && state.watches.find(w => w.room?.id === room.id && w.date === date && w.start < end && start < w.end);
   const started = (date, start) => { const t = ymd(new Date()); return date < t || (date === t && start <= nowMin()); };
-  async function watchSlot(date, start, end) {
-    state.watches = (await api('POST', 'api/watches', { date, start, end })).watches;
+  async function watchSlot(date, start, end, room) {
+    state.watches = (await api('POST', 'api/watches', { date, start, end, room: room.id })).watches;
     snackbar(`Сообщим в Telegram, когда ${fmtT(start)} – ${fmtT(end)} освободится`);
   }
   async function unwatch(id) {
@@ -449,7 +450,7 @@
   function bookSlot(w) {
     setCursor(parseYmd(w.date));
     render();
-    openEditor({ date: w.date, start: w.start, end: w.end });
+    openEditor({ date: w.date, start: w.start, end: w.end, room: w.room && w.room.id ? asRoom(w.room) : undefined });
   }
 
   // При первом входе человек выбирает, как его показывать: как в Telegram или своим именем
@@ -507,6 +508,9 @@
   }
   async function loadFollows() {
     state.follows = (await api('GET', 'api/follows')).follows;
+  }
+  async function loadRooms() {
+    state.rooms = (await api('GET', 'api/rooms')).rooms;
   }
   async function loadDirectory() {
     const d = await api('GET', 'api/directory');
@@ -644,6 +648,10 @@
     } else if (msg.type === 'follows') {
       loadFollows().then(refresh, () => {});
       return;
+    } else if (msg.type === 'rooms') {
+      // администратор добавил, переименовал или скрыл зал
+      loadRooms().then(() => { if (adminView) adminView.reload(); refresh(); }, () => {});
+      return;
     } else if (msg.type === 'blocked') {
       showBlocked(msg.error);
       return;
@@ -678,15 +686,56 @@
     teams: [],    // справочник команд
     watches: [],  // «сообщить, если освободится»: какое занятое время я жду
     follows: [],  // «напомнить о встрече»: id чужих броней, о которых напомнит бот
+    rooms: [],    // залы { id, name, hidden }: скрытый не выбрать для новой брони, его брони остаются
   };
   let pendingAnim = 0, animSwipe = false, shownView = '';
 
-  const eventsOn = key => state.events.filter(e => e.date === key);
-  const isPast = e => { const t = ymd(new Date()); return e.date < t || (e.date === t && e.end <= nowMin()); };
-  const findConflict = f => state.events.find(e => e.id !== f.id && e.date === f.date && e.start < f.end && f.start < e.end);
+  // ============ Где: залы и онлайн ============
+  // Бронь — в зале (room: { id, name }) или онлайн-созвон (room: null): он зал не занимает и ни с чем не пересекается,
+  // его видят только участники, автор и тот, кто бронировал. Список «Где» в шапке (prefs.place: 'all', 'online'
+  // или id зала) — какие брони показывать в календаре.
+  const openRooms = () => state.rooms.filter(r => !r.hidden);
+  const roomById = id => state.rooms.find(r => r.id === id);
+  const asRoom = r => (r ? { id: r.id, name: r.name } : null);
+  const place = () => (prefs.place === 'online' || roomById(prefs.place) ? prefs.place : 'all');
+  const placeName = ev => (ev.room ? ev.room.name : 'Онлайн');
+  const shown = e => { const p = place(); return p === 'all' || (p === 'online' ? !e.room : e.room?.id === p); };
+  // зал для статуса «Свободен / Занят», «Занять сейчас» и «Найти время»: выбранный в списке (если открыт) или первый
+  const statusRoom = () => { const r = roomById(place()); return r && !r.hidden ? r : openRooms()[0] || null; };
+  // где будет новая бронь: выбрано «Онлайн» — онлайн, иначе этот зал
+  const newRoom = () => (place() === 'online' ? null : asRoom(statusRoom()));
+  // зал брони или черновика f: свой, у сохранённой брони — её, у новой — newRoom()
+  function roomOf(f) {
+    if (f.room !== undefined) return f.room;
+    const ev = f.id && state.events.find(e => e.id === f.id);
+    return ev ? ev.room : newRoom();
+  }
+  const roomEvents = (key, room) => (room ? state.events.filter(e => e.date === key && e.room?.id === room.id) : []);
+  // пункты списка «Где»: все, открытые залы (и выбранный скрытый), онлайн
+  const placeItems = () => [{ value: 'all', label: 'Все' },
+    ...state.rooms.filter(r => !r.hidden || r.id === place()).map(r => ({ value: r.id, label: r.name, hint: r.hidden ? 'скрыт' : '' })),
+    { value: 'online', label: 'Онлайн', hint: 'видят участники' }];
+  function setPlace(p) {
+    if (p === place()) return;
+    prefs.place = p;
+    savePrefs();
+    render();
+  }
+  // у онлайн-созвона — значок камеры
+  const onlineMark = (e, size = 13) => (e.room ? '' : `<span class="ev-online" title="Онлайн">${icon('video', size)}</span>`);
 
-  function findFreeSlot(date, dur, from, excludeId) {
-    const evs = state.events.filter(e => e.date === date && e.id !== excludeId).sort((a, b) => a.start - b.start);
+  // показываются брони выбранного в «Где»; занятость — только по залу
+  const eventsOn = key => state.events.filter(e => e.date === key && shown(e));
+  const isPast = e => { const t = ymd(new Date()); return e.date < t || (e.date === t && e.end <= nowMin()); };
+  // пересечение — только в том же зале; онлайн-созвон ни с чем не пересекается
+  const findConflict = f => {
+    const room = roomOf(f);
+    return room ? state.events.find(e => e.id !== f.id && e.room?.id === room.id && e.date === f.date && e.start < f.end && f.start < e.end) : undefined;
+  };
+
+  // room — зал (по умолчанию тот, где будет новая бронь); онлайн свободен всегда
+  function findFreeSlot(date, dur, from, excludeId, room = newRoom()) {
+    const evs = roomEvents(date, room).filter(e => e.id !== excludeId).sort((a, b) => a.start - b.start);
     let t = from;
     if (date === ymd(new Date())) t = Math.max(t, ceilTo(nowMin(), STEP));
     for (const e of evs) {
@@ -698,10 +747,10 @@
   }
 
   // Свободные окна дня (круглосуточно, сегодня — с текущего времени), куда помещается dur минут: [[начало, конец], …]
-  function freeGaps(date, dur, excludeId) {
+  function freeGaps(date, dur, excludeId, room) {
     let t = date === ymd(new Date()) ? ceilTo(nowMin(), STEP) : 0;
     const out = [];
-    for (const e of eventsOn(date).filter(e => e.id !== excludeId).sort((a, b) => a.start - b.start)) {
+    for (const e of roomEvents(date, room).filter(e => e.id !== excludeId).sort((a, b) => a.start - b.start)) {
       if (e.end <= t) continue;
       if (e.start - t >= dur) out.push([t, e.start]);
       t = Math.max(t, e.end);
@@ -899,7 +948,7 @@
   function miniCalHTML(month, selected, { dots = false } = {}) {
     const start = startOfWeek(month);
     const tKey = ymd(today()), sKey = selected ? ymd(selected) : '';
-    const busy = dots ? new Set(state.events.map(e => e.date)) : null;
+    const busy = dots ? new Set(state.events.filter(shown).map(e => e.date)) : null;
     let html = `<div class="mini-h"><span>${MONTHS[month.getMonth()]} ${month.getFullYear()}</span><span>
       <button class="icon-btn sm" type="button" data-mnav="-1" aria-label="Предыдущий месяц">${icon('left', 20)}</button>
       <button class="icon-btn sm" type="button" data-mnav="1" aria-label="Следующий месяц">${icon('right', 20)}</button></span></div>
@@ -988,6 +1037,10 @@
   function renderTopbar() {
     $('#periodTitle').textContent = periodTitle();
     $('#viewBtnLabel').textContent = VIEWS[state.view].label;
+    const pb = $('#placeBtn'), p = place();
+    pb.hidden = !state.rooms.length;
+    pb.innerHTML = `${icon(p === 'online' ? 'video' : 'room', 18)}<span>${esc(placeItems().find(x => x.value === p).label)}</span>${icon('caret', 20)}`;
+    pb.setAttribute('aria-label', `Где: ${placeItems().find(x => x.value === p).label}`);
     $('#mPeriod').innerHTML = `<span>${esc(mobileTitle())}</span>${icon('caret', 20)}`;
     const t = new Date(), mt = $('#mToday');
     mt.textContent = `Сегодня, ${WD_SHORT[wdi(t)].toLowerCase()} ${t.getDate()} ${MONTHS_GEN[t.getMonth()]}`;
@@ -1010,6 +1063,9 @@
     el.innerHTML = `<div class="vw-grid">${Object.entries(VIEWS).map(([v, x]) =>
       `<button type="button" class="vw-opt${v === state.view ? ' active' : ''}" data-view="${v}" aria-pressed="${v === state.view}">
         <span class="tb-ic">${icon(VIEW_IC[v], 22)}</span>${x.label}</button>`).join('')}</div>
+      ${state.rooms.length ? `<div class="vw-place" role="group" aria-label="Где">${placeItems().map(x =>
+        `<button type="button" class="f-chip${x.value === place() ? ' on' : ''}" data-place="${x.value}" aria-pressed="${x.value === place()}">${
+          x.value === 'online' ? icon('video', 16) : x.value === 'all' ? '' : icon('room', 16)}${esc(x.label)}</button>`).join('')}</div>` : ''}
       <div class="vw-cal"></div>
       <div class="pop-actions"><button type="button" class="btn-text" data-today>Сегодня</button></div>`;
     const cal = $('.vw-cal', el);
@@ -1023,6 +1079,13 @@
       const day = e.target.closest('[data-day]');
       if (day) { closeLayer(L); goTo(parseYmd(day.dataset.day)); return; }
       if (e.target.closest('[data-today]')) { closeLayer(L); goTo(today()); return; }
+      const pl = e.target.closest('[data-place]');
+      if (pl) {
+        closeLayer(L);
+        haptic();
+        setPlace(/^\d+$/.test(pl.dataset.place) ? Number(pl.dataset.place) : pl.dataset.place);
+        return;
+      }
       const b = e.target.closest('[data-view]');
       if (!b) return;
       closeLayer(L);
@@ -1373,7 +1436,7 @@
     if (state.watches.length) {
       html += '<div class="mine-day">Жду освобождения</div>' + state.watches.map(w => `<div class="mine-w">${icon('bell', 20)}
         <span class="mine-main"><span class="mine-title">${dayLabel(parseYmd(w.date))}, ${fmtT(w.start)} – ${fmtT(w.end)}</span>
-          <small>Сообщим в Telegram, когда зал освободится</small></span>
+          <small>${esc(w.room?.name || 'Зал')} · сообщим в Telegram, когда освободится</small></span>
         <button type="button" class="icon-btn" data-unwatch="${w.id}" aria-label="Не ждать" title="Не ждать">${icon('close', 20)}</button></div>`).join('');
     }
     el.innerHTML = html;
@@ -1422,6 +1485,7 @@
       <div class="adm-tabs" role="tablist">
         <button type="button" role="tab" data-tab="users">Пользователи<span class="badge warn" data-pending hidden></span></button>
         <button type="button" role="tab" data-tab="people">Участники</button>
+        <button type="button" role="tab" data-tab="rooms">Залы</button>
         <button type="button" role="tab" data-tab="settings">Настройки</button>
         <button type="button" role="tab" data-tab="log">Журнал</button>
       </div>
@@ -1611,6 +1675,80 @@
           renderPeople();
           snackbar(`${p.name || p.email} убран из участников`);
         },
+      });
+    }
+
+    // --- залы ---
+    async function showRooms() {
+      body.innerHTML = `<div class="adm-tools">
+          <form class="adm-add" data-room-add>
+            <input class="f-input" data-room-in placeholder="Название нового зала" maxlength="60" autocomplete="off" aria-label="Название нового зала">
+            <button type="submit" class="btn-filled">Добавить</button>
+          </form>
+          <div class="auth-err" data-err="room" role="alert" hidden></div>
+          <p class="f-hint">Залы — в поле «Где» у брони и в списке над календарём. Скрытый зал не выбрать для новых броней,
+            его брони остаются. «Онлайн» есть всегда: онлайн-созвон зал не занимает, его видят только участники, автор и тот, кто бронировал.</p>
+        </div><ul class="adm-list"><li class="adm-empty">Загрузка…</li></ul>`;
+      try { v.rooms = (await api('GET', 'api/admin/rooms')).rooms; } catch (e) { snackbar(e.message); return; }
+      renderRooms();
+    }
+    function renderRooms() {
+      const list = $('.adm-list', body);
+      if (!list || !v.rooms || v.tab !== 'rooms') return;
+      list.innerHTML = v.rooms.map(r => `<li class="adm-u adm-room ${r.hidden ? 'st-blocked' : 'st-approved'}">
+          <span class="adm-room-ic">${icon('room', 22)}</span>
+          <div class="adm-main"><div class="adm-n">${esc(r.name)}</div>
+            <div class="adm-st"><span class="st-dot"></span>${r.hidden ? 'Скрыт — новые брони не принимает' : 'Открыт'}${
+              r.upcoming ? ` · впереди ${r.upcoming} ${plural(r.upcoming, 'бронь', 'брони', 'броней')}` : ''}</div></div>
+          <div class="adm-act"><button type="button" class="btn-text sm" data-room-ren="${r.id}">Переименовать</button>
+            <button type="button" class="btn-text sm${r.hidden ? '' : ' danger'}" data-room-hide="${r.id}">${r.hidden ? 'Показать' : 'Скрыть'}</button></div></li>`).join('');
+    }
+    async function addRoom(btn) {
+      const inp = $('[data-room-in]', body);
+      err('room');
+      const name = inp.value.trim();
+      if (!name) { err('room', 'Впишите название зала'); inp.focus(); return; }
+      setBusy(btn, true);
+      try {
+        v.rooms = (await api('POST', 'api/admin/rooms', { name })).rooms;
+        inp.value = '';
+        renderRooms();
+        snackbar(`Зал «${name}» добавлен`);
+      } catch (e) { err('room', e.message); }
+      finally { setBusy(btn, false); }
+    }
+    function renameRoom(id) {
+      const r = v.rooms.find(x => x.id === id);
+      if (!r) return;
+      confirmDialog({
+        title: 'Переименовать зал',
+        html: `Новое название увидят все — в бронях, поле «Где» и списке над календарём.`,
+        extra: `<label class="f-label" for="cdRoom">Название</label>
+          <input id="cdRoom" class="f-input" maxlength="60" autocomplete="off" value="${esc(r.name)}">`,
+        ok: 'Сохранить',
+        invalid: el => !$('#cdRoom', el).value.trim() || $('#cdRoom', el).value.trim() === r.name,
+        async onSubmit({ el }) {
+          v.rooms = (await api('PUT', `api/admin/rooms/${id}`, { name: $('#cdRoom', el).value.trim() })).rooms;
+          renderRooms();
+        },
+      });
+    }
+    async function hideRoom(id, btn) {
+      const r = v.rooms.find(x => x.id === id);
+      if (!r) return;
+      const put = async hidden => { v.rooms = (await api('PUT', `api/admin/rooms/${id}`, { hidden })).rooms; renderRooms(); };
+      if (r.hidden) {
+        setBusy(btn, true);
+        try { await put(false); snackbar(`Зал «${r.name}» снова можно бронировать`); } catch (e) { setBusy(btn, false); snackbar(e.message); }
+        return;
+      }
+      confirmDialog({
+        title: `Скрыть «${r.name}»?`,
+        html: `Зал пропадёт из поля «Где» — новые брони в нём сделать будет нельзя.
+          ${r.upcoming ? `Брони, что уже есть (впереди — ${r.upcoming}), останутся, их можно менять и отменять.` : 'Будущих броней в нём нет.'}
+          Вернуть зал можно кнопкой «Показать».`,
+        ok: 'Скрыть', danger: true,
+        async onSubmit() { await put(true); snackbar(`Зал «${r.name}» скрыт`); },
       });
     }
 
@@ -1810,7 +1948,8 @@
 
     function show() {
       syncTabs();
-      if (v.tab === 'users') showUsers(); else if (v.tab === 'people') showPeople(); else if (v.tab === 'log') showLog(); else showSettings();
+      if (v.tab === 'users') showUsers(); else if (v.tab === 'people') showPeople(); else if (v.tab === 'rooms') showRooms();
+      else if (v.tab === 'log') showLog(); else showSettings();
     }
     el.addEventListener('click', e => {
       const t = e.target.closest('[data-tab]');
@@ -1832,10 +1971,15 @@
       if (pf) { v.pf = pf.dataset.pf; renderPeople(); return; }
       const del = e.target.closest('[data-gp-del]');
       if (del) { removePerson(Number(del.dataset.gpDel)); return; }
+      const ren = e.target.closest('[data-room-ren]');
+      if (ren) { renameRoom(Number(ren.dataset.roomRen)); return; }
+      const hide = e.target.closest('[data-room-hide]');
+      if (hide) { hideRoom(Number(hide.dataset.roomHide), hide); return; }
       const u = e.target.closest('[data-uact]');
       if (u) userAction(Number(u.dataset.uid), u.dataset.uact, u);
     });
     el.addEventListener('submit', e => {
+      if (e.target.matches('[data-room-add]')) { e.preventDefault(); addRoom($('button[type=submit]', e.target)); return; }
       if (!e.target.matches('[data-gp-add]')) return;
       e.preventDefault();
       addPeople($('button[type=submit]', e.target));
@@ -1847,6 +1991,7 @@
         if (v.tab === 'users' && !layers.some(x => x.el.classList.contains('confirm-card'))) {
           api('GET', 'api/admin/users').then(r => { v.users = r.users; renderList(); }, () => {});
         }
+        if (v.tab === 'rooms') api('GET', 'api/admin/rooms').then(r => { v.rooms = r.rooms; renderRooms(); }, () => {});
       },
     };
     show();
@@ -1866,10 +2011,13 @@
       .map(r => `<div class="legend-i"><span class="legend-sw rel-${r}">${relMark(r, 12)}</span>${REL[r].label}</div>`).join('')}</div>`;
   }
 
-  // Статус зала: карточка в боковой панели и плашка в шапке телефона
+  // Статус зала (выбранного в «Где» или первого): карточка в боковой панели и плашка в шапке телефона
   function renderRoom() {
-    const key = ymd(new Date()), m = nowMin();
-    const evs = eventsOn(key).sort((a, b) => a.start - b.start);
+    const key = ymd(new Date()), m = nowMin(), room = statusRoom();
+    const pill = $('#roomPill');
+    pill.hidden = !room;
+    if (!room) { $('#roomStatus').innerHTML = ''; return; }
+    const evs = roomEvents(key, room).sort((a, b) => a.start - b.start);
     const cur = evs.find(e => e.start <= m && m < e.end);
     const next = cur ? null : evs.find(e => e.start > m);
     let until = cur ? cur.end : 0;
@@ -1879,15 +2027,14 @@
     const sub = cur ? `<button type="button" class="room-sub" data-id="${cur.id}">${esc(cur.title)}</button>`
       : next ? `<button type="button" class="room-sub" data-id="${next.id}">Далее: ${esc(next.title)}</button>` : '';
     const now = takeNowOptions();
-    $('#roomStatus').innerHTML = `<div class="room ${cls}"><div class="room-h">${icon('room', 18)}${esc(ROOM_NAME)}</div>
+    $('#roomStatus').innerHTML = `<div class="room ${cls}"><div class="room-h">${icon('room', 18)}${esc(room.name)}</div>
       <div class="room-s"><span class="pulse"></span>${status}</div>${sub}
       ${now ? `<button type="button" class="btn-outline room-now" data-act="take-now">${icon('bolt', 18)}Занять сейчас</button>` : ''}</div>
       <button type="button" class="btn-text find-btn" data-act="find">${icon('search', 18)}Найти свободное время</button>`;
-    const pill = $('#roomPill');
     pill.className = `room-pill hide-d ${cls}`;
     pill.dataset.id = (cur || next || {}).id || '';
-    pill.setAttribute('aria-label', `${ROOM_NAME}: ${status.toLowerCase()}`);
-    pill.innerHTML = `<span class="rp-h">${icon('room', 12)}${esc(ROOM_NAME)}</span><span class="rp-s"><span class="pulse"></span>${status}</span>`;
+    pill.setAttribute('aria-label', `${room.name}: ${status.toLowerCase()}`);
+    pill.innerHTML = `<span class="rp-h">${icon('room', 12)}${esc(room.name)}</span><span class="rp-s"><span class="pulse"></span>${status}</span>`;
   }
 
   // ============ Рендер: день / неделя ============
@@ -1911,7 +2058,7 @@
   function eventSummary(e, rel) {
     const n = e.participants.length;
     return [
-      e.title || '(Без названия)', `${fmtT(e.start)} – ${fmtT(e.end)}`,
+      e.title || '(Без названия)', `${fmtT(e.start)} – ${fmtT(e.end)}`, placeName(e),
       e.author && `Автор: ${personLabel(e.author)}`, e.team && `Команда: ${e.team}`,
       n && `${n} ${plural(n, 'участник', 'участника', 'участников')}`, state.me && REL[rel].label,
     ].filter(Boolean).join('\n');
@@ -1920,6 +2067,7 @@
   function eventMeta(e) {
     const n = e.participants.length;
     return [
+      e.room && place() === 'all' && state.rooms.length > 1 && `<span class="ev-room">${esc(e.room.name)}</span>`,
       e.author && `<span class="ev-who">${esc(personLabel(e.author))}</span>`,
       e.team && `<span class="ev-team">${esc(e.team)}</span>`,
       n && `<span class="ev-n">${icon('people', 13)}${n}</span>`,
@@ -1932,7 +2080,7 @@
     const top = e.start / 60 * H, hgt = Math.max(dur / 60 * H - 2, 14);
     const short = dur < 45;
     const rel = relation(e);
-    const title = relMark(rel) + (esc(e.title) || '(Без названия)');
+    const title = relMark(rel) + onlineMark(e) + (esc(e.title) || '(Без названия)');
     const time = `${fmtT(e.start)} – ${fmtT(e.end)}`;
     const meta = eventMeta(e);
     // высокий блок: тема, время, автор с командой и участниками; средний — время и подпись в одну строку
@@ -1990,7 +2138,7 @@
         <button type="button" class="mc-dn${key === tKey ? ' is-today' : ''}" data-goto="${key}" aria-label="${fmtDateLong(d)}">${label}</button>
         <div class="mc-evs">${evs.map(e => {
           const rel = relation(e);
-          return `<div class="chip rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" title="${esc(eventSummary(e, rel))}" style="--ev:${colorOf(e.color)}"><span class="dot"></span><span class="chip-t">${fmtT(e.start)}</span>${relMark(rel, 11)}<span class="chip-title">${esc(e.title) || '(Без названия)'}</span></div>`;
+          return `<div class="chip rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" title="${esc(eventSummary(e, rel))}" style="--ev:${colorOf(e.color)}"><span class="dot"></span><span class="chip-t">${fmtT(e.start)}</span>${relMark(rel, 11)}${onlineMark(e, 11)}<span class="chip-title">${esc(e.title) || '(Без названия)'}</span></div>`;
         }).join('')}</div></div>`;
     }
     main.innerHTML = html + '</div></div>';
@@ -2023,13 +2171,13 @@
   // ============ Рендер: расписание ============
   function renderSchedule() {
     const from = ymd(state.cursor), to = ymd(addDays(state.cursor, 180));
-    const evs = state.events.filter(e => e.date >= from && e.date <= to)
+    const evs = state.events.filter(e => e.date >= from && e.date <= to && shown(e))
       .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
     if (!evs.length) {
       main.innerHTML = `<div class="sv"><div class="empty">
         <svg viewBox="0 0 120 96" width="120" height="96" aria-hidden="true"><rect x="14" y="14" width="92" height="74" rx="10" fill="var(--sel)"/><rect x="14" y="14" width="92" height="20" rx="10" fill="var(--primary)"/><rect x="14" y="26" width="92" height="8" fill="var(--primary)"/><circle cx="40" cy="58" r="6" fill="var(--primary)" opacity=".5"/><circle cx="60" cy="58" r="6" fill="var(--primary)" opacity=".5"/><circle cx="80" cy="58" r="6" fill="var(--primary)" opacity=".5"/></svg>
         <div class="empty-t">Ничего не запланировано</div>
-        <div class="empty-s">Начиная с ${state.cursor.getDate()} ${MONTHS_GEN[state.cursor.getMonth()]} зал полностью свободен.</div>
+        <div class="empty-s">Начиная с ${state.cursor.getDate()} ${MONTHS_GEN[state.cursor.getMonth()]} ${place() === 'online' ? 'онлайн-созвонов нет' : place() === 'all' ? 'ничего нет' : 'зал полностью свободен'}.</div>
         <button type="button" class="btn-filled" data-act="create">${icon('add', 18)}Забронировать</button></div></div>`;
       return;
     }
@@ -2048,7 +2196,7 @@
           const rel = relation(e), meta = eventMeta(e);
           return `<div class="sc-ev rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" style="--ev:${colorOf(e.color)}">
             <span class="dot"></span><span class="sc-time">${fmtT(e.start)} – ${fmtT(e.end)}</span>
-            <span class="sc-title"><span class="sc-t">${relMark(rel, 14)}${esc(e.title) || '(Без названия)'}</span>${meta ? `<span class="sc-meta">${meta}</span>` : ''}</span>${people}</div>`;
+            <span class="sc-title"><span class="sc-t">${relMark(rel, 14)}${onlineMark(e, 14)}${esc(e.title) || '(Без названия)'}</span>${meta ? `<span class="sc-meta">${meta}</span>` : ''}</span>${people}</div>`;
         }).join('')}</div></div>`;
     }
     main.innerHTML = html + '</div>';
@@ -2079,8 +2227,9 @@
   // ============ «Занять сейчас» ============
   // Зал свободен: бронь с этой минуты (с 5-минутной отметкой) на 15, 30 или 60 минут — но не дольше, чем до следующей брони.
   // null — зал занят или до следующей брони меньше 10 минут.
-  function takeNowOptions() {
-    const key = ymd(new Date()), m = nowMin(), evs = eventsOn(key);
+  function takeNowOptions(room = statusRoom()) {
+    if (!room) return null;
+    const key = ymd(new Date()), m = nowMin(), evs = roomEvents(key, room);
     if (evs.some(e => e.start <= m && m < e.end)) return null;
     const start = Math.max(floorTo(m, 5), ...evs.filter(e => e.end <= m).map(e => e.end));
     const limit = Math.min(1440, ...evs.filter(e => e.start > m).map(e => e.start));
@@ -2099,7 +2248,7 @@
     const self = me();
     const ev = {
       id: uid(), title: `Бронь — ${self?.name || state.me?.name || 'без темы'}`, date: ymd(new Date()), start, end,
-      description: '', links: [], participants: self ? [self] : [], author: self, team: '', color: DEFAULT_COLOR,
+      room: asRoom(statusRoom()), description: '', links: [], participants: self ? [self] : [], author: self, team: '', color: DEFAULT_COLOR,
       createdAt: Date.now(), updatedAt: Date.now(),
     };
     try {
@@ -2120,20 +2269,22 @@
     let d = addDays(parseYmd(ev.date), 7);
     while (started(ymd(d), ev.start)) d = addDays(d, 7);
     const first = d;
-    for (let i = 0; i < 26 && findConflict({ id: null, date: ymd(d), start: ev.start, end: ev.end }); i++) d = addDays(d, 7);
-    if (findConflict({ id: null, date: ymd(d), start: ev.start, end: ev.end })) d = first;
+    const busy = date => findConflict({ id: null, date, start: ev.start, end: ev.end, room: ev.room });
+    for (let i = 0; i < 26 && busy(ymd(d)); i++) d = addDays(d, 7);
+    if (busy(ymd(d))) d = first;
     const strip = p => ({ id: p.id, name: p.name, email: p.email });
     openEditor({
-      title: ev.title, date: ymd(d), start: ev.start, end: ev.end, description: ev.description, links: ev.links,
+      title: ev.title, date: ymd(d), start: ev.start, end: ev.end, room: ev.room, description: ev.description, links: ev.links,
       participants: ev.participants.map(strip), author: ev.author && strip(ev.author), team: ev.team, color: ev.color,
     });
   }
 
   // ============ «Найти время» ============
   // Свободные окна зала на две недели вперёд (все дни, круглосуточно), куда помещается встреча нужной длины.
-  // Нажатие на окно — новая бронь с его начала; onPick — вместо новой брони вернуть время (из редактора).
+  // Нажатие на окно — новая бронь с его начала; onPick — вместо новой брони вернуть время (из редактора, зал — его).
   const FIND_DURS = [30, 60, 90, 120];
-  function openFinder({ dur = 60, onPick, excludeId } = {}) {
+  function openFinder({ dur = 60, onPick, excludeId, room = asRoom(statusRoom()) } = {}) {
+    if (!room) { snackbar('Нет ни одного открытого зала'); return; }
     const mobile = isMobile();
     const el = document.createElement('div');
     el.className = (mobile ? 'sheet' : 'name-card') + ' finder';
@@ -2146,10 +2297,13 @@
       el.innerHTML = `
         <div class="fd-h"><h2 id="fdT">Найти время</h2>
           <button type="button" class="icon-btn" data-act="close" aria-label="Закрыть" title="Закрыть">${icon('close', 20)}</button></div>
+        ${!onPick && openRooms().length > 1 ? `<div class="fd-durs fd-rooms" role="group" aria-label="Зал">${openRooms().map(r =>
+          `<button type="button" class="f-chip${r.id === room.id ? ' on' : ''}" data-froom="${r.id}" aria-pressed="${r.id === room.id}">${icon('room', 16)}${esc(r.name)}</button>`).join('')}</div>`
+          : `<div class="pop-hint fd-room">${icon('room', 16)}${esc(room.name)}</div>`}
         <div class="fd-durs" role="group" aria-label="Длительность встречи">${durs.map(m =>
           `<button type="button" class="f-chip${m === dur ? ' on' : ''}" data-dur="${m}" aria-pressed="${m === dur}">${fmtDur(m)}</button>`).join('')}</div>
         <div class="fd-list">${days.map(d => {
-          const gaps = freeGaps(ymd(d), dur, excludeId);
+          const gaps = freeGaps(ymd(d), dur, excludeId, room);
           return `<div class="fd-day"><div class="fd-dl">${dayLabel(d)}</div><div class="fd-gaps">${gaps.length
             ? gaps.map(([a, b]) => `<button type="button" class="fd-gap" data-date="${ymd(d)}" data-start="${a}">${fmtT(a)} – ${fmtEnd(b)}</button>`).join('')
             : '<span class="pop-hint">Свободного окна нет</span>'}</div></div>`;
@@ -2163,11 +2317,13 @@
       if (e.target.closest('[data-act=close]')) { closeLayer(L); return; }
       const db = e.target.closest('[data-dur]');
       if (db) { dur = Number(db.dataset.dur); haptic(); draw(); return; }
+      const fr = e.target.closest('[data-froom]');
+      if (fr) { room = asRoom(roomById(Number(fr.dataset.froom))); haptic(); draw(); return; }
       const g = e.target.closest('[data-start]');
       if (!g) return;
       const pick = { date: g.dataset.date, start: Number(g.dataset.start), end: Number(g.dataset.start) + dur };
       closeLayer(L);
-      if (onPick) onPick(pick); else openEditor(pick);
+      if (onPick) onPick(pick); else openEditor({ ...pick, room });
     });
   }
 
@@ -2196,20 +2352,22 @@
     const canAsk = remote && !past && rel !== 'mine' && (!own || !!(ev.createdBy?.id || ev.author?.userId));
     const asked = myRequest(ev);
     // ждать освобождения можно чужую бронь, которая ещё не началась
-    const canWatch = remote && !own && rel !== 'mine' && !started(ev.date, ev.start);
-    const watching = canWatch && watchOf(ev.date, ev.start, ev.end);
+    const canWatch = remote && !!ev.room && !own && rel !== 'mine' && !started(ev.date, ev.start);
+    const watching = canWatch && watchOf(ev.date, ev.start, ev.end, ev.room);
     // напомнить о чужой встрече, как участнику, — колокольчиком в шапке
     const canFollow = remote && rel === 'other' && !started(ev.date, ev.start);
     const following = canFollow && state.follows.includes(ev.id);
     // идущая встреча: владелец может освободить зал раньше или продлить на 15 или 30 минут, если дальше свободно;
     // после «Закончили» встреча идёт ещё до ближайших 5 минут — кнопку больше не показываем
     const live = own && ev.date === ymd(new Date()) && ev.start <= nowMin() && nowMin() < ev.end;
-    const blocked = m => (ev.end + m > 1440 ? 'midnight' : state.events.find(x => x.id !== ev.id && x.date === ev.date && x.start < ev.end + m && x.end > ev.end));
+    const blocked = m => (ev.end + m > 1440 ? 'midnight'
+      : !!ev.room && state.events.find(x => x.id !== ev.id && x.room?.id === ev.room.id && x.date === ev.date && x.start < ev.end + m && x.end > ev.end));
     const b15 = live && blocked(15), b30 = live && blocked(30);
     const why = (b, m) => (b === 'midnight' ? `${m === 15 ? 'Продлить' : 'На 30 минут'} нельзя — дальше полночь`
       : `${m === 15 ? 'Продлить' : 'На 30 минут'} нельзя: с ${fmtT(b.start)} зал занят`);
-    const liveHint = [ev.ended && `Встречу закончили — зал свободен с ${fmtT(ev.end)}`, b15 ? why(b15, 15) : b30 && why(b30, 30),
-      !ev.ended && !b15 && !b30 && '«Закончили» освободит зал сейчас — его смогут занять другие'].filter(Boolean).join('. ');
+    const liveHint = [ev.ended && (ev.room ? `Встречу закончили — зал свободен с ${fmtT(ev.end)}` : `Встречу закончили в ${fmtT(ev.end)}`),
+      b15 ? why(b15, 15) : b30 && why(b30, 30),
+      ev.room && !ev.ended && !b15 && !b30 && '«Закончили» освободит зал сейчас — его смогут занять другие'].filter(Boolean).join('. ');
     // кто и когда забронировал; имя — если бронировал не автор
     const byOther = ev.createdBy && ev.createdBy.name && (!ev.author || ev.author.name !== ev.createdBy.name);
     const byLine = [byOther && `Забронировал(а): ${esc(ev.createdBy.name)}`, ev.createdAt && `${byOther ? '' : 'Забронировано '}${fmtStamp(ev.createdAt)}`]
@@ -2248,7 +2406,8 @@
           <button type="button" data-rsvp="accepted" class="${rel === 'going' ? 'on' : ''}" aria-pressed="${rel === 'going'}">${icon('check', 18)}Приду</button>
           <button type="button" data-rsvp="declined" class="${rel === 'declined' ? 'on' : ''}" aria-pressed="${rel === 'declined'}">${icon('close', 18)}Не приду</button>
         </div></div></div>` : ''}
-      <div class="pop-row">${icon('room', 20)}<div class="pop-main">${esc(ROOM_NAME)}</div></div>
+      <div class="pop-row">${icon(ev.room ? 'room' : 'video', 20)}<div class="pop-main">${esc(placeName(ev))}${
+        ev.room ? '' : '<div class="pop-hint">Онлайн-созвон видят только участники, автор и тот, кто бронировал</div>'}</div></div>
       ${ev.author ? `<div class="pop-row">${icon('person', 20)}<div class="pop-main"><div class="pp-k">Автор</div>
         <div class="pp-inline">${avatar(ev.author, 24)}<span class="pp-n">${esc(personLabel(ev.author))}</span></div></div></div>` : ''}
       ${ev.team ? `<div class="pop-row">${icon('team', 20)}<div class="pop-main"><div class="pp-k">Команда</div><div>${esc(ev.team)}</div></div></div>` : ''}
@@ -2320,7 +2479,7 @@
         haptic();
         setBusy(b, true);
         try {
-          if (a === 'watch') await watchSlot(ev.date, ev.start, ev.end);
+          if (a === 'watch') await watchSlot(ev.date, ev.start, ev.end, ev.room);
           else { await unwatch(watching.id); snackbar('Больше не ждём'); }
           reopen(ev);
         } catch (err) { setBusy(b, false); snackbar(err.message); }
@@ -2363,7 +2522,7 @@
   async function shareEvent(ev) {
     const url = new URL(location.pathname, location.origin);
     url.searchParams.set('event', ev.id);
-    const text = `${ev.hidden ? 'Бронь' : ev.title || 'Встреча'} — ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}, ${ROOM_NAME}`;
+    const text = `${ev.hidden ? 'Бронь' : ev.title || 'Встреча'} — ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}, ${ev.room ? ev.room.name : 'онлайн'}`;
     if (inTg) {
       try { tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`); return; } catch { /* старый клиент — копируем */ }
     } else if (isMobile() && navigator.share) {
@@ -2654,6 +2813,7 @@
       author: src.author ? { ...src.author } : (isNew && self ? self : null),
       team: src.team || '',
       color: src.color || DEFAULT_COLOR,
+      room: src.room !== undefined ? src.room : newRoom(), // null — онлайн
       every: 0, days: [], until: '', untilSet: false, // повтор — только у новой брони; every 0 — не повторять
     };
     let pickedDate = f.date; // дата, выбранная в форме, — от неё ищем первую встречу серии
@@ -2666,7 +2826,7 @@
     el.innerHTML = `
       <div class="dlg-bar">
         <button type="button" class="icon-btn" data-act="cancel" aria-label="Закрыть" title="Закрыть">${icon('close')}</button>
-        <div class="dlg-bar-title">${isNew ? 'Новая бронь' : 'Изменить бронь'}<span class="hide-m"> · ${esc(ROOM_NAME)}</span></div>
+        <div class="dlg-bar-title">${isNew ? 'Новая бронь' : 'Изменить бронь'}</div>
         <button type="button" class="btn-filled hide-d" data-act="save">Сохранить</button>
       </div>
       <div class="dlg-body">
@@ -2679,6 +2839,9 @@
             <input class="f-chip f-time" data-pick="end" aria-label="Окончание" autocomplete="off" inputmode="numeric">
             <span class="f-dur"></span>
           </div></div></div>
+        <div class="f-row"><span class="f-where-ic"></span><div class="f-field">
+          <div class="f-when"><button type="button" class="f-chip f-where" data-pick="where" aria-haspopup="listbox"></button></div>
+          <div class="f-hint f-where-note" hidden></div></div></div>
         ${isNew ? `<div class="f-row">${icon('repeat')}<div class="f-field">
           <div class="f-when"><button type="button" class="f-chip f-rule" data-pick="rule" aria-label="Повтор"></button>
             <span class="f-until-w" hidden><span>до</span><button type="button" class="f-chip f-until" data-pick="until" aria-label="Повторять до"></button></span></div>
@@ -2739,13 +2902,13 @@
       // не перерисовываем тот же текст — иначе теряется клик по кнопке внутри
       // занятое время можно ждать, пока оно не наступило
       const canWatch = !!state.me && !started(f.date, f.start);
-      const w = canWatch && state.watches.find(x => x.date === f.date && x.start === f.start && x.end === f.end);
+      const w = canWatch && state.watches.find(x => x.room?.id === f.room.id && x.date === f.date && x.start === f.start && x.end === f.end);
       const key = `${c.id}|${f.date}|${f.start}|${f.end}|${w ? w.id : canWatch}`;
       if (errEl._key === key && !errEl.hidden) return c;
       errEl._key = key;
-      const slot = findFreeSlot(f.date, f.end - f.start, f.start, f.id);
+      const slot = findFreeSlot(f.date, f.end - f.start, f.start, f.id, f.room);
       errEl._slot = slot;
-      errEl.innerHTML = `${icon('warn', 18)}<div>Зал уже занят: ${c.hidden ? '' : `<b>${esc(c.title) || '(Без названия)'}</b>, `}${fmtT(c.start)} – ${fmtT(c.end)}${c.hidden && c.author ? ` (${esc(personLabel(c.author))})` : ''}.
+      errEl.innerHTML = `${icon('warn', 18)}<div>${esc(f.room.name)} уже занят: ${c.hidden ? '' : `<b>${esc(c.title) || '(Без названия)'}</b>, `}${fmtT(c.start)} – ${fmtT(c.end)}${c.hidden && c.author ? ` (${esc(personLabel(c.author))})` : ''}.
         ${slot ? `<button type="button" class="btn-link" data-act="use-slot">Ближайшее свободное время: ${fmtT(slot.start)} – ${fmtT(slot.end)}</button>` : 'В этот день подходящего свободного окна нет.'}
         <button type="button" class="btn-link" data-act="find-slot">Найти время в другие дни</button>
         ${w ? `<div class="f-watch">${icon('bell', 16)}Сообщим, когда ${fmtT(w.start)} – ${fmtT(w.end)} освободится</div>`
@@ -2778,8 +2941,34 @@
       if ((parseYmd(f.until) - parseYmd(f.date)) / 864e5 > SERIES_DAYS) return { error: 'Повторять можно не дольше полугода' };
       const dates = seriesDates(f.date, f.every, f.days, f.until);
       if (dates.length < 2) return { error: 'Выходит одна встреча — выберите дату окончания позже' };
-      return { dates, busy: dates.filter(date => findConflict({ id: null, date, start: f.start, end: f.end })) };
+      return { dates, busy: dates.filter(date => findConflict({ id: null, date, start: f.start, end: f.end, room: f.room })) };
     }
+    // --- где ---
+    const whereBtn = q('[data-pick=where]'), whereNote = q('.f-where-note'), whereIc = q('.f-where-ic');
+    function syncWhere() {
+      whereIc.innerHTML = icon(f.room ? 'room' : 'video');
+      whereBtn.textContent = f.room ? f.room.name : 'Онлайн';
+      whereBtn.setAttribute('aria-label', `Где: ${whereBtn.textContent}`);
+      whereNote.hidden = !!f.room;
+      whereNote.textContent = 'Зал не занимается. Ссылку на созвон добавьте ниже — у участников появится кнопка «Подключиться». '
+        + 'Созвон видят только участники, автор и тот, кто бронировал.';
+    }
+    whereBtn.addEventListener('click', () => {
+      const cur = f.room ? f.room.id : 'online';
+      const items = state.rooms.filter(r => !r.hidden || r.id === cur)
+        .map(r => ({ value: r.id, label: r.name, hint: r.hidden ? 'скрыт' : '' }))
+        .concat({ value: 'online', label: 'Онлайн', hint: 'без зала' });
+      openMenu(whereBtn, items, v => {
+        if (v === cur) return;
+        f.room = v === 'online' ? null : asRoom(roomById(v));
+        // онлайн-созвону нужна ссылка — сразу поле под неё
+        if (!f.room && !f.links.length) { f.links.push(''); renderLinks(); }
+        syncWhere();
+        syncWhen();
+        if (!f.room) $$('.f-input', linksBox).find(i => !i.value)?.focus();
+      }, { selected: cur });
+    });
+
     // дата в форме — всегда первая встреча серии: ближайший выбранный день, начиная с даты, которую выбрали сами,
     // чтобы от переключения дней дата не уезжала вперёд; без повтора — снова эта дата
     function snapDate() {
@@ -3040,7 +3229,7 @@
         id: f.id || uid(),
         title: f.title, date: f.date, start: f.start, end: f.end,
         description: f.description, links, participants: f.participants, color: f.color,
-        author: f.author, team: f.team,
+        author: f.author, team: f.team, room: f.room,
         createdAt: src.createdAt || Date.now(), updatedAt: Date.now(),
       };
       // встреча серии в тот же день: изменить только её или эту и следующие
@@ -3082,7 +3271,7 @@
       render();
       const n = r.events.length, skip = r.skipped.length ? `. Заняты — пропустили: ${r.skipped.map(shortDate).join(', ')}` : '';
       snackbar(extra?.repeat ? `Забронировано ${n} ${plural(n, 'встреча', 'встречи', 'встреч')} — ${repeatText(f).toLowerCase()}${skip}`
-        : isNew ? `Зал забронирован: ${fmtDateLong(parseYmd(ev.date))}, ${fmtT(ev.start)} – ${fmtT(ev.end)}`
+        : isNew ? `${ev.room ? `${ev.room.name} забронирован` : 'Онлайн-созвон запланирован'}: ${fmtDateLong(parseYmd(ev.date))}, ${fmtT(ev.start)} – ${fmtT(ev.end)}`
           : n > 1 ? `Изменено ${n} ${plural(n, 'встреча', 'встречи', 'встреч')}` : 'Изменения сохранены');
     }
 
@@ -3093,13 +3282,13 @@
       if (act === 'delete') { const ev = state.events.find(x => x.id === f.id); if (ev) cancelEvent(ev, null, () => closeLayer(L)); return; }
       if (act === 'use-slot' && errEl._slot) { f.start = errEl._slot.start; f.end = errEl._slot.end; syncWhen(); return; }
       if (act === 'find-slot') {
-        openFinder({ dur: f.end - f.start, excludeId: f.id, onPick: s => { Object.assign(f, s); syncWhen(); } });
+        openFinder({ dur: f.end - f.start, excludeId: f.id, room: f.room, onPick: s => { Object.assign(f, s); syncWhen(); } });
         return;
       }
       if (act === 'watch-slot') {
         const b = e.target.closest('[data-act]');
         setBusy(b, true);
-        watchSlot(f.date, f.start, f.end)
+        watchSlot(f.date, f.start, f.end, f.room)
           .catch(err => snackbar(err.message))
           .finally(() => { errEl._key = ''; checkConflict(); });
         return;
@@ -3128,6 +3317,7 @@
     tIn.value = f.team;
     renderLinks();
     renderColors();
+    syncWhere();
     syncWhen();
     if (isNew) setTimeout(() => titleIn.focus(), 60);
     // клик мимо формы или Esc: без правок — закрываем, с правками — спрашиваем, чтобы не потерять черновик
@@ -3354,6 +3544,9 @@
   $('#periodTitle').addEventListener('click', e => openDatePicker(e.currentTarget, state.cursor, goTo));
   const openCalSheet = e => openDatePicker(e.currentTarget, state.cursor, goTo, { sheet: true });
   $('#mPeriod').addEventListener('click', openCalSheet);
+  $('#placeBtn').addEventListener('click', e => {
+    openMenu(e.currentTarget, placeItems(), setPlace, { selected: place() });
+  });
   $('#viewBtn').addEventListener('click', e => {
     openMenu(e.currentTarget, Object.entries(VIEWS).map(([v, x]) => ({ value: v, label: x.label, hint: x.key })),
       v => setView(v), { selected: state.view });

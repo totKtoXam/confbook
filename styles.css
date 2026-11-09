@@ -1360,3 +1360,22 @@ label.menu-item { cursor: pointer; }
 .ev.dragging { opacity: .35; }
 body.ev-moving, body.ev-moving * { cursor: grabbing !important; }
 body.ev-resizing, body.ev-resizing * { cursor: ns-resize !important; }
+
+/* Где: залы и онлайн-созвоны */
+.place-btn { gap: 6px; max-width: 220px; }
+.place-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place-btn svg:first-child { color: var(--text2); flex: none; }
+.ev-online { display: inline-flex; vertical-align: -2px; margin-right: 3px; opacity: .85; }
+.ev-room { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+.f-where-ic { display: flex; color: var(--text3); margin-top: 6px; }
+.f-where-note { line-height: 1.45; }
+.vw-place { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.vw-place .f-chip, .fd-rooms .f-chip { display: inline-flex; align-items: center; gap: 6px; }
+.vw-place .f-chip.on { background: var(--primary-cont); color: var(--on-primary-cont); }
+.fd-room { display: flex; align-items: center; gap: 6px; margin: -4px 0 12px; }
+.adm-room-ic { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  background: var(--sel); color: var(--primary); }
+.adm-room.st-blocked .adm-room-ic { background: var(--line-soft); color: var(--text3); }
+@media (max-width: 767px) {
+  .adm-u.adm-room { flex-wrap: wrap; }
+}

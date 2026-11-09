@@ -201,7 +201,6 @@ create table if not exists slot_watches (
   end_min     int not null,
   created_at  timestamptz not null default now()
 );
-create unique index if not exists slot_watches_key on slot_watches (user_id, day, start_min, end_min);
 
 -- «Напомнить о встрече» по чужой брони: напоминание придёт, как участнику, за выбранные в меню минуты
 create table if not exists booking_follows (
@@ -225,6 +224,24 @@ alter table bookings add column if not exists series_id text references booking_
 create index if not exists bookings_series on bookings(series_id) where series_id is not null;
 -- когда нажали «Закончили» — зал освободили раньше времени
 alter table bookings add column if not exists ended_at timestamptz;
+
+-- Помещения: залы добавляет и скрывает администратор. Скрытый зал не выбрать для новой брони, его брони остаются.
+-- Онлайн-созвон — бронь без зала (room_id = null): зал не занимает и ни с чем не пересекается.
+-- Брони, сделанные до появления залов, — в первом зале.
+create table if not exists rooms (
+  id          serial primary key,
+  name        text not null,
+  hidden_at   timestamptz,
+  created_at  timestamptz not null default now()
+);
+create unique index if not exists rooms_name_key on rooms (lower(name));
+insert into rooms (id, name) values (1, 'Конференц-зал 1') on conflict do nothing;
+select setval(pg_get_serial_sequence('rooms', 'id'), (select max(id) from rooms));
+alter table bookings add column if not exists room_id int default 1 references rooms(id);
+-- «Сообщить, если освободится» — про время в своём зале
+alter table slot_watches add column if not exists room_id int not null default 1 references rooms(id);
+create unique index if not exists slot_watches_room_key on slot_watches (user_id, room_id, day, start_min, end_min);
+drop index if exists slot_watches_key;
 
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
@@ -312,6 +329,7 @@ const BOOKING_SELECT = `
          b.deleted_at is not null as deleted,
          b.series_id, s.every as series_every, s.days as series_days, to_char(s.until, 'YYYY-MM-DD') as series_until,
          b.ended_at is not null as ended,
+         b.room_id, rm.name as room_name,
          a.id as author_id, a.name as author_name, a.email as author_email, a.tg_user_id as author_tg,
          coalesce(t.name, '') as team,
          u.id as cb_id, ${userName('u')} as cb_name,
@@ -333,11 +351,13 @@ const BOOKING_SELECT = `
   left join people a on a.id = b.author_id
   left join teams t on t.id = b.team_id
   left join users u on u.id = b.created_by
-  left join booking_series s on s.id = b.series_id`;
+  left join booking_series s on s.id = b.series_id
+  left join rooms rm on rm.id = b.room_id`;
 
 const toEvent = r => ({
   id: r.id, title: r.title, date: r.date, start: r.start_min, end: r.end_min,
   description: r.description, links: r.links, color: r.color,
+  room: r.room_id ? { id: r.room_id, name: r.room_name } : null,
   participants: r.participants,
   author: r.author_id
     ? { id: r.author_id, name: r.author_name, email: r.author_email, userId: r.author_tg ? Number(r.author_tg) : null }
@@ -373,7 +393,21 @@ async function audience(c, bookingId, exceptUserId) {
   return r.rows.map(x => Number(x.id));
 }
 
-// Сохраняет бронь. Возвращает { conflict } — если время уже занято, иначе { event, created, moved, notify }.
+// Зал брони: room — id зала (или { id }), null или 'online' — онлайн-созвон; не указан — прежний (prevId),
+// у новой брони — первый открытый зал. Выбрать можно открытый зал или прежний, даже скрытый.
+// Возвращает { id } (null — онлайн) или { bad } — такого зала нет.
+async function pickRoom(c, room, prevId) {
+  if (room === undefined && prevId !== undefined) return { id: prevId };
+  const id = room === undefined
+    ? (await c.query('select id from rooms where hidden_at is null order by id limit 1')).rows[0]?.id
+    : room === null || room === 'online' ? null : Number(room.id ?? room);
+  if (id === undefined) return { bad: true };
+  if (id === null || id === prevId) return { id };
+  return (await c.query('select 1 from rooms where id = $1 and hidden_at is null', [id])).rows[0] ? { id } : { bad: true };
+}
+
+// Сохраняет бронь. Возвращает { conflict } — если время в этом зале уже занято, { badRoom } — зала нет,
+// иначе { event, created, moved, notify }. moved — другое время или другое место.
 // Ответы участников сохраняются; при переносе на другое время все, кроме сохранившего и автора, отвечают заново.
 function saveBooking(b, userId) {
   return tx(c => saveBookingTx(c, b, userId));
@@ -382,16 +416,19 @@ function saveBooking(b, userId) {
 async function saveBookingTx(c, b, userId, { counters = true } = {}) {
   // брони одного дня сохраняются строго по очереди — два человека не займут одно время
   await c.query('select pg_advisory_xact_lock(hashtext($1))', ['confbook:' + b.date]);
+  const prev = (await c.query(
+    `select author_id, team_id, room_id, to_char(day, 'YYYY-MM-DD') as date, start_min, end_min from bookings where id = $1 for update`,
+    [b.id])).rows[0];
+  const room = await pickRoom(c, b.room, prev ? prev.room_id : undefined);
+  if (room.bad) return { badRoom: true };
+  // онлайн-созвон (зал null) ни с чем не пересекается: room_id = null не совпадает ни с одной бронью
   const clash = await c.query(
-    `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null
+    `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null and room_id = $5
      order by start_min limit 1`,
-    [b.id, b.date, b.start, b.end]);
+    [b.id, b.date, b.start, b.end, room.id]);
   if (clash.rows[0]) return { conflict: await getBooking(clash.rows[0].id, c) };
 
-  const prev = (await c.query(
-    `select author_id, team_id, to_char(day, 'YYYY-MM-DD') as date, start_min, end_min from bookings where id = $1 for update`,
-    [b.id])).rows[0];
-  const moved = !!prev && (prev.date !== b.date || prev.start_min !== b.start || prev.end_min !== b.end);
+  const moved = !!prev && (prev.date !== b.date || prev.start_min !== b.start || prev.end_min !== b.end || prev.room_id !== room.id);
   const prevStatus = new Map(prev
     ? (await c.query('select person_id, status from booking_participants where booking_id = $1 and removed_at is null', [b.id]))
       .rows.map(r => [r.person_id, r.status])
@@ -408,13 +445,13 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
     : null;
 
   await c.query(`
-    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by)
-    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by, room_id)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
     on conflict (id) do update set
       title = excluded.title, day = excluded.day, start_min = excluded.start_min, end_min = excluded.end_min,
       description = excluded.description, links = excluded.links, color = excluded.color,
-      author_id = excluded.author_id, team_id = excluded.team_id, updated_at = now()`,
-    [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId]);
+      author_id = excluded.author_id, team_id = excluded.team_id, room_id = excluded.room_id, updated_at = now()`,
+    [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId, room.id]);
 
   // сохранивший точно придёт; автор — тоже, пока сам не ответит иначе
   const status = ids.map(id => {
@@ -448,13 +485,13 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
     await c.query('update users set team_id = $2 where id = (select tg_user_id from people where id = $1)', [authorId, teamId]);
   }
 
-  // бронь перенесли — просьбы перенести её выполнены; was — прежнее время, его просившему могут предложить занять
+  // бронь перенесли — просьбы перенести её выполнены; was — прежние время и зал, их просившему могут предложить занять
   const moveDone = moved
     ? (await c.query(
       `update cancel_requests r set status = 'approved', decided_by = $2, decided_at = now()
        from users u where u.id = r.requested_by and r.booking_id = $1 and r.kind = 'move' and r.status = 'pending'
        returning r.id, r.booking_id, r.requested_by, r.reason, ${userName('u')} as by_name`, [b.id, userId])).rows
-      .map(r => ({ ...toRequest(r), kind: 'move', was: { date: prev.date, start: prev.start_min, end: prev.end_min } }))
+      .map(r => ({ ...toRequest(r), kind: 'move', was: { date: prev.date, start: prev.start_min, end: prev.end_min, room: prev.room_id } }))
     : [];
 
   // Кому писать в Telegram: новым участникам и новому автору — приглашение,
@@ -507,6 +544,7 @@ function cancelBooking(id, userId, reason) {
 // Правило и даты — из parseRepeat в server.js.
 async function saveSeries(b, { every, days, until, dates }, userId) {
   return tx(async c => {
+    if ((await pickRoom(c, b.room)).bad) return { badRoom: true };
     await c.query(`insert into booking_series (id, rule, every, days, until, created_by) values ($1, 'weekly', $2, $3, $4, $5)`,
       [b.id, every, days, until, userId]);
     const ids = [], skipped = [];
@@ -532,17 +570,17 @@ async function saveSeries(b, { every, days, until, dates }, userId) {
 // Встречи серии с этой даты, которые ещё не отменены
 async function seriesFrom(c, id) {
   const cur = (await c.query(
-    `select series_id, to_char(day, 'YYYY-MM-DD') as date from bookings where id = $1 and deleted_at is null`, [id])).rows[0];
+    `select series_id, room_id, to_char(day, 'YYYY-MM-DD') as date from bookings where id = $1 and deleted_at is null`, [id])).rows[0];
   if (!cur) return null;
-  if (!cur.series_id) return [{ id, date: cur.date }];
+  if (!cur.series_id) return [{ id, date: cur.date, room_id: cur.room_id }];
   return (await c.query(
-    `select id, to_char(day, 'YYYY-MM-DD') as date from bookings
+    `select id, room_id, to_char(day, 'YYYY-MM-DD') as date from bookings
      where series_id = $1 and deleted_at is null and day >= $2::date order by day, start_min`, [cur.series_id, cur.date])).rows;
 }
 
 // «Эта и следующие»: тема, время, участники и остальное — у этой встречи серии и всех следующих; дни не меняются.
 // Если новое время где-то занято, ничего не сохраняется: { conflicts: [даты], conflict }. Иначе { events, moved, notify, mention }
-// по этой встрече; null — бронь отменена.
+// по этой встрече; null — бронь отменена, { badRoom } — такого зала нет.
 async function saveSeriesFrom(b, userId) {
   return tx(async c => {
     const occ = await seriesFrom(c, b.id);
@@ -550,10 +588,12 @@ async function saveSeriesFrom(b, userId) {
     const conflicts = [];
     let conflict = null;
     for (const o of occ) {
+      const room = await pickRoom(c, b.room, o.room_id);
+      if (room.bad) return { badRoom: true };
       await c.query('select pg_advisory_xact_lock(hashtext($1))', ['confbook:' + o.date]);
       const clash = await c.query(
-        `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null
-         order by start_min limit 1`, [o.id, o.date, b.start, b.end]);
+        `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null and room_id = $5
+         order by start_min limit 1`, [o.id, o.date, b.start, b.end, room.id]);
       if (clash.rows[0]) { conflicts.push(o.date); conflict ||= await getBooking(clash.rows[0].id, c); }
     }
     if (conflicts.length) return { conflicts, conflict };
@@ -599,7 +639,7 @@ async function setSeriesRsvp(seriesId, userId, answer) {
 
 // ============ Идущая встреча: «Закончили» и «Продлить» ============
 // Меняет только окончание: ответы участников остаются, о переносе никому не пишем.
-// Возвращает { event }, { conflict } — дальше зал занят — или null, если бронь отменена.
+// Возвращает { event }, { conflict } — дальше зал занят (у онлайн-созвона не бывает) — или null, если бронь отменена.
 async function setBookingEnd(id, end, ended) {
   return tx(async c => {
     const day = (await c.query(`select to_char(day, 'YYYY-MM-DD') as date from bookings where id = $1`, [id])).rows[0];
@@ -609,6 +649,7 @@ async function setBookingEnd(id, end, ended) {
     if (!b) return null;
     const clash = await c.query(
       `select id from bookings where id <> $1 and day = $2 and start_min < $3 and $4 < end_min and deleted_at is null
+         and room_id = (select room_id from bookings where id = $1)
        order by start_min limit 1`, [id, day.date, end, b.start_min]);
     if (clash.rows[0]) return { conflict: await getBooking(clash.rows[0].id, c) };
     await c.query(
@@ -642,6 +683,7 @@ async function createCancelRequest(bookingId, userId, reason, kind = 'cancel', s
     if (slot) {
       const clash = (await c.query(
         `select id from bookings where id <> $1 and day = $2 and start_min < $4 and $3 < end_min and deleted_at is null
+           and room_id = (select room_id from bookings where id = $1)
          order by start_min limit 1`, [bookingId, slot.date, slot.start, slot.end])).rows[0];
       if (clash) return { busy: await getBooking(clash.id, c) };
     }
@@ -1109,27 +1151,31 @@ async function setSettings(values, by) {
 // ============ Ожидание освобождения ============
 const LOCAL_NOW = `(now() at time zone '${ROOM_TZ}')`;
 const WATCH_LIMIT = 20;
-const watchRow = r => ({ id: r.id, userId: Number(r.user_id), date: r.date, start: r.start_min, end: r.end_min });
-const WATCH_COLS = `id, user_id, to_char(day, 'YYYY-MM-DD') as date, start_min, end_min`;
+const watchRow = r => ({ id: r.id, userId: Number(r.user_id), date: r.date, start: r.start_min, end: r.end_min,
+  room: { id: r.room_id, name: r.room_name } });
+const WATCH_COLS = `w.id, w.user_id, to_char(w.day, 'YYYY-MM-DD') as date, w.start_min, w.end_min, w.room_id, rm.name as room_name`;
 
 async function listWatches(userId) {
-  const r = await pool.query(`select ${WATCH_COLS} from slot_watches
-    where user_id = $1 and day + make_interval(mins => start_min) > ${LOCAL_NOW} order by day, start_min`, [userId]);
+  const r = await pool.query(`select ${WATCH_COLS} from slot_watches w join rooms rm on rm.id = w.room_id
+    where w.user_id = $1 and w.day + make_interval(mins => w.start_min) > ${LOCAL_NOW} order by w.day, w.start_min`, [userId]);
   return r.rows.map(watchRow);
 }
+// Ждать можно время в зале room (не указан — первый открытый зал).
 // { ok } | { past } — время уже наступило | { free } — и так свободно | { limit } — слишком много ожиданий
-async function addWatch(userId, { date, start, end }) {
+async function addWatch(userId, { date, start, end, room }) {
   const r = await pool.query(`select
       ($1::date + make_interval(mins => $2)) <= ${LOCAL_NOW} as past,
-      exists (select 1 from bookings where day = $1 and start_min < $3 and $2 < end_min and deleted_at is null) as busy,
-      (select count(*)::int from slot_watches where user_id = $4 and day + make_interval(mins => start_min) > ${LOCAL_NOW}) as n`,
-  [date, start, end, userId]);
+      x.id as room_id,
+      exists (select 1 from bookings where day = $1 and start_min < $3 and $2 < end_min and deleted_at is null and room_id = x.id) as busy,
+      (select count(*)::int from slot_watches where user_id = $4 and day + make_interval(mins => start_min) > ${LOCAL_NOW}) as n
+    from (select coalesce($5::int, (select id from rooms where hidden_at is null order by id limit 1)) as id) x`,
+  [date, start, end, userId, room ?? null]);
   const x = r.rows[0];
   if (x.past) return { past: true };
   if (!x.busy) return { free: true };
   if (x.n >= WATCH_LIMIT) return { limit: true };
-  await pool.query(`insert into slot_watches (user_id, day, start_min, end_min) values ($1, $2, $3, $4) on conflict do nothing`,
-    [userId, date, start, end]);
+  await pool.query(`insert into slot_watches (user_id, day, start_min, end_min, room_id) values ($1, $2, $3, $4, $5) on conflict do nothing`,
+    [userId, date, start, end, x.room_id]);
   return { ok: true };
 }
 async function removeWatch(userId, id) {
@@ -1138,15 +1184,53 @@ async function removeWatch(userId, id) {
 // Забирает ожидания, чьё время теперь целиком свободно (их удаляем — сообщаем один раз); прошедшие просто удаляет
 async function takeFreedWatches() {
   await pool.query(`delete from slot_watches where day + make_interval(mins => start_min) <= ${LOCAL_NOW}`);
-  const r = await pool.query(`delete from slot_watches w where not exists (
-      select 1 from bookings b where b.day = w.day and b.start_min < w.end_min and w.start_min < b.end_min and b.deleted_at is null)
-    returning ${WATCH_COLS}`);
+  const r = await pool.query(`with w as (
+      delete from slot_watches w where not exists (
+        select 1 from bookings b where b.day = w.day and b.start_min < w.end_min and w.start_min < b.end_min and b.deleted_at is null
+          and b.room_id = w.room_id)
+      returning *)
+    select ${WATCH_COLS} from w join rooms rm on rm.id = w.room_id`);
   return r.rows.map(watchRow);
 }
-// Человек сам забронировал это время — ждать его освобождения больше незачем
-async function dropOwnWatches(userId, { date, start, end }) {
-  return (await pool.query('delete from slot_watches where user_id = $1 and day = $2 and start_min < $4 and $3 < end_min',
-    [userId, date, start, end])).rowCount > 0;
+// Человек сам забронировал это время в этом зале — ждать его освобождения больше незачем
+async function dropOwnWatches(userId, { date, start, end, room }) {
+  if (!room) return false;
+  return (await pool.query('delete from slot_watches where user_id = $1 and day = $2 and start_min < $4 and $3 < end_min and room_id = $5',
+    [userId, date, start, end, room.id])).rowCount > 0;
+}
+
+// ============ Залы ============
+// upcoming — сколько ещё не закончившихся броней в зале
+async function listRooms() {
+  const r = await pool.query(`
+    select r.id, r.name, r.hidden_at is not null as hidden,
+           (select count(*)::int from bookings b where b.room_id = r.id and b.deleted_at is null and ${NOT_ENDED}) as upcoming
+    from rooms r order by r.id`);
+  return r.rows;
+}
+// { room } | { exists } — зал с таким названием уже есть (может быть скрытым)
+async function addRoom(name) {
+  try {
+    return { room: (await pool.query('insert into rooms (name) values ($1) returning id', [name])).rows[0] };
+  } catch (e) { if (e.code === '23505') return { exists: true }; throw e; }
+}
+// name — новое название, hidden — скрыть или вернуть. { ok } | { gone } | { exists } | { last } — последний открытый зал не скрыть
+async function updateRoom(id, { name, hidden }) {
+  return tx(async c => {
+    const r = (await c.query('select hidden_at is not null as hidden from rooms where id = $1 for update', [id])).rows[0];
+    if (!r) return { gone: true };
+    if (hidden === true && !r.hidden) {
+      const open = (await c.query('select count(*)::int as n from rooms where hidden_at is null')).rows[0].n;
+      if (open <= 1) return { last: true };
+    }
+    if (name !== undefined) {
+      const dup = (await c.query('select 1 from rooms where lower(name) = lower($1) and id <> $2', [name, id])).rows[0];
+      if (dup) return { exists: true };
+      await c.query('update rooms set name = $2 where id = $1', [id, name]);
+    }
+    if (hidden !== undefined) await c.query('update rooms set hidden_at = case when $2 then coalesce(hidden_at, now()) end where id = $1', [id, hidden]);
+    return { ok: true };
+  });
 }
 
 // ============ «Напомнить о встрече» ============
@@ -1173,5 +1257,6 @@ module.exports = {
   markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,
   addNotifications, listNotifications, readNotifications,
   listWatches, addWatch, removeWatch, takeFreedWatches, dropOwnWatches, listFollows, setFollow,
+  listRooms, addRoom, updateRoom,
   SESSION_DAYS, ROOM_TZ,
 };
