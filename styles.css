@@ -251,7 +251,8 @@ a { color: var(--primary); }
 .room-sub:hover { color: var(--primary); }
 
 /* ============ Телефон и Telegram: шапка и панель снизу ============ */
-.m-head { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding-left: 8px; }
+/* слева — показанный период и сегодняшняя дата (с часовым поясом), справа — «Где» */
+.m-head { flex: 1; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .m-period {
   display: flex; align-items: center; gap: 0; max-width: 100%;
   height: 28px; margin-left: -4px; padding: 0 2px 0 4px; border-radius: 8px;
@@ -260,6 +261,7 @@ a { color: var(--primary); }
 .m-period > span { overflow: hidden; text-overflow: ellipsis; }
 .m-period .ic { color: var(--text3); }
 .m-period:active, .m-today:active { background: var(--press); }
+.m-line { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
 .m-today {
   height: 20px; margin-left: -4px; padding: 0 4px; border-radius: 6px;
   font-size: 12px; font-weight: 600; color: var(--text3); white-space: nowrap;
@@ -268,23 +270,17 @@ a { color: var(--primary); }
 /* открыт другой период — дата становится ссылкой «вернуться на сегодня» */
 .m-today.away { color: var(--primary); cursor: pointer; }
 .m-today.away::before { content: "↩ "; }
-
-.room-pill {
-  flex: none; max-width: 52vw; margin-left: 8px;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-  padding: 6px 12px 7px; border-radius: 12px; border: 1px solid var(--line);
-  text-align: left;
+.m-tz { font-size: 10px; color: var(--text3); white-space: nowrap; }
+.m-tz:not(:empty)::before { content: "· "; }
+.m-place {
+  flex: 0 1 auto; display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 46vw; margin-left: 8px;
+  height: 40px; padding: 0 2px 0 10px; border-radius: 12px;
+  background: var(--hover); font-size: 14px; font-weight: 700;
 }
-.room-pill.free { background: color-mix(in srgb, var(--ok) 8%, var(--surface)); border-color: color-mix(in srgb, var(--ok) 24%, var(--line)); }
-.room-pill.busy { background: color-mix(in srgb, var(--busy) 8%, var(--surface)); border-color: color-mix(in srgb, var(--busy) 24%, var(--line)); }
-.room-pill:active { filter: brightness(.96); }
-.rp-h {
-  display: flex; align-items: center; gap: 5px;
-  font-size: 9.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--text2);
-}
-.rp-s { display: flex; align-items: center; gap: 7px; max-width: 100%; font-size: 13px; font-weight: 700; line-height: 17px; }
-.room-pill .pulse { width: 8px; height: 8px; }
-.room-pill.busy .pulse { background: var(--busy); --pc: color-mix(in srgb, var(--busy) 50%, transparent); }
+.m-place > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-place .ic { flex: none; color: var(--text2); }
+.m-place .ic:last-child { color: var(--text3); }
+.m-place:active { background: var(--press); }
 
 .tabbar {
   flex: none; display: flex; align-items: center; gap: 2px;
@@ -447,6 +443,64 @@ body:has(.snackbar.show) .fab { transform: translateY(-60px); }
 }
 .mine-w > .ic { flex: none; color: var(--primary); }
 .mine-w .mine-main { flex: 1; }
+/* Команды */
+/* высота шторки и окна не меняется при переходах между списком и командой — ничего не прыгает */
+.teams.sheet { height: 88dvh; }
+.teams.name-card { height: min(640px, calc(100dvh - 32px)); }
+.teams .mine-h { gap: 4px; position: sticky; top: -8px; z-index: 3; background: var(--surface-elev); }
+.teams.name-card .mine-h { top: -16px; }
+.teams .mine-h h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-new { margin: 6px 8px 4px; gap: 6px; }
+.tm-row {
+  width: 100%; display: flex; align-items: center; gap: 12px; text-align: left;
+  padding: 10px 8px 10px 12px; margin-bottom: 6px; border-radius: 12px; background: var(--field);
+}
+.tm-row > .ic { flex: none; color: var(--text2); }
+.tm-row .mine-main { flex: 1; }
+.tm-row:hover { filter: brightness(.98); }
+/* строка команды со звёздочкой: серая карточка — общая, нажатие мимо звёздочки открывает команду */
+.tm-line { display: flex; align-items: center; margin-bottom: 6px; padding-right: 8px; border-radius: 12px; background: var(--field); }
+.tm-line .tm-row { flex: 1; min-width: 0; margin: 0; background: none; }
+.tm-go { display: flex; color: var(--text2); cursor: pointer; }
+.tm-fav { color: var(--text3); }
+.tm-fav.on { color: #f5a524; }
+.t-fav { display: flex; flex: none; color: #f5a524; }
+.tm-form { padding: 4px 8px 0; display: flex; flex-direction: column; }
+.tm-form .cd-choice { margin-top: 4px; }
+.tm-form .cd-opt .ic { flex: none; color: var(--text2); }
+.tm-form .cd-opt small { font-size: 12px; color: var(--text2); }
+.tm-info { display: flex; gap: 10px; align-items: flex-start; padding: 4px 8px 8px; color: var(--text2); line-height: 1.45; }
+.tm-info > span { flex: 1; min-width: 0; }
+.tm-info .sm { flex: none; height: 32px; padding: 0 12px; font-size: 13px; }
+.teams .tm-del { color: var(--err); }
+.tm-info .ic { flex: none; margin-top: 2px; }
+.tm-acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 4px; }
+.tm-acts .sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.tm-add { margin: 0 8px 8px; }
+/* подсказки — в потоке, сдвигают список участников, а не ложатся поверх и не обрезаются краем шторки */
+.tm-add .sugg { position: static; margin-top: 6px; max-height: none; box-shadow: none; }
+.tm-member { display: flex; align-items: center; gap: 12px; padding: 6px 4px 6px 8px; }
+.tm-member .mine-main { flex: 1; }
+.tm-owner { font-size: 12px; color: var(--primary); font-weight: 600; flex: none; }
+.tm-mgr.on { color: var(--primary); background: var(--sel); }
+/* галочки и массовые действия; панель действий — внизу шторки, даже когда участников мало */
+.teams { display: flex; flex-direction: column; }
+.teams > * { flex-shrink: 0; }
+.tm-chk { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--primary); cursor: pointer; }
+.tm-chk-gap { width: 20px; flex: none; }
+.tm-sec { display: flex; align-items: center; }
+.tm-all { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.tm-member.out { opacity: .65; }
+.tm-bulk {
+  position: sticky; bottom: -16px; z-index: 3; margin: auto -8px -16px; padding: 10px 16px 14px;
+  background: var(--surface-elev); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px;
+}
+.teams.name-card .tm-bulk { bottom: -20px; margin-bottom: -20px; }
+.tm-bulk-h { display: flex; align-items: center; justify-content: space-between; }
+.tm-bulk-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tm-bulk .sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.tm-bulk .btn-outline.danger, .tm-acts .btn-outline.danger { color: var(--err); }
+.tm-acts .sm .ic { margin-right: 6px; }
 .badge {
   min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px;
   display: inline-grid; place-items: center;
@@ -774,6 +828,14 @@ label.menu-item { cursor: pointer; }
 .menu-item:hover { background: var(--hover); }
 .menu-item.sel { background: var(--sel); font-weight: 700; }
 .menu-item small { color: var(--text3); font-size: 12px; }
+/* пометка-переключатель у пункта меню («по умолчанию» у зала): у выбранного — залита, у остальных — бледная */
+.menu-tool {
+  flex: none; margin-right: -6px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--outline);
+  font-size: 11px; font-weight: 600; color: var(--text3); opacity: .6; white-space: nowrap;
+}
+.menu-tool:hover { opacity: 1; border-color: var(--text3); }
+.menu-tool.on { background: var(--primary); border-color: var(--primary); color: #fff; opacity: 1; }
+.menu-item > span:first-child { margin-right: auto; }
 .menu-time { width: 180px; }
 .menu-cal { width: 264px; max-height: none; padding: 12px 8px; }
 
@@ -830,6 +892,7 @@ label.menu-item { cursor: pointer; }
 .f-chip:focus { border-color: var(--primary); }
 .f-time { width: 72px; text-align: center; cursor: pointer; }
 .f-dur { font-size: 13px; color: var(--text3); margin-left: 4px; white-space: nowrap; }
+.f-now { height: 32px; padding: 0 10px; margin-left: auto; font-size: 14px; flex: none; }
 .f-error {
   display: flex; gap: 10px; align-items: flex-start;
   margin: 2px 0 6px 40px; padding: 10px 12px; border-radius: 10px;
@@ -867,6 +930,10 @@ label.menu-item { cursor: pointer; }
 .pchip-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pchip button { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: var(--text2); flex: none; }
 .pchip button:hover { background: var(--hover); }
+/* выбранные команды брони — чипами над полем выбора */
+.t-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.tchip { padding-left: 8px; }
+.tchip > .ic { color: var(--text3); flex: none; }
 .sugg {
   position: absolute; left: 0; right: 0; top: 100%; z-index: 5;
   list-style: none; margin: 4px 0 0; padding: 6px;
@@ -1115,12 +1182,15 @@ label.menu-item { cursor: pointer; }
 .adm-tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .adm-tabs::-webkit-scrollbar { display: none; }
 .adm-tabs button {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
   height: 44px; padding: 0 12px; font-weight: 700; color: var(--text3);
   border-bottom: 2px solid transparent; margin-bottom: -1px;
 }
 .adm-tabs button.active { color: var(--primary); border-bottom-color: var(--primary); }
-.adm-tabs .badge { min-width: 20px; height: 20px; padding: 0 6px; font-size: 11px; }
+/* на компьютере вкладки сверху, без значков (значки — на телефоне, где вкладки внизу); счётчик — после подписи */
+.adm-tabs .tb-ic { order: 1; display: flex; width: auto; height: auto; }
+.adm-tabs .tb-ic > .ic { display: none; }
+.adm-tabs .badge.tb-badge { position: static; box-shadow: none; }
 .adm-body { padding-top: 12px; }
 .adm-tools { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
 .adm-search {
@@ -1236,6 +1306,7 @@ label.menu-item { cursor: pointer; }
   .tg-dh { padding: 6px 0 6px; }
   .tg-wd { font-size: 10px; letter-spacing: .4px; }
   .tg-dn { width: 32px; height: 32px; font-size: 16px; border-radius: 10px; }
+  .tg-single .tg-head { display: none; }
   .tg-single .tg-dh { flex-direction: row; align-items: center; gap: 10px; padding-left: 12px; }
   .tg-single .tg-dn { width: 40px; height: 40px; font-size: 20px; order: -1; }
   .tg-single .tg-wd { font-size: 12px; }
@@ -1299,8 +1370,25 @@ label.menu-item { cursor: pointer; }
   .rsvp { display: flex; }
   .rsvp button { flex: 1; justify-content: center; height: 44px; }
   .admin { width: 100%; }
-  .adm-tabs { padding: 0 8px; gap: 0; }
-  .adm-tabs button { flex: 1 0 auto; justify-content: center; padding: 0 7px; font-size: 14px; }
+  /* вкладки — внизу, значок и подпись, как в главной панели */
+  .adm-tabs {
+    order: 3; overflow: visible; gap: 2px;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    border-bottom: 0; border-top: 1px solid var(--line);
+  }
+  .adm-tabs button {
+    flex: 1; min-width: 0; height: 50px; margin: 0; padding: 0; border: 0;
+    flex-direction: column; justify-content: center; gap: 3px;
+    font-size: clamp(9.5px, 2.7vw, 11px); font-weight: 600; letter-spacing: -.01em; white-space: nowrap;
+  }
+  .adm-tabs button > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .adm-tabs .tb-ic { order: 0; position: relative; display: grid; place-items: center; width: 46px; max-width: 100%; height: 26px; border-radius: 13px; transition: background-color .15s, color .15s; }
+  .adm-tabs .tb-ic > .ic { display: block; }
+  .adm-tabs button.active { color: var(--text); }
+  .adm-tabs button.active .tb-ic { background: var(--sel); color: var(--primary); }
+  .adm-tabs button:active .tb-ic { background: var(--press); }
+  .adm-tabs .badge.tb-badge { position: absolute; top: -4px; right: 2px; box-shadow: 0 0 0 2px var(--surface); }
+  .admin .dlg-body { padding-bottom: 24px; }
   .adm-u { flex-wrap: wrap; }
   .adm-act { width: 100%; justify-content: flex-start; padding-left: 48px; }
   .adm-act .sm { height: 36px; }
@@ -1326,6 +1414,9 @@ label.menu-item { cursor: pointer; }
 .cd-opt { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
 .cd-opt:has(input:checked) { border-color: var(--primary); background: var(--primary-cont); }
 .cd-opt input { accent-color: var(--primary); margin: 0; }
+.cd-date { font: inherit; font-weight: 600; color: var(--primary); background: none; border: 0; border-bottom: 1px dashed currentColor;
+  padding: 0; cursor: pointer; }
+.cd-n { color: var(--text2); }
 .finder.name-card { width: min(520px, 100%); padding: 20px 20px 16px; }
 .finder.sheet { padding-left: 16px; padding-right: 16px; }
 .fd-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
@@ -1365,13 +1456,20 @@ body.ev-resizing, body.ev-resizing * { cursor: ns-resize !important; }
 .place-btn { gap: 6px; max-width: 220px; }
 .place-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .place-btn svg:first-child { color: var(--text2); flex: none; }
-.ev-online { display: inline-flex; vertical-align: -2px; margin-right: 3px; opacity: .85; }
+.ev-online, .ev-rep { display: inline-flex; vertical-align: -2px; margin-right: 3px; opacity: .85; }
 .ev-room { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
-.f-where-ic { display: flex; color: var(--text3); margin-top: 6px; }
+.f-where-ic { display: flex; color: var(--text3); margin-top: 26px; }
+/* поле-список: кнопка во всю ширину со стрелкой справа */
+.f-select { width: 100%; display: flex; align-items: center; gap: 8px; padding-right: 8px; text-align: left; cursor: pointer; color: var(--text); }
+.f-select-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-select > .ic { flex: none; color: var(--text2); }
+.f-select.f-ph .f-select-t { color: var(--text3); }
+/* «Каждые [N] недель» */
+.f-every-w { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.f-every { width: 56px; padding: 0 6px; text-align: center; -moz-appearance: textfield; }
+.f-every::-webkit-inner-spin-button, .f-every::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .f-where-note { line-height: 1.45; }
-.vw-place { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-.vw-place .f-chip, .fd-rooms .f-chip { display: inline-flex; align-items: center; gap: 6px; }
-.vw-place .f-chip.on { background: var(--primary-cont); color: var(--on-primary-cont); }
+.fd-rooms .f-chip { display: inline-flex; align-items: center; gap: 6px; }
 .fd-room { display: flex; align-items: center; gap: 6px; margin: -4px 0 12px; }
 .adm-room-ic { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none;
   background: var(--sel); color: var(--primary); }

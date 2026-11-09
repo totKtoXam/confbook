@@ -53,20 +53,23 @@ async function checkToken(token) {
 // webAppUrl (https) — адрес Mini App: кнопка меню бота и кнопки «Открыть».
 // webhook { url, secret } — Telegram сам присылает обновления на этот адрес (сервер передаёт их в handleUpdate);
 // без него бот опрашивает Telegram (long polling). forcePolling — снять чужой вебхук и опрашивать.
-// Клавиатуры описываются строками кнопок: { text, data } | { text, app: url } | { text, url }.
+// Клавиатуры описываются строками кнопок: { text, data } | { text, app: url, start? } | { text, url }.
 const UPDATES = ['message', 'callback_query', 'chat_member'];
 
-function createBot(token, { isPending, onConfirm, onAction, onText, onMember, onGroupMessage, webAppUrl = '', webhook = null, forcePolling = false }) {
+function createBot(token, { isPending, onConfirm, onAction, onText, onMember, onGroupMessage, webAppUrl = '', appName = '', webhook = null, forcePolling = false }) {
   let username = '', id = 0, stopped = false;
   const ctrl = new AbortController();
   const call = (method, params) => api(token, method, params,
     AbortSignal.any ? AbortSignal.any([ctrl.signal, AbortSignal.timeout(65000)]) : AbortSignal.timeout(65000));
 
-  // web_app-кнопки работают только в личке; в группе такая кнопка становится обычной ссылкой
+  // web_app-кнопки работают только в личке; в группе — ссылка t.me/<бот>[/<appName>]?startapp=<start>: она открывает
+  // Mini App прямо в Telegram (у бота в @BotFather должен быть включён Mini App), без start — обычная ссылка
+  const appLink = start => `https://t.me/${username}${appName ? '/' + appName : ''}?startapp=${start}`;
   const markup = (rows, group = false) => rows && {
     inline_keyboard: rows.filter(Boolean).map(row => row.filter(Boolean).map(b =>
       b.data ? { text: b.text, callback_data: b.data }
-        : b.app ? (webAppUrl && !group ? { text: b.text, web_app: { url: b.app } } : { text: b.text, url: b.app })
+        : b.app ? (webAppUrl && !group ? { text: b.text, web_app: { url: b.app } }
+          : { text: b.text, url: group && b.start && username ? appLink(b.start) : b.app })
           : { text: b.text, url: b.url })).filter(row => row.length),
   };
 

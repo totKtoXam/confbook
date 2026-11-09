@@ -97,20 +97,25 @@ function parseEvent(id, b) {
   const participants = (Array.isArray(b.participants) ? b.participants.slice(0, 200) : []).map(parsePerson).filter(Boolean);
   const [rerr, room] = parseRoom(b.room);
   if (rerr) return [rerr];
+  // команды — teamIds (по порядку); по-старому — teamId: одна или null; не указаны — прежние
+  const rawTeams = Array.isArray(b.teamIds) ? b.teamIds
+    : b.teamId === undefined ? undefined : b.teamId === null || b.teamId === '' ? [] : [b.teamId];
+  const teamIds = rawTeams && [...new Set(rawTeams.map(Number))];
+  if (teamIds && (teamIds.length > 20 || !teamIds.every(id => Number.isInteger(id) && id > 0))) return ['Некорректная команда'];
   return [null, {
     id, title, date, start, end, room,
     description: str(b.description, 5000),
     links, participants,
     author: parsePerson(b.author),
-    team: str(b.team, 80),
+    teamIds,
     color: COLORS.includes(b.color) ? b.color : 'peacock',
   }];
 }
 
-// Повтор новой брони: каждую неделю или раз в 2–4 недели по выбранным дням недели (1 — пн … 7 — вс);
-// rule: 'weekdays' — пн–пт каждую неделю. До даты, не дольше полугода и не больше 60 встреч.
+// Повтор новой брони: раз в 1–26 недель (every) по выбранным дням недели (1 — пн … 7 — вс);
+// rule: 'weekdays' — пн–пт каждую неделю, 'daily' — каждый день. До даты, не дольше полугода и не больше 60 встреч.
 // Первая встреча — ближайший выбранный день, начиная с даты брони.
-const SERIES_MAX = 60, SERIES_DAYS = 183, EVERY_MAX = 4, WEEKDAYS = [1, 2, 3, 4, 5];
+const SERIES_MAX = 60, SERIES_DAYS = 183, EVERY_MAX = 26, WEEKDAYS = [1, 2, 3, 4, 5], ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
 const isoDay = ymd => new Date(ymd + 'T00:00:00Z').getUTCDay() || 7;
 function seriesDates(date, every, days, until) {
   const out = [], from = Date.parse(date), end = Date.parse(until);
@@ -125,11 +130,11 @@ function seriesDates(date, every, days, until) {
 function parseRepeat(r, date) {
   if (!r) return [null, null];
   const until = String(r.until || '');
-  const wd = r.rule === 'weekdays';
-  if ((r.rule && !wd && r.rule !== 'weekly') || !validDate(until)) return ['Некорректный повтор'];
-  const every = wd ? 1 : r.every === undefined ? 1 : r.every;
-  if (!Number.isInteger(every) || every < 1 || every > EVERY_MAX) return ['Повторять можно каждую неделю или раз в 2–4 недели'];
-  const raw = wd ? WEEKDAYS : r.days === undefined ? [isoDay(date)] : r.days;
+  const wd = r.rule === 'weekdays', daily = r.rule === 'daily';
+  if ((r.rule && !wd && !daily && r.rule !== 'weekly') || !validDate(until)) return ['Некорректный повтор'];
+  const every = wd || daily ? 1 : r.every === undefined ? 1 : r.every;
+  if (!Number.isInteger(every) || every < 1 || every > EVERY_MAX) return [`Повторять можно раз в 1–${EVERY_MAX} недель`];
+  const raw = wd ? WEEKDAYS : daily ? ALL_DAYS : r.days === undefined ? [isoDay(date)] : r.days;
   if (!Array.isArray(raw) || raw.some(d => !Number.isInteger(d) || d < 1 || d > 7)) return ['Некорректные дни недели'];
   const days = [...new Set(raw)].sort((a, b) => a - b);
   if (!days.length) return ['Выберите дни недели'];
@@ -168,10 +173,20 @@ const canSee = (userId, ev) => !AUTH() || (!!userId && ((isAdmin(userId) && !!ev
 const visible = (userId, ev) => !!ev.room || canSee(userId, ev);
 const placeName = ev => (ev.room ? ev.room.name : 'Онлайн');
 const viewFor = (userId, ev) => (canSee(userId, ev) ? ev : {
-  ...ev, title: '', description: '', links: [], team: '', color: '', hidden: true,
+  ...ev, title: '', description: '', links: [], teams: [], team: '', teamId: null, color: '', hidden: true,
   requests: (ev.requests || []).filter(r => Number(r.by) === Number(userId)),
 });
+// Команды: скрытую видят владелец, участники и администратор. Состав публичной меняет любой (убрать другого — владелец
+// и администратор), закрытой и скрытой — владелец и администратор; они же переименовывают, меняют тип и владельца, удаляют.
+const TEAM_KINDS = ['public', 'closed', 'hidden'];
+const inTeam = (userId, t) => t.members.some(m => m.tg === Number(userId));
+const teamVisible = (userId, t) => t.kind !== 'hidden' || (!!userId && (isAdmin(userId) || t.owner?.id === Number(userId) || inTeam(userId, t)));
+const teamManager = (userId, t) => !!userId && (isAdmin(userId) || t.owner?.id === Number(userId));
+// менеджер команды (или владелец, администратор) меняет состав
+const teamStaff = (userId, t) => teamManager(userId, t) || t.members.some(m => m.tg === Number(userId) && m.manager);
 // Подтверждение вводом: регистр, лишние пробелы и @ не важны
+// «Все» собирается из участников группы: её не переименовать и не удалить, состав — только исключить или вернуть
+const ALL_FIXED = 'Команда «Все» собирается сама из участников группы в Telegram — здесь можно только исключить человека или вернуть';
 const same = (a, b) => String(a ?? '').trim().replace(/\s+/g, ' ').replace(/^@/, '').toLowerCase()
   === String(b ?? '').trim().replace(/\s+/g, ' ').replace(/^@/, '').toLowerCase();
 // Что ввести, чтобы заблокировать пользователя: @username, а если его нет — имя
@@ -446,7 +461,7 @@ const webhookSecret = token => crypto.createHmac('sha256', 'confbook-webhook').u
 function startBot(token) {
   if (bot) bot.stop();
   bot = token ? createBot(token, {
-    ...botHandlers, webAppUrl: WEBAPP_URL,
+    ...botHandlers, webAppUrl: WEBAPP_URL, appName: process.env.BOT_APP_NAME || '',
     webhook: webhookOn() ? { url: WEBAPP_URL + WEBHOOK_PATH.slice(1), secret: webhookSecret(token) } : null,
     forcePolling: process.env.BOT_WEBHOOK === 'off',
   }) : null;
@@ -463,15 +478,18 @@ function fmtDay(ymd) {
   const s = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   return s[0].toUpperCase() + s.slice(1);
 }
+// «до какой даты» у «эта и следующие»: не раньше этой встречи; null — до конца серии, undefined — некорректная
+const parseUntil = (v, date) => (v == null ? null : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= date ? v : undefined);
 // «20 декабря»
 const fmtDate = ymd => new Date(ymd + 'T00:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 const WD_DAT = ['', 'понедельникам', 'вторникам', 'средам', 'четвергам', 'пятницам', 'субботам', 'воскресеньям'];
 const WD_ABBR = ['', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
-// «каждую неделю по средам», «раз в 2 недели по пн и чт», «по будням»
+// «каждую неделю по средам», «каждые 2 недели по пн и чт», «по будням», «каждый день»
 function ruleText(s) {
+  if (s.every === 1 && s.days.length === 7) return 'каждый день';
   if (s.every === 1 && s.days.join() === WEEKDAYS.join()) return 'по будням';
   const on = s.days.length === 1 ? WD_DAT[s.days[0]] : s.days.map(d => WD_ABBR[d]).join(', ').replace(/, ([^,]+)$/, ' и $1');
-  return `${s.every > 1 ? `раз в ${s.every} недели` : 'каждую неделю'} по ${on}`;
+  return `${s.every > 1 ? `каждые ${s.every} ${plural(s.every, 'неделю', 'недели', 'недель')}` : 'каждую неделю'} по ${on}`;
 }
 const seriesText = s => `Повторяется ${ruleText(s)} до ${fmtDate(s.until)}`;
 function plural(n, one, few, many) {
@@ -479,7 +497,22 @@ function plural(n, one, few, many) {
   return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
 }
 const eventUrl = ev => `${WEBAPP_URL}?event=${encodeURIComponent(ev.id)}`;
-const openRow = ev => (WEBAPP_URL ? [{ text: 'Открыть в календаре', app: eventUrl(ev) }] : null);
+// start — параметр для t.me/<бот>?startapp=…: так кнопка в группе открывает Mini App, а не браузер
+const startParam = (kind, v) => (/^[\w-]{1,60}$/.test(v) ? `${kind}_${v}` : undefined);
+const openRow = ev => (WEBAPP_URL ? [{ text: 'Открыть в календаре', app: eventUrl(ev), start: startParam('e', ev.id) }] : null);
+// первая ссылка на созвон (Meet, Zoom, Teams, Телемост, Jitsi) — кнопкой «Подключиться»
+function confLink(ev) {
+  for (const u of ev.links || []) {
+    let h;
+    try { h = new URL(u).hostname.replace(/^www\./, ''); } catch { continue; }
+    const name = h === 'meet.google.com' ? 'Google Meet' : h === 'zoom.us' || h.endsWith('.zoom.us') ? 'Zoom'
+      : h.startsWith('teams.') ? 'Microsoft Teams' : h.startsWith('telemost.yandex') ? 'Яндекс Телемост'
+        : h.includes('jitsi') || h === 'meet.jit.si' ? 'Jitsi' : '';
+    if (name) return { url: u, name };
+  }
+  return null;
+}
+const joinRow = ev => { const c = confLink(ev); return c ? [{ text: `🎥 Подключиться: ${c.name}`, url: c.url }] : null; };
 
 // full = false — для тех, кому детали не видны (группа, не участники): только время, автор и участники
 function eventLines(ev, full = true) {
@@ -488,7 +521,7 @@ function eventLines(ev, full = true) {
   if (ev.series) lines.splice(2, 0, `🔁 ${seriesText(ev.series)}`);
   const meta = [
     ev.author && `Автор: ${esc(ev.author.name || ev.author.email)}`,
-    full && ev.team && `Команда: ${esc(ev.team)}`,
+    full && ev.team && `${ev.teams.length > 1 ? 'Команды' : 'Команда'}: ${esc(ev.team)}`,
     ev.participants.length && `Участников: ${ev.participants.length}`,
   ].filter(Boolean);
   if (meta.length) lines.push(meta.join(' · '));
@@ -504,7 +537,7 @@ function rsvpKeyboard(ev, status = 'pending', all = false) {
   return [[
     { text: status === 'declined' ? 'Приду' : '✅ Приду', data: data('y') },
     { text: status === 'accepted' ? 'Не приду' : '❌ Не приду', data: data('n') },
-  ], openRow(ev)];
+  ], joinRow(ev), openRow(ev)];
 }
 
 // ============ Уведомления людям ============
@@ -537,7 +570,7 @@ function notifySaved(ev, list, by, all = false) {
       : n.author ? (many ? 'Вас указали автором повторяющейся встречи' : 'Вас указали автором встречи')
         : many ? 'Вас пригласили на повторяющуюся встречу' : 'Вас пригласили на встречу';
     informLater([n.tgId], { kind: n.kind === 'moved' ? 'moved' : 'invited', title, event: snap(ev), note: by ? `От: ${by.name}` : '' },
-      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [openRow(ev)] });
+      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [joinRow(ev), openRow(ev)] });
   }
 }
 
@@ -572,7 +605,9 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
     html = `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev, false)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`;
   }
   const keyboard = [
-    kind !== 'cancelled' && WEBAPP_URL && [{ text: 'Открыть в календаре', url: eventUrl(ev) }],
+    // позванным — сразу кнопка на созвон
+    kind !== 'cancelled' && who && joinRow(ev),
+    kind !== 'cancelled' && openRow(ev),
     who && bot.username && [{ text: 'Открыть бота', url: `https://t.me/${bot.username}` }],
   ].filter(Boolean);
   bot.notify(settings.group_chat_id, html, {
@@ -713,7 +748,7 @@ async function sendReminders() {
     if (!events.has(r.bookingId)) events.set(r.bookingId, await db.getBooking(r.bookingId));
     const ev = events.get(r.bookingId), full = canSee(r.userId, ev);
     bot.notify(r.userId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev, full)}`, {
-      keyboard: [full && ev.links[0] && [{ text: 'Подключиться', url: ev.links[0] }], openRow(ev)],
+      keyboard: [full && (joinRow(ev) || (ev.links[0] && [{ text: 'Подключиться', url: ev.links[0] }])), openRow(ev)],
     });
   }
 }
@@ -1296,6 +1331,12 @@ async function handleApi(req, res, url) {
       if (!REMIND_MIN.includes(body.remindMin)) return send(res, 400, { error: 'Напоминание — за 0, 5, 10, 15, 30 или 60 минут' });
       await db.setRemind(user.id, body.remindMin);
     }
+    if (body.defaultRoom !== undefined) {
+      const id = body.defaultRoom;
+      if ((id !== null && !(Number.isInteger(id) && id > 0)) || !(await db.setDefaultRoom(user.id, id))) {
+        return send(res, 400, { error: 'Такого зала нет или он скрыт' });
+      }
+    }
     if (body.name !== undefined) {
       const name = str(body.name, 80).replace(/\s+/g, ' ');
       if (!name) return send(res, 400, { error: 'Укажите имя' });
@@ -1311,6 +1352,157 @@ async function handleApi(req, res, url) {
 
   if (url.pathname === '/api/events' && req.method === 'GET') {
     return send(res, 200, { events: (await db.listBookings()).filter(e => visible(user?.id, e)).map(e => viewFor(user?.id, e)) });
+  }
+
+  // Команды, которые видно этому человеку: создать { name, kind }, изменить { name?, kind?, ownerId? }, удалить,
+  // добавить людей { people }, вступить в публичную, убрать человека (себя — выйти)
+  // видимые команды; favorite — в избранном у этого пользователя
+  const myTeams = async () => {
+    const favs = user ? await db.listFavoriteTeams(user.id) : [];
+    return (await db.listTeams()).filter(t => teamVisible(user?.id, t)).map(t => ({ ...t, favorite: favs.includes(t.id) }));
+  };
+  if (url.pathname === '/api/teams' && req.method === 'GET') {
+    return send(res, 200, { teams: await myTeams() });
+  }
+  if (url.pathname.startsWith('/api/teams')) {
+    if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
+    const teamsReply = async status => send(res, status, { teams: await myTeams() });
+    const parseTeam = b => {
+      const name = b.name === undefined ? undefined : str(b.name, 60).replace(/\s+/g, ' ');
+      if (name !== undefined && !name) return ['Укажите название команды'];
+      if (b.kind !== undefined && !TEAM_KINDS.includes(b.kind)) return ['Тип команды — public, closed или hidden'];
+      return [null, { name, kind: b.kind }];
+    };
+    if (url.pathname === '/api/teams' && req.method === 'POST') {
+      const [terr, t] = parseTeam((await readBody(req)) || {});
+      if (terr || !t.name) return send(res, 400, { error: terr || 'Укажите название команды' });
+      const r = await db.addTeam(t.name, t.kind || 'public', user.id);
+      if (r.exists) return send(res, 409, { error: 'Команда с таким названием уже есть' });
+      broadcast({ type: 'teams' });
+      return send(res, 201, { team: r.team, teams: await myTeams() });
+    }
+    const tm = url.pathname.match(/^\/api\/teams\/(\d{1,10})(?:\/(members|join|favorite)(?:\/(\d{1,10}))?)?$/);
+    if (!tm) return send(res, 404, { error: 'Не найдено' });
+    const team = await db.getTeam(Number(tm[1]));
+    if (!team || !teamVisible(user.id, team)) return send(res, 404, { error: 'Команда не найдена' });
+    const [, , sub, personId] = tm;
+    // в избранное — любую видимую команду, и «Все» тоже; только для себя, остальные не узнают
+    if (sub === 'favorite' && !personId && req.method === 'PUT') {
+      const b = (await readBody(req)) || {};
+      if (typeof b.on !== 'boolean') return send(res, 400, { error: 'Укажите on: true или false' });
+      await db.setTeamFavorite(user.id, team.id, b.on);
+      return teamsReply(200);
+    }
+    if (team.kind === 'all' && !(sub === 'members' && !personId && req.method === 'PATCH')) return send(res, 400, { error: ALL_FIXED });
+    // Несколько человек сразу { ids, action }: remove, manager, unmanager; у «Все» — exclude, include.
+    // Права — как у действия с одним человеком; если хоть с одним нельзя, не меняется ничего.
+    if (sub === 'members' && !personId && req.method === 'PATCH') {
+      const b = (await readBody(req)) || {};
+      const ids = [...new Set(Array.isArray(b.ids) ? b.ids.map(Number) : [])];
+      if (!ids.length || ids.length > 500 || !ids.every(Number.isInteger)) return send(res, 400, { error: 'Выберите, кого изменить' });
+      const pick = list => ids.map(id => list.find(m => m.id === id));
+      if (team.kind === 'all') {
+        if (!['exclude', 'include'].includes(b.action)) return send(res, 400, { error: 'Для «Все» — exclude или include' });
+        const on = b.action === 'exclude';
+        // себя исключает и возвращает каждый, других — администратор
+        const self = ids.length === 1 && pick(on ? team.members : team.excluded)[0]?.tg === Number(user.id);
+        if (!self && !teamManager(user.id, team)) return send(res, 403, { error: 'Исключать из «Все» и возвращать других может администратор' });
+        if (pick(on ? team.members : team.excluded).some(m => !m)) {
+          return send(res, 404, { error: on ? 'Кого-то из выбранных уже нет в «Все»' : 'Кого-то из выбранных нет среди исключённых' });
+        }
+        await db.setTeamExcluded(team.id, ids, on, user.id);
+        broadcast({ type: 'teams' });
+        return teamsReply(200);
+      }
+      if (!['remove', 'manager', 'unmanager'].includes(b.action)) return send(res, 400, { error: 'Действие — remove, manager или unmanager' });
+      const ms = pick(team.members);
+      if (ms.some(m => !m)) return send(res, 404, { error: 'Кого-то из выбранных уже нет в команде' });
+      if (team.owner && ms.some(m => m.tg === team.owner.id)) return send(res, 400, { error: 'Владельца среди выбранных быть не должно' });
+      if (b.action === 'remove') {
+        const may = m => m.tg === Number(user.id) || teamManager(user.id, team) || (teamStaff(user.id, team) && !m.manager);
+        if (!ms.every(may)) {
+          return send(res, 403, { error: ms.some(m => m.manager) ? 'Убрать менеджера могут владелец и администратор' : 'Убрать людей могут владелец, менеджеры и администратор' });
+        }
+        await db.removeTeamMember(team.id, ids);
+      } else {
+        if (!teamManager(user.id, team)) return send(res, 403, { error: 'Назначать менеджеров могут владелец и администратор' });
+        if (b.action === 'manager' && ms.some(m => !m.tg)) return send(res, 400, { error: 'Менеджером можно сделать только того, кто входил в Переговорку' });
+        await db.setTeamManager(team.id, ids, b.action === 'manager');
+      }
+      broadcast({ type: 'teams' });
+      return teamsReply(200);
+    }
+    if (!sub && req.method === 'PUT') {
+      if (!teamManager(user.id, team)) return send(res, 403, { error: 'Менять команду могут владелец и администратор' });
+      const b = (await readBody(req)) || {};
+      const [terr, t] = parseTeam(b);
+      if (terr) return send(res, 400, { error: terr });
+      const ownerId = b.ownerId === undefined ? undefined : Number(b.ownerId);
+      if (ownerId !== undefined && !Number.isInteger(ownerId)) return send(res, 400, { error: 'Некорректный владелец' });
+      const r = await db.updateTeam(team.id, { ...t, ownerId });
+      if (r.gone) return send(res, 404, { error: 'Команда не найдена' });
+      if (r.exists) return send(res, 409, { error: ownerId !== undefined && ownerId !== team.owner?.id && (t.kind ?? team.kind) === 'hidden'
+        ? 'У нового владельца уже есть скрытая команда с таким названием — сначала переименуйте' : 'Команда с таким названием уже есть' });
+      if (r.notMember) return send(res, 400, { error: 'Владельцем можно сделать только участника команды, который входил в Переговорку' });
+      broadcast({ type: 'teams' });
+      // название команды — в бронях: обновляем их у всех
+      if (t.name && t.name !== team.name) for (const e of (await db.listBookings()).filter(e => e.teams.some(x => x.id === team.id))) broadcastEvent(e);
+      return teamsReply(200);
+    }
+    if (!sub && req.method === 'DELETE') {
+      if (!teamManager(user.id, team)) return send(res, 403, { error: 'Удалить команду могут владелец и администратор' });
+      const b = (await readBody(req)) || {};
+      if (!same(b.confirm, team.name)) return send(res, 400, { error: 'Введите название команды, чтобы подтвердить удаление' });
+      const ids = await db.deleteTeam(team.id);
+      if (!ids) return send(res, 404, { error: 'Команда не найдена' });
+      broadcast({ type: 'teams' });
+      if (ids.length) for (const e of (await db.listBookings()).filter(e => ids.includes(e.id))) broadcastEvent(e);
+      return teamsReply(200);
+    }
+    if (sub === 'join' && !personId && req.method === 'POST') {
+      if (team.kind !== 'public') return send(res, 403, { error: 'В эту команду добавляют владелец и администратор' });
+      await db.joinTeam(team.id, user.id);
+      broadcast({ type: 'teams' });
+      return teamsReply(200);
+    }
+    if (sub === 'members' && !personId && req.method === 'POST') {
+      if (team.kind !== 'public' && !teamStaff(user.id, team)) return send(res, 403, { error: 'Добавлять в эту команду могут владелец, менеджеры и администратор' });
+      const b = (await readBody(req)) || {};
+      const people = (Array.isArray(b.people) ? b.people.slice(0, 200) : []).map(parsePerson).filter(Boolean);
+      if (!people.length) return send(res, 400, { error: 'Укажите, кого добавить' });
+      await db.addTeamMembers(team.id, people, user.id);
+      broadcast({ type: 'teams' });
+      broadcast({ type: 'directory' });
+      return teamsReply(200);
+    }
+    if (sub === 'members' && personId && req.method === 'PUT') {
+      if (!teamManager(user.id, team)) return send(res, 403, { error: 'Назначать менеджеров могут владелец и администратор' });
+      const m = team.members.find(x => x.id === Number(personId));
+      if (!m) return send(res, 404, { error: 'Такого человека в команде нет' });
+      const b = (await readBody(req)) || {};
+      if (typeof b.manager !== 'boolean') return send(res, 400, { error: 'Укажите manager: true или false' });
+      if (team.owner && m.tg === team.owner.id) return send(res, 400, { error: 'Владелец и так управляет командой' });
+      if (b.manager && !m.tg) return send(res, 400, { error: 'Менеджером можно сделать только того, кто входил в Переговорку' });
+      await db.setTeamManager(team.id, m.id, b.manager);
+      broadcast({ type: 'teams' });
+      return teamsReply(200);
+    }
+    if (sub === 'members' && personId && req.method === 'DELETE') {
+      const m = team.members.find(x => x.id === Number(personId));
+      if (!m) return send(res, 404, { error: 'Такого человека в команде нет' });
+      const self = m.tg === Number(user.id);
+      // менеджер убирает обычных участников; менеджеров — владелец и администратор
+      if (!self && !teamManager(user.id, team) && !(teamStaff(user.id, team) && !m.manager)) {
+        return send(res, 403, { error: m.manager ? 'Убрать менеджера могут владелец и администратор' : 'Убрать человека могут владелец, менеджеры и администратор' });
+      }
+      if (team.owner && m.tg === team.owner.id) {
+        return send(res, 400, { error: self ? 'Сначала передайте команду другому участнику' : 'Владельца не убрать — сначала назначьте другого' });
+      }
+      await db.removeTeamMember(team.id, m.id);
+      broadcast({ type: 'teams' });
+      return teamsReply(200);
+    }
+    return send(res, 404, { error: 'Не найдено' });
   }
 
   // Залы — для поля «Где» и фильтра; скрытые тоже: у них могут остаться брони
@@ -1396,6 +1588,12 @@ async function handleApi(req, res, url) {
       return send(res, 403, { error: 'Менять бронь могут автор, тот, кто бронировал, и администратор' });
     }
     const views = evs => evs.map(e => viewFor(user?.id, e));
+    // команды можно выбрать только из видных вам; прежние остаются, даже если их уже не видно
+    for (const tid of ev.teamIds || []) {
+      if (old?.teams.some(x => x.id === tid)) continue;
+      const t = await db.getTeam(tid);
+      if (!t || !teamVisible(user?.id, t)) return send(res, 400, { error: 'Такой команды нет — выберите другую' });
+    }
     // новая повторяющаяся бронь: занятые даты пропускаем, участникам — одно приглашение на всю серию
     if (!old && body.repeat) {
       const [rerr, rep] = parseRepeat(body.repeat, ev.date);
@@ -1417,7 +1615,9 @@ async function handleApi(req, res, url) {
     // «эта и следующие» встречи серии — на том же дне недели; перенести на другой день можно только одну встречу
     if (old?.series && body.scope === 'following') {
       if (ev.date !== old.date) return send(res, 400, { error: 'На другой день можно перенести только одну встречу серии' });
-      const r = await db.saveSeriesFrom(ev, user ? user.id : null);
+      const until = parseUntil(body.until, old.date);
+      if (until === undefined) return send(res, 400, { error: 'Некорректная дата окончания' });
+      const r = await db.saveSeriesFrom(ev, user ? user.id : null, until);
       if (!r) return send(res, 410, { error: 'Бронь уже отменена' });
       if (r.badRoom) return send(res, 400, { error: 'Такого зала нет — выберите другой' });
       if (r.conflicts) {
@@ -1460,10 +1660,13 @@ async function handleApi(req, res, url) {
     const reason = str(b.reason, 500);
     // «эта и следующие» встречи серии: одно сообщение на всё
     if (ev.series && b.scope === 'following') {
-      const r = await db.cancelSeriesFrom(id, user ? user.id : null, reason);
+      const until = parseUntil(b.until, ev.date);
+      if (until === undefined) return send(res, 400, { error: 'Некорректная дата окончания' });
+      const r = await db.cancelSeriesFrom(id, user ? user.id : null, reason, until);
       if (!r) return send(res, 410, { error: 'Бронь уже отменена' });
       const [first, ...more] = r.events;
-      const note = more.length ? `отменены эта и следующие встречи серии — ${r.events.length} ${plural(r.events.length, 'встреча', 'встречи', 'встреч')}` : '';
+      const note = !more.length ? ''
+        : `отменены ${until ? `встречи серии по ${fmtDate(more.at(-1).date)}` : 'эта и следующие встречи серии'} — ${r.events.length} ${plural(r.events.length, 'встреча', 'встречи', 'встреч')}`;
       afterCancel(first, r.notify, user, [note, reason].filter(Boolean).join('. '), more);
       return send(res, 200, { ok: true, ids: r.events.map(e => e.id) });
     }

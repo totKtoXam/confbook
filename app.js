@@ -45,6 +45,7 @@
     close: '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>',
     edit: '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
     delete: '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
+    visibility_off: '<path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/>',
     lock: '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>',
     update: '<path d="M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1-2.73 2.71-2.73 7.08 0 9.79s7.15 2.71 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58s9.14-3.47 12.65 0L21 3v7.12zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8h1.5z"/>',
     event_busy: '<path d="M9.31 17l2.44-2.44L14.19 17l1.06-1.06-2.44-2.44 2.44-2.44L14.19 10l-2.44 2.44L9.31 10l-1.06 1.06 2.44 2.44-2.44 2.44L9.31 17zM19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z"/>',
@@ -71,6 +72,7 @@
     bell_none: '<path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z"/>',
     bell_on: '<path d="M7.58 4.08 6.15 2.65C3.75 4.48 2.17 7.3 2.03 10.5h2c.15-2.65 1.51-4.97 3.55-6.42zm12.39 6.42h2c-.15-3.2-1.73-6.02-4.12-7.85l-1.42 1.43c2.02 1.45 3.39 3.77 3.54 6.42zM18 11c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2v-5zm-6 11c.14 0 .27-.01.4-.04.65-.14 1.18-.58 1.44-1.18.1-.24.15-.5.15-.78h-4c.01 1.1.9 2 2.01 2z"/>',
     bell: '<path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>',
+    star_border: '<path d="M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"/>',
     star: '<path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>',
     help: '<path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/>',
     shield: '<path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>',
@@ -81,6 +83,10 @@
     repeat: '<path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/>',
     more_time: '<path d="M10 8v6l4.7 2.9.8-1.2-4-2.4V8z"/><path d="M17.92 12A6.957 6.957 0 0 1 11 20c-3.9 0-7-3.1-7-7s3.1-7 7-7c.7 0 1.37.1 2 .29V4.23c-.64-.15-1.31-.23-2-.23-5 0-9 4-9 9s4 9 9 9 9-4 9-9c0-.34-.02-.67-.06-1h-2.02z"/><path d="M20 5V2h-2v3h-3v2h3v3h2V7h3V5z"/>',
     bolt: '<path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/>',
+    key: '<path d="M12.65 10A5.99 5.99 0 0 0 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 0 0 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>',
+    badge: '<path d="M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM9 12c.83 0 1.5.67 1.5 1.5S9.83 15 9 15s-1.5-.67-1.5-1.5S8.17 12 9 12zm3 6H6v-.75c0-1 2-1.5 3-1.5s3 .5 3 1.5V18zm1-9h-2V4h2v5zm5 7.5h-4V15h4v1.5zm0-3h-4V12h4v1.5z"/>',
+    tune: '<path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>',
+    history: '<path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.95 8.95 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/>',
     search: '<path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   };
   const icon = (name, size = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -190,12 +196,13 @@
     const label = personLabel(p) || '?';
     return `<span class="avatar" aria-hidden="true" style="--a:${AV_COLORS[hash(label.toLowerCase()) % AV_COLORS.length]};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px">${esc(initials(label))}</span>`;
   }
-  // справочники участников и команд приходят с сервера готовыми (отдельные таблицы в БД)
+  // справочник участников и команды приходят с сервера готовыми (отдельные таблицы в БД)
   function knownPeople() {
     return state.people;
   }
+  // избранные — сверху, дальше как пришли с сервера («Все», затем недавно выбранные)
   function knownTeams() {
-    return state.teams;
+    return [...state.teams.filter(t => t.favorite), ...state.teams.filter(t => !t.favorite)];
   }
   // «@ив» находит и @ivan, и Ивана
   const matches = (p, s) => p.name.toLowerCase().includes(s.replace(/^@/, '')) || p.email.toLowerCase().includes(s);
@@ -262,7 +269,11 @@
     links: Array.isArray(e.links) ? e.links.filter(u => normUrl(u)) : [],
     participants: Array.isArray(e.participants) ? e.participants.filter(p => p && personLabel(p)) : [],
     author: e.author && personLabel(e.author) ? e.author : null,
-    team: String(e.team || ''),
+    ...(() => {
+      const teams = Array.isArray(e.teams) ? e.teams.filter(t => t && Number.isInteger(t.id)).map(t => ({ id: t.id, name: String(t.name || '') }))
+        : Number.isInteger(e.teamId) ? [{ id: e.teamId, name: String(e.team || '') }] : [];
+      return { teams, teamIds: teams.map(t => t.id), team: teams.map(t => t.name).join(', '), teamId: teams[0]?.id ?? null };
+    })(),
     color: e.hidden ? 'graphite' : COLORS.some(c => c.id === e.color) ? e.color : DEFAULT_COLOR,
     room: e.room && Number.isInteger(e.room.id) ? { id: e.room.id, name: String(e.room.name || '') } : null,
   });
@@ -305,9 +316,9 @@
     return { event: normalizeEvent(r.event), events: evs, skipped: r.skipped || [] };
   }
   // Отмена брони: сервер просит ввести тему (confirm) и сохраняет причину; бронь остаётся в базе с отметкой.
-  // scope: 'following' — эта и следующие встречи серии
-  async function removeEvent(id, { confirm, reason, scope } = {}) {
-    const r = await api('DELETE', 'api/events/' + encodeURIComponent(id), { confirm, reason, scope })
+  // scope: 'following' — эта и следующие встречи серии (until — по эту дату)
+  async function removeEvent(id, { confirm, reason, scope, until } = {}) {
+    const r = await api('DELETE', 'api/events/' + encodeURIComponent(id), { confirm, reason, scope, until })
       .catch(e => { if (e.status !== 404 && e.status !== 410) throw e; });
     const ids = r?.ids || [id];
     state.events = state.events.filter(e => !ids.includes(e.id));
@@ -393,7 +404,7 @@
     $('#offline').hidden = true;
     hideLogin();
     try {
-      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory(), loadWatches(), loadFollows(), loadRooms()]);
+      await Promise.all([loadMe(), loadRemoteEvents(), loadDirectory(), loadWatches(), loadFollows(), loadRooms(), loadTeams()]);
     } catch (e) { if (blocked) return; snackbar(e.message); }
     renderUser();
     render();
@@ -403,9 +414,15 @@
     else openLinkedEvent();
   }
 
-  // ссылка из сообщения бота: ?event=<id> — сразу открываем бронь, ?admin=users — список пользователей
+  // ссылка из сообщения бота: ?event=<id> — сразу открываем бронь, ?admin=users — список пользователей.
+  // Из группы бот открывает Mini App ссылкой t.me/<бот>?startapp=…: e_<id> — бронь, b_<дата>_<начало>_<конец>[_<зал>] — новая
+  let startUsed = false;
   function openLinkedEvent() {
     const qs = new URLSearchParams(location.search);
+    const sp = !startUsed && inTg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+    startUsed = true;
+    const m = sp && /^([eb])_([\w-]+)$/.exec(sp);
+    if (m) qs.set(m[1] === 'e' ? 'event' : 'book', m[2]);
     const id = qs.get('event');
     if (qs.has('admin') && state.me && state.me.admin) {
       history.replaceState(null, '', location.pathname);
@@ -515,7 +532,9 @@
   async function loadDirectory() {
     const d = await api('GET', 'api/directory');
     state.people = d.people;
-    state.teams = d.teams.map(t => t.name);
+  }
+  async function loadTeams() {
+    state.teams = (await api('GET', 'api/teams')).teams;
   }
 
   // ============ Вход через Telegram-бота ============
@@ -592,7 +611,7 @@
         if (r.status === 403) { showBlocked(); return; }
         if (!r.ok || !r.body) throw new Error();
         if (!first) {
-          await Promise.all([loadRemoteEvents(), loadDirectory()]);
+          await Promise.all([loadRemoteEvents(), loadDirectory(), loadTeams()]);
           refresh();
         }
         const reader = r.body.getReader(), dec = new TextDecoder();
@@ -624,7 +643,12 @@
       state.events = state.events.filter(e => e.id !== msg.id);
     } else if (msg.type === 'directory') {
       clearTimeout(dirTimer);
-      dirTimer = setTimeout(() => loadDirectory().catch(() => {}), 300);
+      // справочник меняется и когда меняется состав группы — а с ним и команда «Все»
+      dirTimer = setTimeout(() => Promise.all([loadDirectory(), loadTeams()]).then(() => { if (teamsView) teamsView.reload(); }, () => {}), 300);
+      return;
+    } else if (msg.type === 'teams') {
+      clearTimeout(teamsTimer);
+      teamsTimer = setTimeout(() => loadTeams().then(() => { if (teamsView) teamsView.reload(); }, () => {}), 200);
       return;
     } else if (msg.type === 'names') {
       // кто-то сменил имя — оно есть и в бронях, и в справочнике
@@ -702,8 +726,15 @@
   const shown = e => { const p = place(); return p === 'all' || (p === 'online' ? !e.room : e.room?.id === p); };
   // зал для статуса «Свободен / Занят», «Занять сейчас» и «Найти время»: выбранный в списке (если открыт) или первый
   const statusRoom = () => { const r = roomById(place()); return r && !r.hidden ? r : openRooms()[0] || null; };
-  // где будет новая бронь: выбрано «Онлайн» — онлайн, иначе этот зал
-  const newRoom = () => (place() === 'online' ? null : asRoom(statusRoom()));
+  // где будет новая бронь: в «Где» выбран зал — он, «Онлайн» — онлайн; при «Все» — зал по умолчанию
+  // (отмечен в списке «Где»), а если его нет — не выбрано (undefined): «Где» в форме обязательно
+  const defaultRoom = () => { const r = state.me && roomById(state.me.defaultRoom); return r && !r.hidden ? r : null; };
+  const newRoom = () => {
+    const p = place(), r = roomById(p);
+    if (p === 'online') return null;
+    if (r && !r.hidden) return asRoom(r);
+    return defaultRoom() ? asRoom(defaultRoom()) : undefined;
+  };
   // зал брони или черновика f: свой, у сохранённой брони — её, у новой — newRoom()
   function roomOf(f) {
     if (f.room !== undefined) return f.room;
@@ -713,7 +744,7 @@
   const roomEvents = (key, room) => (room ? state.events.filter(e => e.date === key && e.room?.id === room.id) : []);
   // пункты списка «Где»: все, открытые залы (и выбранный скрытый), онлайн
   const placeItems = () => [{ value: 'all', label: 'Все' },
-    ...state.rooms.filter(r => !r.hidden || r.id === place()).map(r => ({ value: r.id, label: r.name, hint: r.hidden ? 'скрыт' : '' })),
+    ...state.rooms.filter(r => !r.hidden || r.id === place()).map(r => ({ value: r.id, label: r.name, hint: r.hidden ? 'скрыт' : '', tool: !r.hidden && !!state.me })),
     { value: 'online', label: 'Онлайн', hint: 'видят участники' }];
   function setPlace(p) {
     if (p === place()) return;
@@ -723,6 +754,7 @@
   }
   // у онлайн-созвона — значок камеры
   const onlineMark = (e, size = 13) => (e.room ? '' : `<span class="ev-online" title="Онлайн">${icon('video', size)}</span>`);
+  const seriesMark = (e, size = 13) => (e.series ? `<span class="ev-rep" title="Повторяющаяся встреча">${icon('repeat', size)}</span>` : '');
 
   // показываются брони выбранного в «Где»; занятость — только по залу
   const eventsOn = key => state.events.filter(e => e.date === key && shown(e));
@@ -760,12 +792,14 @@
   }
   const fmtEnd = m => (m === 1440 ? '24:00' : fmtT(m));
 
-  // Повтор брони — как на сервере: каждую неделю или раз в 2–4 недели (every) по дням недели (days: 1 — пн … 7 — вс),
-  // «по будням» — пн–пт каждую неделю; не дольше полугода и не больше 60 встреч
-  const SERIES_MAX = 60, SERIES_DAYS = 183, EVERY_MAX = 4, WEEKDAYS = [1, 2, 3, 4, 5];
+  // Повтор брони — как на сервере: раз в every недель (1–26) по дням недели (days: 1 — пн … 7 — вс);
+  // «по будням» — пн–пт каждую неделю, «каждый день» — все 7 дней; не дольше полугода и не больше 60 встреч
+  const SERIES_MAX = 60, SERIES_DAYS = 183, EVERY_MAX = 26, WEEKDAYS = [1, 2, 3, 4, 5], ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
   const WD_DAT = ['понедельникам', 'вторникам', 'средам', 'четвергам', 'пятницам', 'субботам', 'воскресеньям'];
   const isoDay = key => wdi(parseYmd(key)) + 1;
   const isWeekdays = s => s.every === 1 && s.days.join() === WEEKDAYS.join();
+  const isDaily = s => s.every === 1 && s.days.length === 7;
+  const weeksWord = n => plural(n, 'неделю', 'недели', 'недель');
   function seriesDates(date, every, days, until) {
     const out = [], from = parseYmd(date), end = parseYmd(until);
     for (let w = addDays(from, -wdi(from)); w <= end && out.length < SERIES_MAX; w = addDays(w, 7 * every)) {
@@ -777,10 +811,11 @@
     return out;
   }
   const shortDate = key => { const d = parseYmd(key); return `${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`; };
-  const ruleLabel = s => (isWeekdays(s) ? 'По будням' : s.every > 1 ? `Раз в ${s.every} недели` : 'Каждую неделю');
-  // «Каждую неделю по средам до 20 декабря», «Раз в 2 недели по пн и чт до …», «По будням до …»
+  const ruleLabel = s => (isDaily(s) ? 'Каждый день' : isWeekdays(s) ? 'По будням'
+    : s.every > 1 ? `Каждые ${s.every} ${weeksWord(s.every)}` : 'Каждую неделю');
+  // «Каждую неделю по средам до 20 декабря», «Каждые 2 недели по пн и чт до …», «По будням до …», «Каждый день до …»
   function repeatText(s) {
-    if (isWeekdays(s) || !s.days.length) return `${ruleLabel(s)} до ${shortDate(s.until)}`;
+    if (isDaily(s) || isWeekdays(s) || !s.days.length) return `${ruleLabel(s)} до ${shortDate(s.until)}`;
     const on = s.days.length === 1 ? WD_DAT[s.days[0] - 1]
       : s.days.map(n => WD_SHORT[n - 1].toLowerCase()).join(', ').replace(/, ([^,]+)$/, ' и $1');
     return `${ruleLabel(s)} по ${on} до ${shortDate(s.until)}`;
@@ -922,15 +957,28 @@
     el.style.top = clamp(r.top, 8, Math.max(8, vh - h - 8)) + 'px';
   }
 
-  function openMenu(anchor, items, onPick, { selected, className = '', onClose } = {}) {
+  // tool — переключатель-пометка справа у пунктов с it.tool: { text, on(value), label(value), toggle(value) }; меню не закрывает
+  function openMenu(anchor, items, onPick, { selected, className = '', onClose, tool } = {}) {
     const el = document.createElement('div');
     el.className = 'menu ' + className;
     el.setAttribute('role', 'listbox');
+    const toolHTML = (it, i) => (tool && it.tool
+      ? `<span class="menu-tool" data-tool="${i}" role="button" tabindex="-1">${esc(tool.text)}</span>` : '');
     el.innerHTML = items.map((it, i) =>
-      `<button type="button" class="menu-item${it.value === selected ? ' sel' : ''}" data-i="${i}" role="option" aria-selected="${it.value === selected}"><span>${esc(it.label)}</span>${it.hint ? `<small>${esc(it.hint)}</small>` : ''}</button>`).join('');
+      `<button type="button" class="menu-item${it.value === selected ? ' sel' : ''}" data-i="${i}" role="option" aria-selected="${it.value === selected}"><span>${esc(it.label)}</span>${it.hint ? `<small>${esc(it.hint)}</small>` : ''}${toolHTML(it, i)}</button>`).join('');
+    const syncTools = () => $$('[data-tool]', el).forEach(t => {
+      const v = items[+t.dataset.tool].value, on = tool.on(v);
+      t.classList.toggle('on', on);
+      t.setAttribute('aria-pressed', on);
+      t.title = tool.label(v);
+      t.setAttribute('aria-label', tool.label(v));
+    });
+    if (tool) syncTools();
     const L = pushLayer(el, { onClose });
     el.addEventListener('mousedown', e => e.preventDefault());
     el.addEventListener('click', e => {
+      const t = e.target.closest('[data-tool]');
+      if (t) { haptic(); tool.toggle(items[+t.dataset.tool].value); syncTools(); return; }
       const b = e.target.closest('[data-i]');
       if (!b) return;
       closeLayer(L);
@@ -1012,11 +1060,11 @@
     }
     return `${MONTHS[m]} ${y}`;
   }
-  // короткий заголовок периода для телефона: «5 ноября», «3–9 нояб.», «Ноябрь», «С 5 ноября»
+  // короткий заголовок периода для телефона: «5 ноября, чт», «3–9 нояб.», «Ноябрь», «С 5 ноября»
   function mobileTitle() {
     const c = state.cursor;
     const yr = y => (y !== new Date().getFullYear() ? ` ${y}` : '');
-    if (state.view === 'day') return `${c.getDate()} ${MONTHS_GEN[c.getMonth()]}${yr(c.getFullYear())}`;
+    if (state.view === 'day') return `${c.getDate()} ${MONTHS_GEN[c.getMonth()]}${yr(c.getFullYear())}, ${WD_SHORT[wdi(c)].toLowerCase()}`;
     if (state.view === 'week') {
       const s = startOfWeek(c), e = addDays(s, 6);
       return s.getMonth() === e.getMonth()
@@ -1041,7 +1089,13 @@
     pb.hidden = !state.rooms.length;
     pb.innerHTML = `${icon(p === 'online' ? 'video' : 'room', 18)}<span>${esc(placeItems().find(x => x.value === p).label)}</span>${icon('caret', 20)}`;
     pb.setAttribute('aria-label', `Где: ${placeItems().find(x => x.value === p).label}`);
+    const mp = $('#mPlace');
+    mp.hidden = !state.rooms.length;
+    mp.innerHTML = `${icon(p === 'online' ? 'video' : 'room', 16)}<span>${esc(placeItems().find(x => x.value === p).label)}</span>${icon('caret', 20)}`;
+    mp.setAttribute('aria-label', `Где: ${placeItems().find(x => x.value === p).label}`);
     $('#mPeriod').innerHTML = `<span>${esc(mobileTitle())}</span>${icon('caret', 20)}`;
+    // часовой пояс у дня — здесь: строка с числом и днём недели над сеткой на телефоне не нужна
+    $('#mTz').textContent = state.view === 'day' ? tzLabel() : '';
     const t = new Date(), mt = $('#mToday');
     mt.textContent = `Сегодня, ${WD_SHORT[wdi(t)].toLowerCase()} ${t.getDate()} ${MONTHS_GEN[t.getMonth()]}`;
     mt.classList.toggle('away', !todayInView());
@@ -1063,9 +1117,6 @@
     el.innerHTML = `<div class="vw-grid">${Object.entries(VIEWS).map(([v, x]) =>
       `<button type="button" class="vw-opt${v === state.view ? ' active' : ''}" data-view="${v}" aria-pressed="${v === state.view}">
         <span class="tb-ic">${icon(VIEW_IC[v], 22)}</span>${x.label}</button>`).join('')}</div>
-      ${state.rooms.length ? `<div class="vw-place" role="group" aria-label="Где">${placeItems().map(x =>
-        `<button type="button" class="f-chip${x.value === place() ? ' on' : ''}" data-place="${x.value}" aria-pressed="${x.value === place()}">${
-          x.value === 'online' ? icon('video', 16) : x.value === 'all' ? '' : icon('room', 16)}${esc(x.label)}</button>`).join('')}</div>` : ''}
       <div class="vw-cal"></div>
       <div class="pop-actions"><button type="button" class="btn-text" data-today>Сегодня</button></div>`;
     const cal = $('.vw-cal', el);
@@ -1079,13 +1130,6 @@
       const day = e.target.closest('[data-day]');
       if (day) { closeLayer(L); goTo(parseYmd(day.dataset.day)); return; }
       if (e.target.closest('[data-today]')) { closeLayer(L); goTo(today()); return; }
-      const pl = e.target.closest('[data-place]');
-      if (pl) {
-        closeLayer(L);
-        haptic();
-        setPlace(/^\d+$/.test(pl.dataset.place) ? Number(pl.dataset.place) : pl.dataset.place);
-        return;
-      }
       const b = e.target.closest('[data-view]');
       if (!b) return;
       closeLayer(L);
@@ -1117,6 +1161,7 @@
         ${u.team ? `<div class="pp-e">Команда: ${esc(u.team)}</div>` : ''}</div></div>
       ${sheet ? '' : item('mine', 'event', 'Мои брони', mine ? `<span class="badge">${mine}</span>` : '')}
       ${item('find', 'search', 'Найти свободное время')}
+      ${item('teams', 'team', 'Команды')}
       ${u.admin ? item('admin', 'shield', 'Администрирование', state.pendingUsers ? `<span class="badge warn" title="Ждут проверки">${state.pendingUsers}</span>` : '') : ''}
       ${item('name', 'edit', 'Изменить имя')}
       ${homeScreen === 'missed' || homeScreen === 'unknown' ? item('home', 'add_home', 'Добавить на главный экран') : ''}
@@ -1132,6 +1177,7 @@
       else if (a === 'name') askName(false);
       else if (a === 'mine') openMine();
       else if (a === 'find') openFinder();
+      else if (a === 'teams') openTeams();
       else if (a === 'admin') openAdmin();
       else if (a === 'home') { try { tg.addToHomeScreen(); } catch { snackbar('Этот клиент Telegram не умеет добавлять ярлыки'); } }
     });
@@ -1462,6 +1508,366 @@
     });
   }
 
+  // ============ Команды ============
+  // У команды есть владелец и состав. Публичную видят все, вступить и добавить людей может любой; закрытую видят все,
+  // а состав меняют владелец и администратор; скрытую видят только владелец, участники и администратор.
+  // Переименовать, сменить тип или владельца и удалить команду могут владелец и администратор.
+  // Выбрали команду в брони — её участники добавляются в «Участники».
+  const TEAM_KIND = {
+    public: ['team', 'Публичная', 'Видят все, любой может вступить и добавить людей'],
+    closed: ['lock', 'Закрытая', 'Видят все, состав меняют владелец и администратор'],
+    hidden: ['visibility_off', 'Скрытая', 'Видят только владелец, участники и администратор'],
+  };
+  // «Все» — системная команда: участники группы в Telegram, кроме исключённых администратором
+  const ALL_KIND = ['people', 'Все участники', 'Все участники группы в Telegram, кроме исключённых'];
+  const kindOf = t => TEAM_KIND[t.kind] || ALL_KIND;
+  const inTeam = t => !!state.me && t.members.some(m => m.tg === state.me.id);
+  const teamManager = t => !!state.me && (state.me.admin || t.owner?.id === state.me.id);
+  const teamStaff = t => teamManager(t) || t.members.some(x => x.tg === state.me?.id && x.manager);
+  const teamSub = t => [kindOf(t)[1], `${t.members.length} ${plural(t.members.length, 'участник', 'участника', 'участников')}`,
+    t.excluded?.length && `исключено ${t.excluded.length}`, t.owner && `владелец ${t.owner.name}`].filter(Boolean).join(' · ');
+  let teamsView = null, teamsTimer = 0;
+
+  function openTeams() {
+    if (teamsView || !state.me) return;
+    const sheet = isMobile();
+    const el = document.createElement('div');
+    el.className = (sheet ? 'sheet' : 'name-card') + ' mine teams';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Команды');
+    let cur = null; // id открытой команды; null — список; 'new' — новая команда
+    const sel = new Set(); // отмеченные галочкой участники открытой команды (id из people)
+    // tools — значки действий справа от названия
+    const head = (title, back, tools = '') => `<div class="mine-h">${back ? `<button type="button" class="icon-btn" data-back aria-label="Назад">${icon('left')}</button>` : ''}
+      <h2>${esc(title)}</h2>${tools}${sheet ? '' : `<button type="button" class="icon-btn" data-close aria-label="Закрыть">${icon('close')}</button>`}</div>`;
+    const star = (t, size) => `<button type="button" class="icon-btn sm tm-fav${t.favorite ? ' on' : ''}" data-fav="${t.id}" aria-pressed="${!!t.favorite}"
+      aria-label="${t.favorite ? 'Убрать из избранного' : 'В избранное'}: ${esc(t.name)}" title="${t.favorite ? 'Убрать из избранного' : 'В избранное — будет сверху в брони'}">${icon(t.favorite ? 'star' : 'star_border', size)}</button>`;
+    const row = t => `<div class="tm-line"><button type="button" class="tm-row" data-team="${t.id}">${icon(kindOf(t)[0], 20)}
+      <span class="mine-main"><span class="mine-title">${esc(t.name)}</span><small>${esc(teamSub(t))}</small></span></button>
+      ${star(t, 20)}<span class="tm-go" data-team="${t.id}">${icon('right', 20)}</span></div>`;
+    function listHTML() {
+      // избранные — отдельно сверху, остальные — мои и другие
+      const fav = state.teams.filter(t => t.favorite), rest = state.teams.filter(t => !t.favorite);
+      const mine = rest.filter(inTeam), other = rest.filter(t => !inTeam(t));
+      return head('Команды') + `<button type="button" class="btn-filled tm-new" data-new>${icon('add', 20)}Новая команда</button>`
+        + (fav.length ? '<div class="mine-day">Избранные</div>' + fav.map(row).join('') : '')
+        + (mine.length ? '<div class="mine-day">Мои</div>' + mine.map(row).join('')
+          : fav.some(inTeam) ? ''
+          : '<div class="mine-empty">Вы пока ни в одной команде. Создайте свою или вступите в публичную.</div>')
+        + (other.length ? '<div class="mine-day">Другие</div>' + other.map(row).join('') : '');
+    }
+    function newHTML() {
+      return head('Новая команда', true) + `<div class="tm-form">
+        <label class="f-label" for="tmName">Название</label>
+        <input id="tmName" class="f-input" maxlength="60" autocomplete="off" placeholder="Например, Логистика">
+        <div class="f-label">Кто видит</div>
+        <div class="cd-choice" role="radiogroup">${Object.entries(TEAM_KIND).map(([k, [ic, label, hint]], i) =>
+          `<label class="cd-opt"><input type="radio" name="tmKind" value="${k}"${i ? '' : ' checked'}>${icon(ic, 20)}<span class="mine-main"><b>${label}</b><small>${hint}</small></span></label>`).join('')}</div>
+        <div class="auth-err" role="alert" hidden></div>
+        <div class="name-actions"><button type="button" class="btn-text" data-back>Отмена</button><button type="button" class="btn-filled" data-create>Создать</button></div></div>`;
+    }
+    // кого можно отметить галочкой: с кем есть массовое действие (убрать, менеджер; у «Все» — исключить, вернуть)
+    const pickable = (t, m) => (t.kind === 'all' ? teamManager(t)
+      : teamStaff(t) && !(t.owner && m.tg === t.owner.id) && (teamManager(t) || !m.manager));
+    const chk = (m, label) => `<input type="checkbox" class="tm-chk" data-sel="${m.id}"${sel.has(m.id) ? ' checked' : ''} aria-label="Выбрать: ${esc(label)}">`;
+    // заголовок раздела: «Выбрать всех» — если есть кого отмечать
+    const secHead = (title, list, key) => `<div class="mine-day tm-sec">${list.length
+      ? `<label class="tm-all"><input type="checkbox" class="tm-chk" data-selall="${key}" aria-label="Выбрать всех: ${esc(title)}"><span>${title} · ${list.length}</span></label>`
+      : `<span>${title}</span>`}</div>`;
+    function allHTML(t) {
+      const adm = teamManager(t);
+      const me = m => m.tg === state.me.id;
+      const line = (m, out) => `<div class="tm-member${out ? ' out' : ''}">${adm ? chk(m, personLabel(m)) : ''}${avatar(m, 32)}<span class="mine-main">
+          <span class="mine-title">${esc(personLabel(m))}${me(m) ? ' (вы)' : ''}</span>${m.name && m.email ? `<small>${esc(m.email)}</small>` : ''}</span>
+        ${adm || me(m) ? (out
+          ? `<button type="button" class="icon-btn sm" data-incl="${m.id}" aria-label="Вернуть: ${esc(personLabel(m))}" title="Вернуть в «Все»">${icon('add', 18)}</button>`
+          : `<button type="button" class="icon-btn sm" data-excl="${m.id}" aria-label="Исключить: ${esc(personLabel(m))}" title="Исключить из «Все»">${icon('block', 18)}</button>`) : ''}</div>`;
+      const pickM = adm ? t.members : [], pickX = adm ? t.excluded : [];
+      const selfIn = t.members.find(me), selfOut = t.excluded.find(me);
+      return head(t.name, true, star(t, 22))
+        + `<div class="tm-info">${icon(ALL_KIND[0], 18)}<span>Все участники группы в Telegram — состав обновляется сам: кто вступил в группу, появляется здесь.
+          Исключённых не добавляет в бронь выбор этой команды${adm ? '' : '; исключить себя и вернуться может каждый, других — администратор'}.</span></div>`
+        + (selfIn ? `<div class="tm-acts"><button type="button" class="btn-outline sm danger" data-excl="${selfIn.id}">${icon('block', 18)}Исключить себя</button></div>`
+          : selfOut ? `<div class="tm-acts"><button type="button" class="btn-filled sm" data-incl="${selfOut.id}">Вернуться в «Все»</button></div>` : '')
+        + (pickM.length ? secHead('Участники', pickM, 'members') : `<div class="mine-day">Участники · ${t.members.length}</div>`)
+        + (t.members.map(m => line(m, false)).join('') || '<div class="mine-empty">В группе пока никого — участников группы видно в «Администрировании».</div>')
+        + (t.excluded.length ? (pickX.length ? secHead('Исключены', pickX, 'excluded') : `<div class="mine-day">Исключены · ${t.excluded.length}</div>`)
+          + t.excluded.map(m => line(m, true)).join('') : '')
+        + '<div class="tm-bulk" hidden></div>';
+    }
+    function teamHTML(t) {
+      if (t.kind === 'all') return allHTML(t);
+      const mgr = teamManager(t), staff = teamStaff(t), selfM = t.members.find(m => m.tg === state.me.id);
+      const people = t.members.map(m => {
+        const owner = t.owner && m.tg === t.owner.id, self = m.tg === state.me.id;
+        // менеджер убирает обычных участников, менеджеров — владелец и администратор
+        const rm = !owner && (mgr || self || (staff && !m.manager));
+        const role = owner ? 'владелец' : m.manager ? 'менеджер' : '';
+        // владельцем можно сделать участника, который входил в Переговорку
+        const own = mgr && !owner && m.tg;
+        // у тех, кого нельзя отметить, — пустое место под галочку, чтобы строки не съезжали
+        const box = staff ? (pickable(t, m) ? chk(m, personLabel(m)) : '<span class="tm-chk-gap"></span>') : '';
+        return `<div class="tm-member">${box}${avatar(m, 32)}<span class="mine-main"><span class="mine-title">${esc(personLabel(m))}${self ? ' (вы)' : ''}</span>
+            ${m.name && m.email ? `<small>${esc(m.email)}</small>` : ''}</span>${role ? `<span class="tm-owner">${role}</span>` : ''}
+          ${mgr && !owner && (m.tg || m.manager) ? `<button type="button" class="icon-btn sm tm-mgr${m.manager ? ' on' : ''}" data-mgr="${m.id}" aria-pressed="${!!m.manager}"
+            aria-label="${m.manager ? 'Снять менеджера' : 'Сделать менеджером'}: ${esc(personLabel(m))}" title="${m.manager ? 'Снять менеджера' : 'Сделать менеджером — сможет менять состав'}">${icon('badge', 18)}</button>` : ''}
+          ${own ? `<button type="button" class="icon-btn sm" data-owner="${m.tg}" aria-label="Сделать владельцем: ${esc(personLabel(m))}" title="Сделать владельцем">${icon('key', 18)}</button>` : ''}
+          ${rm ? `<button type="button" class="icon-btn sm" data-rm="${m.id}" aria-label="${self ? 'Выйти из команды' : 'Убрать ' + esc(personLabel(m))}" title="${self ? 'Выйти' : 'Убрать'}">${icon(self ? 'logout' : 'close', 18)}</button>` : ''}</div>`;
+      }).join('');
+      const tools = star(t, 22) + (mgr ? `<button type="button" class="icon-btn" data-ren aria-label="Переименовать" title="Переименовать">${icon('edit', 20)}</button>
+        <button type="button" class="icon-btn tm-del" data-del aria-label="Удалить команду" title="Удалить команду">${icon('delete', 20)}</button>` : '');
+      return head(t.name, true, tools)
+        + `<div class="tm-info">${icon(kindOf(t)[0], 18)}<span><b>${kindOf(t)[1]}</b> — ${kindOf(t)[2].toLowerCase()}${t.owner ? `. Владелец — ${esc(t.owner.name)}` : ''}</span>
+          ${mgr ? '<button type="button" class="btn-outline sm" data-kind>Кто видит</button>' : ''}</div>`
+        + (!inTeam(t) && t.kind === 'public' ? '<div class="tm-acts"><button type="button" class="btn-filled sm" data-join>Вступить</button></div>'
+          : selfM && !(t.owner && t.owner.id === state.me.id)
+            ? `<div class="tm-acts"><button type="button" class="btn-outline sm danger" data-rm="${selfM.id}">${icon('logout', 18)}Выйти из команды</button></div>` : '')
+        + (t.members.some(m => pickable(t, m)) ? secHead('Участники', t.members, 'members') : `<div class="mine-day">Участники · ${t.members.length}</div>`)
+        + (t.kind === 'public' || staff ? `<div class="f-field tm-add"><input class="f-input" data-add placeholder="Добавить: имя, @username или email" autocomplete="off" enterkeyhint="enter" aria-label="Добавить в команду">
+            <ul class="sugg tm-sugg" role="listbox" hidden></ul></div>` : '')
+        + (people || '<div class="mine-empty">В команде пока никого.</div>')
+        + '<div class="tm-bulk" hidden></div>';
+    }
+    // Панель массовых действий внизу и состояние «Выбрать всех»
+    function syncBulk(t) {
+      const bar = $('.tm-bulk', el);
+      if (!t || !bar) return;
+      const ms = t.members.filter(m => sel.has(m.id) && pickable(t, m)), xs = (t.excluded || []).filter(m => sel.has(m.id));
+      for (const [key, list] of [['members', t.members.filter(m => pickable(t, m))], ['excluded', t.excluded || []]]) {
+        const box = $(`[data-selall="${key}"]`, el);
+        if (!box) continue;
+        const n = list.filter(m => sel.has(m.id)).length;
+        box.checked = !!n && n === list.length;
+        box.indeterminate = !!n && n < list.length;
+      }
+      const n = ms.length + xs.length;
+      bar.hidden = !n;
+      if (!n) return;
+      const b = (act, label, k, cls = 'btn-outline') => (k ? `<button type="button" class="${cls} sm" data-bulk="${act}">${label} · ${k}</button>` : '');
+      const acts = t.kind === 'all'
+        ? b('exclude', 'Исключить', ms.length, 'btn-outline danger') + b('include', 'Вернуть', xs.length)
+        : b('remove', 'Убрать', ms.length, 'btn-outline danger')
+          + (teamManager(t) ? b('manager', 'Сделать менеджерами', ms.filter(m => !m.manager && m.tg).length)
+            + b('unmanager', 'Снять менеджеров', ms.filter(m => m.manager).length) : '');
+      bar.innerHTML = `<div class="tm-bulk-h"><b>Выбрано: ${n}</b><button type="button" class="btn-text sm" data-selnone>Снять выбор</button></div>
+        <div class="tm-bulk-acts">${acts}</div>`;
+    }
+    // Массовое действие: ids — кого именно (для «менеджеров» — только тех, к кому оно применимо)
+    async function bulk(t, action, ids) {
+      state.teams = (await api('PATCH', `api/teams/${t.id}/members`, { ids, action })).teams;
+      for (const id of ids) sel.delete(id);
+      render();
+    }
+    function runBulk(t, action) {
+      const ms = t.members.filter(m => sel.has(m.id) && pickable(t, m)), xs = (t.excluded || []).filter(m => sel.has(m.id));
+      const names = list => list.slice(0, 5).map(m => `<b>${esc(personLabel(m))}</b>`).join(', ') + (list.length > 5 ? ` и ещё ${list.length - 5}` : '');
+      const count = k => `${k} ${plural(k, 'человека', 'человек', 'человек')}`;
+      if (action === 'include') {
+        bulk(t, 'include', xs.map(m => m.id)).then(() => snackbar(`Вернули в «${t.name}»: ${count(xs.length)}`), x => snackbar(x.message));
+      } else if (action === 'manager' || action === 'unmanager') {
+        const list = ms.filter(m => (action === 'manager' ? !m.manager && m.tg : m.manager));
+        bulk(t, action, list.map(m => m.id)).then(() => snackbar(action === 'manager'
+          ? `Менеджеры теперь: ${count(list.length)} — могут менять состав` : `Сняли менеджеров: ${count(list.length)}`), x => snackbar(x.message));
+      } else if (action === 'exclude') {
+        confirmDialog({
+          title: `Исключить из «${t.name}»?`,
+          html: `${names(ms)} — их не будет добавлять в бронь при выборе команды «${esc(t.name)}». В группе и в Переговорке они останутся, вернуть можно здесь же.`,
+          ok: 'Исключить', danger: true,
+          async onSubmit() { await bulk(t, 'exclude', ms.map(m => m.id)); snackbar(`Исключили: ${count(ms.length)}`); },
+        });
+      } else if (action === 'remove') {
+        const self = ms.some(m => m.tg === state.me.id);
+        confirmDialog({
+          title: `Убрать из команды: ${count(ms.length)}?`,
+          html: `${names(ms)} больше не будут в команде <b>${esc(t.name)}</b>.${self ? ' Вы тоже среди выбранных — выйдете из команды.' : ''} В уже созданных бронях ничего не изменится.`,
+          ok: 'Убрать', danger: true,
+          async onSubmit() { await bulk(t, 'remove', ms.map(m => m.id)); snackbar(`Убрали из команды: ${count(ms.length)}`); },
+        });
+      }
+    }
+    const current = () => (typeof cur === 'number' ? state.teams.find(x => x.id === cur) : null);
+    function render() {
+      if (typeof cur === 'number' && !current()) cur = null; // команду удалили или её больше не видно
+      const t = current();
+      // перерисовка того же экрана (добавили человека, кто-то изменил команду) — прокрутка остаётся на месте
+      const keep = el.dataset.view === String(cur) ? el.scrollTop : 0;
+      if (el.dataset.view !== String(cur)) sel.clear(); // выбор — только в пределах одной команды
+      el.dataset.view = String(cur);
+      // кого уже нет в команде (убрали с другого устройства) — из выбора долой
+      if (t) for (const id of [...sel]) if (![...t.members, ...(t.excluded || [])].some(m => m.id === id)) sel.delete(id);
+      el.innerHTML = cur === 'new' ? newHTML() : t ? teamHTML(t) : listHTML();
+      el.scrollTop = keep;
+      if (t && $('[data-add]', el)) wireAdd(t);
+      syncBulk(t);
+    }
+    // добавить людей: из справочника подсказкой или текстом (через запятую) по Enter
+    function wireAdd(t) {
+      const inp = $('[data-add]', el);
+      const add = async people => {
+        if (!people.length) return;
+        inp.disabled = true;
+        try {
+          state.teams = (await api('POST', `api/teams/${t.id}/members`, { people })).teams;
+          render();
+          $('[data-add]', el)?.focus();
+        } catch (e) { inp.disabled = false; snackbar(e.message); }
+      };
+      const sg = suggester(inp, $('.tm-sugg', el), {
+        items: s => knownPeople().filter(p => !t.members.some(m => m.id === p.id) && matches(p, s)),
+        render: personItem,
+        pick: p => add([{ id: p.id, name: p.name, email: p.email }]),
+      });
+      inp.addEventListener('keydown', e => {
+        if (sg.key(e)) return;
+        if (e.key !== 'Enter' || !inp.value.trim()) return;
+        e.preventDefault();
+        add(inp.value.split(/[,;\n]+/).map(parsePerson).filter(Boolean).map(p => {
+          const k = knownPeople().find(x => samePerson(x, p));
+          return k ? { id: k.id, name: k.name, email: k.email } : p;
+        }));
+      });
+    }
+    // галочки: отдельный человек или «Выбрать всех» раздела
+    el.addEventListener('change', e => {
+      const t = current(), c = e.target;
+      if (!t || !c.matches('.tm-chk')) return;
+      if (c.dataset.sel) {
+        if (c.checked) sel.add(+c.dataset.sel); else sel.delete(+c.dataset.sel);
+      } else {
+        const list = c.dataset.selall === 'excluded' ? t.excluded : t.members.filter(m => pickable(t, m));
+        for (const m of list) if (c.checked) sel.add(m.id); else sel.delete(m.id);
+        for (const box of $$('[data-sel]', el)) if (list.some(m => m.id === +box.dataset.sel)) box.checked = c.checked;
+      }
+      syncBulk(t);
+    });
+    el.addEventListener('click', async e => {
+      const q = s => e.target.closest(s), t = current(), btn = q('button');
+      if (q('[data-close]')) { closeLayer(L); return; }
+      if (q('[data-back]')) { cur = null; render(); return; }
+      if (q('[data-new]')) { cur = 'new'; render(); setTimeout(() => $('#tmName', el)?.focus(), 60); return; }
+      const favBtn = q('[data-fav]');
+      if (favBtn) {
+        const ft = state.teams.find(x => x.id === +favBtn.dataset.fav), on = !ft.favorite;
+        setBusy(favBtn, true);
+        try {
+          state.teams = (await api('PUT', `api/teams/${ft.id}/favorite`, { on })).teams;
+          render();
+          snackbar(on ? `«${ft.name}» — в избранном: в брони она будет сверху` : `«${ft.name}» больше не в избранном`);
+        } catch (x) { setBusy(favBtn, false); snackbar(x.message); }
+        return;
+      }
+      const rowBtn = q('[data-team]');
+      if (rowBtn) { cur = +rowBtn.dataset.team; render(); return; }
+      if (q('[data-create]')) {
+        const name = $('#tmName', el).value.trim(), err = $('.auth-err', el);
+        if (!name) { err.textContent = 'Укажите название команды'; err.hidden = false; return; }
+        setBusy(btn, true);
+        try {
+          const r = await api('POST', 'api/teams', { name, kind: $('[name=tmKind]:checked', el).value });
+          state.teams = r.teams;
+          cur = r.team.id;
+          render();
+          snackbar(`Команда «${r.team.name}» создана — добавьте участников`);
+          $('[data-add]', el)?.focus();
+        } catch (x) { setBusy(btn, false); err.textContent = x.message; err.hidden = false; }
+        return;
+      }
+      if (!t || !btn) return;
+      const put = async body => { state.teams = (await api('PUT', `api/teams/${t.id}`, body)).teams; render(); };
+      if (q('[data-selnone]')) {
+        sel.clear();
+        render();
+      } else if (q('[data-bulk]')) {
+        runBulk(t, btn.dataset.bulk);
+      } else if (q('[data-excl]')) {
+        const m = t.members.find(x => x.id === +btn.dataset.excl), self = m.tg === state.me.id;
+        confirmDialog({
+          title: self ? `Исключить себя из «${t.name}»?` : `Исключить из «${t.name}»?`,
+          html: self ? `Вас не будут добавлять в бронь при выборе команды «${esc(t.name)}». В группе и в Переговорке вы останетесь, вернуться можно здесь же.`
+            : `<b>${esc(personLabel(m))}</b> не будет добавляться в бронь при выборе команды «${esc(t.name)}». В группе и в Переговорке человек останется, вернуть можно здесь же.`,
+          ok: 'Исключить', danger: true,
+          async onSubmit() { await bulk(t, 'exclude', [m.id]); },
+        });
+      } else if (q('[data-incl]')) {
+        const m = t.excluded.find(x => x.id === +btn.dataset.incl);
+        setBusy(btn, true);
+        try { await bulk(t, 'include', [m.id]); snackbar(m.tg === state.me.id ? `Вы снова в «${t.name}»` : `${personLabel(m)} снова в «${t.name}»`); } catch (x) { setBusy(btn, false); snackbar(x.message); }
+      } else if (q('[data-join]')) {
+        setBusy(btn, true);
+        try { state.teams = (await api('POST', `api/teams/${t.id}/join`)).teams; render(); snackbar(`Вы в команде «${t.name}»`); }
+        catch (x) { setBusy(btn, false); snackbar(x.message); }
+      } else if (q('[data-rm]')) {
+        const m = t.members.find(x => x.id === +btn.dataset.rm), self = m.tg === state.me.id;
+        confirmDialog({
+          title: self ? 'Выйти из команды?' : 'Убрать из команды?',
+          html: self ? `Вы больше не будете в команде <b>${esc(t.name)}</b>.${t.kind === 'public' ? '' : ' Вернуть вас смогут только владелец и администратор.'}`
+            : `<b>${esc(personLabel(m))}</b> больше не будет в команде <b>${esc(t.name)}</b>. В уже созданных бронях ничего не изменится.`,
+          ok: self ? 'Выйти' : 'Убрать', danger: true,
+          async onSubmit() { state.teams = (await api('DELETE', `api/teams/${t.id}/members/${m.id}`)).teams; render(); },
+        });
+      } else if (q('[data-ren]')) {
+        confirmDialog({
+          title: 'Переименовать команду',
+          html: 'Новое название увидят все, кому видна команда, — и в бронях с ней.',
+          extra: `<label class="f-label" for="cdTeam">Название</label>
+            <input id="cdTeam" class="f-input" maxlength="60" autocomplete="off" value="${esc(t.name)}">`,
+          ok: 'Сохранить',
+          invalid: d => !$('#cdTeam', d).value.trim() || $('#cdTeam', d).value.trim() === t.name,
+          async onSubmit({ el: d }) { await put({ name: $('#cdTeam', d).value.trim() }); },
+        });
+      } else if (q('[data-kind]')) {
+        openMenu(btn, Object.entries(TEAM_KIND).map(([k, [, label, hint]]) => ({ value: k, label, hint })), async kind => {
+          if (kind === t.kind) return;
+          try { await put({ kind }); snackbar(`Теперь команда «${t.name}» — ${TEAM_KIND[kind][1].toLowerCase()}`); } catch (x) { snackbar(x.message); }
+        }, { selected: t.kind });
+      } else if (q('[data-mgr]')) {
+        const m = t.members.find(x => x.id === +btn.dataset.mgr), on = !m.manager;
+        setBusy(btn, true);
+        try {
+          state.teams = (await api('PUT', `api/teams/${t.id}/members/${m.id}`, { manager: on })).teams;
+          render();
+          snackbar(on ? `${personLabel(m)} — менеджер: может менять состав команды` : `${personLabel(m)} больше не менеджер`);
+        } catch (x) { setBusy(btn, false); snackbar(x.message); }
+      } else if (q('[data-owner]')) {
+        const tgId = +btn.dataset.owner, m = t.members.find(x => x.tg === tgId);
+        const self = t.owner?.id === state.me.id && !state.me.admin;
+        confirmDialog({
+          title: 'Сменить владельца?',
+          html: `Владельцем команды <b>${esc(t.name)}</b> станет <b>${esc(personLabel(m))}</b>.${self ? ' Вы останетесь в составе, но менять команду больше не сможете.' : ''}`,
+          ok: 'Сменить',
+          async onSubmit() { await put({ ownerId: tgId }); snackbar(`Владелец команды — ${personLabel(m)}`); },
+        });
+      } else if (q('[data-del]')) {
+        confirmDialog({
+          title: 'Удалить команду?',
+          html: `Команда <b>${esc(t.name)}</b> пропадёт у всех, а у её броней команды больше не будет. Участники броней останутся. Это не отменить.`,
+          match: t.name, matchLabel: 'Чтобы подтвердить, введите название команды',
+          ok: 'Удалить', danger: true,
+          async onSubmit({ confirm }) {
+            state.teams = (await api('DELETE', `api/teams/${t.id}`, { confirm })).teams;
+            cur = null;
+            render();
+            snackbar(`Команда «${t.name}» удалена`);
+          },
+        });
+      }
+    });
+    const L = pushLayer(el, { scrim: true, onClose: () => { teamsView = null; } });
+    if (!sheet) L.wrap.classList.add('center');
+    teamsView = {
+      // команды изменились (у кого-то ещё): перерисовываем, не теряя набранного
+      reload() {
+        if (cur === 'new') return;
+        const inp = $('[data-add]', el), text = inp?.value || '', focused = inp && document.activeElement === inp;
+        render();
+        const again = $('[data-add]', el);
+        if (again && text) again.value = text;
+        if (again && focused) again.focus();
+      },
+    };
+    render();
+  }
+
   // ============ Администрирование ============
   // Панель администратора: пользователи (подтвердить, заблокировать, разблокировать), настройки бота и группы
   // и журнал сверок с группой.
@@ -1483,11 +1889,9 @@
         <div class="dlg-bar-title">Администрирование</div>
       </div>
       <div class="adm-tabs" role="tablist">
-        <button type="button" role="tab" data-tab="users">Пользователи<span class="badge warn" data-pending hidden></span></button>
-        <button type="button" role="tab" data-tab="people">Участники</button>
-        <button type="button" role="tab" data-tab="rooms">Залы</button>
-        <button type="button" role="tab" data-tab="settings">Настройки</button>
-        <button type="button" role="tab" data-tab="log">Журнал</button>
+        ${[['users', 'person', 'Пользователи'], ['people', 'people', 'Участники'], ['rooms', 'room', 'Залы'], ['settings', 'tune', 'Настройки'], ['log', 'history', 'Журнал']]
+          .map(([t, ic, label]) => `<button type="button" role="tab" data-tab="${t}"><span class="tb-ic">${icon(ic, 20)}${
+            t === 'users' ? '<span class="badge tb-badge" data-pending hidden></span>' : ''}</span><span>${label}</span></button>`).join('')}
       </div>
       <div class="dlg-body adm-body"></div>`;
     const L = pushLayer(el, { scrim: true, dismiss: false, onClose: () => { adminView = null; } });
@@ -2011,11 +2415,9 @@
       .map(r => `<div class="legend-i"><span class="legend-sw rel-${r}">${relMark(r, 12)}</span>${REL[r].label}</div>`).join('')}</div>`;
   }
 
-  // Статус зала (выбранного в «Где» или первого): карточка в боковой панели и плашка в шапке телефона
+  // Статус зала (выбранного в «Где» или первого): карточка в боковой панели
   function renderRoom() {
     const key = ymd(new Date()), m = nowMin(), room = statusRoom();
-    const pill = $('#roomPill');
-    pill.hidden = !room;
     if (!room) { $('#roomStatus').innerHTML = ''; return; }
     const evs = roomEvents(key, room).sort((a, b) => a.start - b.start);
     const cur = evs.find(e => e.start <= m && m < e.end);
@@ -2031,10 +2433,6 @@
       <div class="room-s"><span class="pulse"></span>${status}</div>${sub}
       ${now ? `<button type="button" class="btn-outline room-now" data-act="take-now">${icon('bolt', 18)}Занять сейчас</button>` : ''}</div>
       <button type="button" class="btn-text find-btn" data-act="find">${icon('search', 18)}Найти свободное время</button>`;
-    pill.className = `room-pill hide-d ${cls}`;
-    pill.dataset.id = (cur || next || {}).id || '';
-    pill.setAttribute('aria-label', `${room.name}: ${status.toLowerCase()}`);
-    pill.innerHTML = `<span class="rp-h">${icon('room', 12)}${esc(room.name)}</span><span class="rp-s"><span class="pulse"></span>${status}</span>`;
   }
 
   // ============ Рендер: день / неделя ============
@@ -2080,7 +2478,7 @@
     const top = e.start / 60 * H, hgt = Math.max(dur / 60 * H - 2, 14);
     const short = dur < 45;
     const rel = relation(e);
-    const title = relMark(rel) + onlineMark(e) + (esc(e.title) || '(Без названия)');
+    const title = relMark(rel) + onlineMark(e) + seriesMark(e) + (esc(e.title) || '(Без названия)');
     const time = `${fmtT(e.start)} – ${fmtT(e.end)}`;
     const meta = eventMeta(e);
     // высокий блок: тема, время, автор с командой и участниками; средний — время и подпись в одну строку
@@ -2138,7 +2536,7 @@
         <button type="button" class="mc-dn${key === tKey ? ' is-today' : ''}" data-goto="${key}" aria-label="${fmtDateLong(d)}">${label}</button>
         <div class="mc-evs">${evs.map(e => {
           const rel = relation(e);
-          return `<div class="chip rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" title="${esc(eventSummary(e, rel))}" style="--ev:${colorOf(e.color)}"><span class="dot"></span><span class="chip-t">${fmtT(e.start)}</span>${relMark(rel, 11)}${onlineMark(e, 11)}<span class="chip-title">${esc(e.title) || '(Без названия)'}</span></div>`;
+          return `<div class="chip rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" title="${esc(eventSummary(e, rel))}" style="--ev:${colorOf(e.color)}"><span class="dot"></span><span class="chip-t">${fmtT(e.start)}</span>${relMark(rel, 11)}${onlineMark(e, 11)}${seriesMark(e, 11)}<span class="chip-title">${esc(e.title) || '(Без названия)'}</span></div>`;
         }).join('')}</div></div>`;
     }
     main.innerHTML = html + '</div></div>';
@@ -2196,7 +2594,7 @@
           const rel = relation(e), meta = eventMeta(e);
           return `<div class="sc-ev rel-${rel}${isPast(e) ? ' is-past' : ''}" data-id="${e.id}" role="button" tabindex="0" style="--ev:${colorOf(e.color)}">
             <span class="dot"></span><span class="sc-time">${fmtT(e.start)} – ${fmtT(e.end)}</span>
-            <span class="sc-title"><span class="sc-t">${relMark(rel, 14)}${onlineMark(e, 14)}${esc(e.title) || '(Без названия)'}</span>${meta ? `<span class="sc-meta">${meta}</span>` : ''}</span>${people}</div>`;
+            <span class="sc-title"><span class="sc-t">${relMark(rel, 14)}${onlineMark(e, 14)}${seriesMark(e, 14)}${esc(e.title) || '(Без названия)'}</span>${meta ? `<span class="sc-meta">${meta}</span>` : ''}</span>${people}</div>`;
         }).join('')}</div></div>`;
     }
     main.innerHTML = html + '</div>';
@@ -2248,7 +2646,7 @@
     const self = me();
     const ev = {
       id: uid(), title: `Бронь — ${self?.name || state.me?.name || 'без темы'}`, date: ymd(new Date()), start, end,
-      room: asRoom(statusRoom()), description: '', links: [], participants: self ? [self] : [], author: self, team: '', color: DEFAULT_COLOR,
+      room: asRoom(statusRoom()), description: '', links: [], participants: self ? [self] : [], author: self, teams: [], team: '', teamId: null, color: DEFAULT_COLOR,
       createdAt: Date.now(), updatedAt: Date.now(),
     };
     try {
@@ -2275,7 +2673,7 @@
     const strip = p => ({ id: p.id, name: p.name, email: p.email });
     openEditor({
       title: ev.title, date: ymd(d), start: ev.start, end: ev.end, room: ev.room, description: ev.description, links: ev.links,
-      participants: ev.participants.map(strip), author: ev.author && strip(ev.author), team: ev.team, color: ev.color,
+      participants: ev.participants.map(strip), author: ev.author && strip(ev.author), teams: ev.teams, color: ev.color,
     });
   }
 
@@ -2410,7 +2808,7 @@
         ev.room ? '' : '<div class="pop-hint">Онлайн-созвон видят только участники, автор и тот, кто бронировал</div>'}</div></div>
       ${ev.author ? `<div class="pop-row">${icon('person', 20)}<div class="pop-main"><div class="pp-k">Автор</div>
         <div class="pp-inline">${avatar(ev.author, 24)}<span class="pp-n">${esc(personLabel(ev.author))}</span></div></div></div>` : ''}
-      ${ev.team ? `<div class="pop-row">${icon('team', 20)}<div class="pop-main"><div class="pp-k">Команда</div><div>${esc(ev.team)}</div></div></div>` : ''}
+      ${ev.team ? `<div class="pop-row">${icon('team', 20)}<div class="pop-main"><div class="pp-k">${ev.teams.length > 1 ? 'Команды' : 'Команда'}</div><div>${esc(ev.team)}</div></div></div>` : ''}
       ${byLine ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main pp-e">${byLine}</div></div>` : ''}
       ${conf ? `<div class="pop-row"><span class="ic-sp"></span><a class="join-btn" href="${esc(conf.u)}" target="_blank" rel="noopener noreferrer">${icon('video', 18)}Подключиться: ${esc(conf.name)}</a></div>` : ''}
       ${ev.links.length ? `<div class="pop-row">${icon('link', 20)}<div class="pop-main links">${ev.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(u))}</a>`).join('')}</div></div>` : ''}
@@ -2537,17 +2935,48 @@
   const ST = { accepted: ['check', 'Придёт'], declined: ['close', 'Не придёт'], pending: ['help', 'Ещё не ответил'] };
   const ppStatus = s => `<span class="pp-st st-${s}" title="${ST[s][1]}" aria-label="${ST[s][1]}">${icon(ST[s][0], 16)}</span>`;
 
+  // «Эту и следующие» у встречи серии — до выбранной даты, по умолчанию до последней встречи.
+  // rest — сколько встреч после этой; choice и init — для confirmDialog; extra(choice) — что добавить к запросу
+  function seriesScope(ev) {
+    const dates = state.events.filter(e => e.series?.id === ev.series.id && e.date > ev.date).map(e => e.date).sort();
+    const last = dates.at(-1);
+    let until = last;
+    const label = () => {
+      const n = dates.filter(d => d <= until).length;
+      return `Эту и следующие до <button type="button" class="cd-date" data-until aria-label="Изменить дату окончания">${esc(shortDate(until))}</button>
+        <span class="cd-n">${n ? `(ещё ${n})` : '(только эта)'}</span>`;
+    };
+    return {
+      rest: dates.length,
+      choice: [{ value: 'one', label: 'Только эту встречу' }, { value: 'following', html: label() }],
+      init(el) {
+        el.addEventListener('click', e => {
+          const b = e.target.closest('[data-until]');
+          if (!b) return;
+          e.preventDefault();
+          const opt = b.closest('.cd-opt');
+          $('input', opt).checked = true;
+          openDatePicker(b, parseYmd(until), d => {
+            until = ymd(d) < ev.date ? ev.date : ymd(d);
+            $('span', opt).innerHTML = label();
+          });
+        });
+      },
+      extra: choice => (choice === 'following' ? { scope: 'following', ...(until < last && { until }) } : undefined),
+    };
+  }
+
   // Отмена брони — с вводом темы, чтобы не отменить по ошибке. request — отмена по чужой просьбе,
   // onDone — что закрыть после отмены (например, редактор).
   function cancelEvent(ev, request, onDone) {
-    // у серии — отменить только эту встречу или эту и следующие
-    const rest = ev.series && !request ? state.events.filter(e => e.series?.id === ev.series.id && e.date > ev.date).length : 0;
+    // у серии — отменить только эту встречу или эту и следующие (до выбранной даты)
+    const ss = ev.series && !request ? seriesScope(ev) : null;
     confirmDialog({
       title: 'Отменить бронь?',
       html: `<b>${esc(ev.title)}</b>, ${fmtDateLong(parseYmd(ev.date)).toLowerCase()}, ${fmtT(ev.start)} – ${fmtT(ev.end)}.
         ${request ? `<br>Просит <b>${esc(request.byName)}</b>: ${esc(request.reason)}` : ''}
         <br>Участники получат уведомление в Telegram.`,
-      ...(rest ? { choice: [{ value: 'one', label: 'Только эту встречу' }, { value: 'following', label: `Эту и следующие (ещё ${rest})` }] } : {}),
+      ...(ss?.rest ? { choice: ss.choice, init: ss.init } : {}),
       match: ev.title, matchLabel: 'Чтобы подтвердить, введите тему встречи',
       ...(request ? {} : { reason: '', reasonLabel: 'Причина (необязательно)', reasonHint: 'Например, встречу перенесли в онлайн' }),
       ok: 'Отменить бронь', cancel: 'Не отменять', danger: true,
@@ -2556,7 +2985,7 @@
         if (request) {
           await api('POST', `api/cancel-requests/${request.id}`, { approve: true, confirm });
           state.events = state.events.filter(e => e.id !== ev.id);
-        } else n = await removeEvent(ev.id, { confirm, reason, scope: choice === 'following' ? 'following' : undefined });
+        } else n = await removeEvent(ev.id, { confirm, reason, ...ss?.extra(choice) });
         if (onDone) onDone();
         render();
         snackbar(n > 1 ? `Отменено ${n} ${plural(n, 'встреча', 'встречи', 'встреч')}` : 'Бронь отменена');
@@ -2676,7 +3105,7 @@
       <h2 id="cdT">${esc(o.title)}</h2>
       <p class="sub">${o.html || ''}</p>
       ${o.choice ? `<div class="cd-choice" role="radiogroup">${o.choice.map((c, i) =>
-        `<label class="cd-opt"><input type="radio" name="cdChoice" value="${esc(c.value)}"${i ? '' : ' checked'}><span>${esc(c.label)}</span></label>`).join('')}</div>` : ''}
+        `<label class="cd-opt"><input type="radio" name="cdChoice" value="${esc(c.value)}"${i ? '' : ' checked'}><span>${c.html ?? esc(c.label)}</span></label>`).join('')}</div>` : ''}
       ${o.match != null ? `<label class="f-label" for="cdMatch">${esc(o.matchLabel)}</label>
         <input id="cdMatch" class="f-input" placeholder="${esc(o.match)}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200">` : ''}
       ${o.extra || ''}
@@ -2709,6 +3138,7 @@
         closeLayer(L);
       } catch (e) { err.textContent = e.message; err.hidden = false; busy = false; setBusy(btn, false); sync(); }
     }
+    o.init?.(el);
     el.addEventListener('input', sync);
     el.addEventListener('click', e => {
       const a = e.target.closest('[data-act]')?.dataset.act;
@@ -2811,7 +3241,7 @@
       links: [...(src.links || [])],
       participants: (src.participants || (isNew && self ? [self] : [])).map(p => ({ ...p })),
       author: src.author ? { ...src.author } : (isNew && self ? self : null),
-      team: src.team || '',
+      teams: (src.teams || (src.teamId ? [{ id: src.teamId, name: src.team }] : [])).map(t => ({ id: t.id, name: t.name })),
       color: src.color || DEFAULT_COLOR,
       room: src.room !== undefined ? src.room : newRoom(), // null — онлайн
       every: 0, days: [], until: '', untilSet: false, // повтор — только у новой брони; every 0 — не повторять
@@ -2831,6 +3261,11 @@
       </div>
       <div class="dlg-body">
         <div class="f-row"><span></span><input class="f-title" type="text" placeholder="Тема встречи" maxlength="200" autocomplete="off" enterkeyhint="done" aria-label="Тема встречи"></div>
+        <div class="f-row"><span class="f-where-ic"></span><div class="f-field">
+          <div class="f-label" id="fWhereL">Где</div>
+          <button type="button" class="f-input f-select f-where" data-pick="where" aria-haspopup="listbox" aria-labelledby="fWhereL fWhereT">
+            <span class="f-select-t" id="fWhereT"></span>${icon('caret', 20)}</button>
+          <div class="f-hint f-where-note" hidden></div></div></div>
         <div class="f-row">${icon('time')}<div class="f-when">
           <button type="button" class="f-chip f-date" data-pick="date" aria-label="Дата"></button>
           <div class="f-times">
@@ -2838,12 +3273,11 @@
             <span>–</span>
             <input class="f-chip f-time" data-pick="end" aria-label="Окончание" autocomplete="off" inputmode="numeric">
             <span class="f-dur"></span>
+            <button type="button" class="btn-text sm f-now" title="Начать сейчас — сегодня, с текущего времени">Сейчас</button>
           </div></div></div>
-        <div class="f-row"><span class="f-where-ic"></span><div class="f-field">
-          <div class="f-when"><button type="button" class="f-chip f-where" data-pick="where" aria-haspopup="listbox"></button></div>
-          <div class="f-hint f-where-note" hidden></div></div></div>
         ${isNew ? `<div class="f-row">${icon('repeat')}<div class="f-field">
           <div class="f-when"><button type="button" class="f-chip f-rule" data-pick="rule" aria-label="Повтор"></button>
+            <span class="f-every-w" hidden><input class="f-chip f-every" type="number" min="1" max="${EVERY_MAX}" step="1" inputmode="numeric" aria-label="Раз в сколько недель"><span class="f-every-u"></span></span>
             <span class="f-until-w" hidden><span>до</span><button type="button" class="f-chip f-until" data-pick="until" aria-label="Повторять до"></button></span></div>
           <div class="f-days" role="group" aria-label="Дни недели" hidden>${WD_SHORT.map((w, i) =>
             `<button type="button" class="f-day" data-day="${i + 1}" aria-label="${WD_LONG[i]}">${w}</button>`).join('')}</div>
@@ -2856,8 +3290,9 @@
           <ul class="sugg a-sugg" role="listbox" hidden></ul>
         </div></div>
         <div class="f-row">${icon('team')}<div class="f-field">
-          <label class="f-label" for="fTeam">Команда</label>
-          <div class="f-combo"><input id="fTeam" class="f-input t-input" type="text" placeholder="Выберите или введите новую" autocomplete="off" maxlength="80">
+          <label class="f-label" for="fTeam">Команды</label>
+          <div class="t-chips" hidden></div>
+          <div class="f-combo"><input id="fTeam" class="f-input t-input" type="text" placeholder="Выберите команду" autocomplete="off" maxlength="80">
             <button class="f-combo-btn t-btn" type="button" tabindex="-1" aria-label="Список команд">${icon('caret', 20)}</button></div>
           <ul class="sugg t-sugg" role="listbox" hidden></ul>
         </div></div>
@@ -2934,6 +3369,9 @@
 
     // --- повтор ---
     const ruleBtn = q('[data-pick=rule]'), untilBtn = q('[data-pick=until]'), repNote = q('.f-rep-note'), daysBox = q('.f-days');
+    const everyIn = q('.f-every'), everyU = q('.f-every-u');
+    // вид повтора: 0 — нет, 'day' — каждый день, 'wd' — по будням, 'weeks' — каждые N недель по выбранным дням
+    let rule = !f.every ? 0 : isDaily(f) ? 'day' : isWeekdays(f) ? 'wd' : 'weeks';
     // что получится: сколько встреч, какие даты заняты (их пропустим) — или почему так нельзя
     function repeatPlan() {
       if (!f.every) return null;
@@ -2946,17 +3384,18 @@
     // --- где ---
     const whereBtn = q('[data-pick=where]'), whereNote = q('.f-where-note'), whereIc = q('.f-where-ic');
     function syncWhere() {
-      whereIc.innerHTML = icon(f.room ? 'room' : 'video');
-      whereBtn.textContent = f.room ? f.room.name : 'Онлайн';
-      whereBtn.setAttribute('aria-label', `Где: ${whereBtn.textContent}`);
-      whereNote.hidden = !!f.room;
+      const none = f.room === undefined;
+      whereIc.innerHTML = icon(f.room || none ? 'room' : 'video');
+      q('#fWhereT').textContent = none ? 'Выберите зал или онлайн' : f.room ? f.room.name : 'Онлайн';
+      whereBtn.classList.toggle('f-ph', none);
+      whereNote.hidden = f.room !== null;
       whereNote.textContent = 'Зал не занимается. Ссылку на созвон добавьте ниже — у участников появится кнопка «Подключиться». '
         + 'Созвон видят только участники, автор и тот, кто бронировал.';
     }
     whereBtn.addEventListener('click', () => {
-      const cur = f.room ? f.room.id : 'online';
+      const cur = f.room ? f.room.id : f.room === null ? 'online' : undefined;
       const items = state.rooms.filter(r => !r.hidden || r.id === cur)
-        .map(r => ({ value: r.id, label: r.name, hint: r.hidden ? 'скрыт' : '' }))
+        .map(r => ({ value: r.id, label: r.name, hint: r.hidden ? 'скрыт' : r.id === defaultRoom()?.id ? 'по умолчанию' : '' }))
         .concat({ value: 'online', label: 'Онлайн', hint: 'без зала' });
       openMenu(whereBtn, items, v => {
         if (v === cur) return;
@@ -2979,11 +3418,17 @@
       if (f.every && !f.untilSet && f.until <= f.date) f.until = defaultUntil();
       syncWhen();
     }
-    // до какой даты по умолчанию: по будням — 4 недели, каждую неделю — 7 встреч, раз в N недель — 7 встреч, но не дольше полугода
-    const defaultUntil = () => ymd(addDays(parseYmd(f.date), isWeekdays(f) ? 27 : Math.min(49 * f.every, SERIES_DAYS - 1)));
-    function syncRepeat() {
+    // до какой даты по умолчанию: каждый день — 2 недели, по будням — 4 недели, каждые N недель — 7 встреч, но не дольше полугода
+    const defaultUntil = () => ymd(addDays(parseYmd(f.date),
+      isDaily(f) ? 13 : isWeekdays(f) ? 27 : Math.min(49 * f.every, SERIES_DAYS - 1)));
+    // typing — число недель сейчас набирают: поле не трогаем
+    function syncRepeat(typing = false) {
       if (!ruleBtn) return;
-      ruleBtn.textContent = f.every ? ruleLabel(f) : 'Не повторять';
+      const weeks = rule === 'weeks' && !!f.every;
+      ruleBtn.textContent = !f.every ? 'Не повторять' : weeks ? (f.every === 1 ? 'Каждую' : 'Каждые') : ruleLabel(f);
+      everyIn.parentElement.hidden = !weeks;
+      if (weeks && !typing) everyIn.value = f.every;
+      everyU.textContent = weeksWord(f.every || 1);
       untilBtn.parentElement.hidden = daysBox.hidden = !f.every;
       $$('[data-day]', daysBox).forEach(b => {
         const on = f.days.includes(Number(b.dataset.day));
@@ -3001,26 +3446,41 @@
     }
     if (ruleBtn) {
       ruleBtn.addEventListener('click', () => {
-        const items = [{ value: 0, label: 'Не повторять' }, { value: 'wd', label: 'По будням' }, { value: 1, label: 'Каждую неделю' }];
-        for (let n = 2; n <= EVERY_MAX; n++) items.push({ value: n, label: `Раз в ${n} недели` });
+        const items = [{ value: 0, label: 'Не повторять' }, { value: 'day', label: 'Каждый день' },
+          { value: 'wd', label: 'По будням' }, { value: 'weeks', label: 'Каждые N недель', hint: 'по дням недели' }];
         openMenu(ruleBtn, items, v => {
-          if (v === 'wd') { f.every = 1; f.days = [...WEEKDAYS]; }
-          else {
-            // из «по будням» или без повтора — день недели этой брони
-            if (!f.days.length || isWeekdays(f)) f.days = [isoDay(f.date)];
-            f.every = v;
-          }
+          if (v === 'day') { f.every = 1; f.days = [...ALL_DAYS]; }
+          else if (v === 'wd') { f.every = 1; f.days = [...WEEKDAYS]; }
+          else if (v === 'weeks') {
+            // из «каждый день», «по будням» или без повтора — каждую неделю в день недели этой брони
+            if (rule !== 'weeks') { f.every = 1; f.days = [isoDay(f.date)]; }
+          } else f.every = 0;
+          rule = v;
           if (f.every && (!f.untilSet || f.until <= f.date)) f.until = defaultUntil();
           snapDate();
           syncRepeat();
-        }, { selected: !f.every ? 0 : isWeekdays(f) ? 'wd' : f.every });
+          if (v === 'weeks') everyIn.focus();
+        }, { selected: rule });
       });
+      everyIn.addEventListener('input', () => {
+        const n = Number(everyIn.value);
+        if (!Number.isInteger(n) || n < 1 || n > EVERY_MAX) return;
+        f.every = n;
+        if (!f.untilSet) f.until = defaultUntil();
+        syncRepeat(true);
+      });
+      // ушли из поля — показываем число, которое действует (пустое или вне 1–26 — прежнее)
+      everyIn.addEventListener('change', () => syncRepeat());
+      everyIn.addEventListener('focus', () => everyIn.select());
+      everyIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); everyIn.blur(); } });
       untilBtn.addEventListener('click', () => openDatePicker(untilBtn, parseYmd(f.until), d => { f.until = ymd(d); f.untilSet = true; syncRepeat(); }));
       daysBox.addEventListener('click', e => {
         const b = e.target.closest('[data-day]');
         if (!b) return;
         const n = Number(b.dataset.day);
         f.days = f.days.includes(n) ? f.days.filter(x => x !== n) : [...f.days, n].sort((a, c) => a - c);
+        // свои дни — это уже «каждую неделю по дням»
+        if (rule !== 'weeks') { rule = 'weeks'; f.every = 1; }
         snapDate();
         syncRepeat();
       });
@@ -3046,8 +3506,15 @@
     function openTimeMenu(which) {
       if (timeMenu) closeLayer(timeMenu);
       const items = [];
-      if (which === 'start') for (let m = 0; m < 1440; m += STEP) items.push({ value: m, label: fmtT(m) });
-      else for (let m = f.start + STEP; m <= 1440; m += STEP) items.push({ value: m, label: m === 1440 ? '24:00' : fmtT(m), hint: fmtDur(m - f.start) });
+      // сегодня прошедшее время не предлагаем (выбранное оставляем — его видно в поле)
+      const now = f.date === ymd(new Date()) ? nowMin() : 0;
+      if (which === 'start') for (let m = 0; m < 1440; m += STEP) { if (m >= now || m === f.start) items.push({ value: m, label: fmtT(m) }); }
+      else {
+        for (let m = f.start + STEP; m <= 1440; m += STEP) {
+          if (m > now || m === f.end) items.push({ value: m, label: m === 1440 ? '24:00' : fmtT(m), hint: fmtDur(m - f.start) });
+        }
+      }
+      if (!items.length) { snackbar('На сегодня время уже прошло — выберите другую дату'); return; }
       timeMenu = openMenu(which === 'start' ? startIn : endIn, items, v => setTime(which, v), {
         selected: which === 'start' ? f.start : f.end,
         className: 'menu-time',
@@ -3064,7 +3531,7 @@
         else if (e.key === 'ArrowDown' && !timeMenu) { e.preventDefault(); openTimeMenu(inp.dataset.pick); }
       });
     });
-    dateBtn.addEventListener('click', () => openDatePicker(dateBtn, parseYmd(f.date), d => {
+    function setDate(d) {
       // с повтором другая дата меняет и день недели: был один день — заменяем, было несколько — добавляем
       const was = isoDay(f.date);
       f.date = pickedDate = ymd(d);
@@ -3073,7 +3540,17 @@
       }
       if (f.every && !f.untilSet && f.until <= f.date) f.until = defaultUntil();
       syncWhen();
-    }));
+    }
+    dateBtn.addEventListener('click', () => openDatePicker(dateBtn, parseYmd(f.date), setDate));
+    // «Сейчас»: сегодня, начало — текущее время (вниз до 5 минут), длительность прежняя
+    q('.f-now').addEventListener('click', () => {
+      const start = Math.floor(nowMin() / 5) * 5;
+      if (start >= 1440 - 5) { snackbar('День уже закончился — выберите завтра'); return; }
+      const dur = f.end - f.start;
+      f.start = start;
+      f.end = Math.min(1440, start + dur);
+      if (f.date !== ymd(new Date())) setDate(new Date()); else syncWhen();
+    });
     titleIn.addEventListener('input', syncGhost);
 
     // --- участники ---
@@ -3157,30 +3634,95 @@
     aIn.addEventListener('blur', commitAuthor);
     aIn.addEventListener('focus', () => aIn.select());
 
-    // --- команда ---
-    // Сама не подставляется. Выпадающий список: сверху недавно выбранные команды;
-    // набранное сужает список, а если такой команды нет — последним пунктом предлагается новая.
+    // --- команды ---
+    // Сами не подставляются. Выпадающий список — команды, которые вам видны, сверху избранные и недавно выбранные;
+    // набранное сужает список. Новую команду заводят в «Команды». Выбрали команду — её участники добавляются в «Участники»;
+    // выбранные — чипами над полем, повторный выбор или крестик убирает команду (участники остаются).
+    const teamByName = s => knownTeams().find(t => t.name.toLowerCase() === s.trim().toLowerCase());
+    const tChips = q('.t-chips');
+    const hasTeam = t => f.teams.some(x => x.id === t.id);
+    const teamList = ts => ts.map(x => `«${esc(x.name)}»`).join(', ');
+    function renderTeams() {
+      tChips.innerHTML = f.teams.map((t, i) => `<span class="pchip tchip">${icon('team', 16)}<span class="pchip-n">${esc(t.name)}</span><button type="button" data-rmteam="${i}" aria-label="Убрать команду ${esc(t.name)}">${icon('close', 14)}</button></span>`).join('');
+      tChips.hidden = !f.teams.length;
+      tIn.placeholder = f.teams.length ? 'Ещё команда' : 'Выберите команду';
+    }
+    function pickTeam(t) {
+      tIn.value = '';
+      if (hasTeam(t)) {
+        f.teams = f.teams.filter(x => x.id !== t.id);
+        renderTeams();
+        snackbar(`Команда «${t.name}» убрана из брони — участники остались`);
+        return;
+      }
+      applyTeam(t);
+    }
     const tSugg = suggester(tIn, q('.t-sugg'), {
-      items: s => {
-        const all = knownTeams();
-        if (!s) return all;
-        const out = all.filter(t => t.toLowerCase().includes(s));
-        if (!all.some(t => t.toLowerCase() === s)) out.push({ add: tIn.value.trim() });
-        return out;
-      },
-      render: t => t.add
-        ? `${icon('add', 20)}<div class="pp-n">Новая команда «${esc(t.add)}»</div>`
-        : `${icon('team', 20)}<div class="pp-n">${esc(t)}</div>${t === tIn.value.trim() ? icon('check', 18) : ''}`,
-      pick: t => { tIn.value = t.add || t; f.team = tIn.value; },
+      items: s => knownTeams().filter(t => !s || t.name.toLowerCase().includes(s)),
+      render: t => `${icon(kindOf(t)[0], 20)}<div><div class="pp-n">${esc(t.name)}</div><div class="pp-e">${esc(teamSub(t))}</div></div>${t.favorite ? `<span class="t-fav" title="Избранная">${icon('star', 16)}</span>` : ''}${hasTeam(t) ? icon('check', 18) : ''}`,
+      pick: pickTeam,
       onFocus: true, limit: 100, autoSelect: false,
     });
+    // Если в «Участниках» есть те, кого нет в команде, спрашиваем: заменить на состав команды или добавить к текущим.
+    // Автор при замене остаётся.
+    function applyTeam(t) {
+      const inT = x => t.members.some(m => samePerson(x, m));
+      const keep = x => inT(x) || (f.author && samePerson(x, f.author));
+      const extra = f.participants.filter(x => !keep(x));
+      const mine = { id: t.id, name: t.name };
+      if (!extra.length) { f.teams.push(mine); renderTeams(); addTeamPeople(t); return; }
+      const fresh = t.members.filter(m => !f.participants.some(x => samePerson(x, m))).length;
+      const ppl = k => `${k} ${plural(k, 'человека', 'человек', 'человек')}`;
+      const names = extra.slice(0, 5).map(x => `<b>${esc(personLabel(x))}</b>`).join(', ') + (extra.length > 5 ? ` и ещё ${extra.length - 5}` : '');
+      confirmDialog({
+        title: 'Заменить участников?',
+        html: `В «Участниках» есть те, кого нет в команде <b>${esc(t.name)}</b>: ${names}.`,
+        choice: [
+          { value: 'replace', html: `<span class="mine-main"><b>Заменить на участников команды</b><small>Уберём ${ppl(extra.length)}${fresh ? `, добавим ${ppl(fresh)}` : ''}; автор останется${f.teams.length ? `; команда в брони — только «${esc(t.name)}»` : ''}</small></span>` },
+          { value: 'add', html: `<span class="mine-main"><b>Добавить к текущим</b><small>${fresh ? `Добавим ${ppl(fresh)}, никого не уберём` : 'Все из команды уже в списке'}${f.teams.length ? `; команды в брони — ${teamList([...f.teams, t])}` : ''}</small></span>` },
+        ],
+        ok: 'Готово', cancel: 'Не менять',
+        async onSubmit({ choice }) {
+          if (choice === 'replace') {
+            f.participants = f.participants.filter(keep);
+            f.teams = [];
+            renderChips();
+            snackbar(`Участники — как в команде «${t.name}»${fresh ? '' : `: убрали ${ppl(extra.length)}`}`);
+          }
+          f.teams.push(mine);
+          renderTeams();
+          addTeamPeople(t, choice === 'replace');
+        },
+      });
+    }
+    function addTeamPeople(t, quiet) {
+      const fresh = t.members.filter(m => !f.participants.some(x => samePerson(x, m)));
+      if (!fresh.length) return;
+      f.participants.push(...fresh.map(m => ({ id: m.id, name: m.name, email: m.email })));
+      renderChips();
+      if (!quiet) snackbar(`Из команды «${t.name}» добавлено: ${fresh.length} ${plural(fresh.length, 'участник', 'участника', 'участников')}`);
+    }
     const tBtn = q('.t-btn');
     tBtn.addEventListener('mousedown', e => e.preventDefault());
     tBtn.addEventListener('click', () => tSugg.toggle());
-    tIn.addEventListener('input', () => { f.team = tIn.value; });
     tIn.addEventListener('keydown', e => {
       if (tSugg.key(e)) return;
-      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); tIn.blur(); }
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const t = tIn.value.trim() && teamByName(tIn.value);
+        if (t) pickTeam(t); else tIn.blur();
+      } else if (e.key === 'Backspace' && !tIn.value && f.teams.length) {
+        f.teams.pop();
+        renderTeams();
+      }
+    });
+    tChips.addEventListener('click', e => {
+      const b = e.target.closest('[data-rmteam]');
+      if (!b) return;
+      e.stopPropagation();
+      f.teams.splice(+b.dataset.rmteam, 1);
+      renderTeams();
     });
 
     // --- ссылки ---
@@ -3209,8 +3751,16 @@
       f.description = descIn.value.trim();
       if (pIn.value.trim()) { addPeople(pIn.value); pIn.value = ''; }
       commitAuthor();
-      f.team = tIn.value.trim();
+      // набранную, но не выбранную команду — только из списка; прежние (их может быть уже не видно) остаются как есть
+      if (tIn.value.trim()) {
+        const t = teamByName(tIn.value);
+        if (!t) { showErr('Такой команды нет — выберите из списка, новую можно завести в «Команды»'); tIn.focus(); return; }
+        if (!hasTeam(t)) f.teams.push({ id: t.id, name: t.name });
+        tIn.value = '';
+        renderTeams();
+      }
       if (!f.title) { showErr('Укажите тему встречи'); titleIn.focus(); return; }
+      if (f.room === undefined) { showErr('Выберите, где встреча: зал или онлайн'); whereBtn.focus(); return; }
       if (f.end <= f.start) { showErr('Окончание должно быть позже начала'); return; }
       if (isNew && (f.date < ymd(new Date()) || (f.date === ymd(new Date()) && f.end <= nowMin()))) {
         showErr('Это время уже прошло — выберите другое');
@@ -3229,19 +3779,19 @@
         id: f.id || uid(),
         title: f.title, date: f.date, start: f.start, end: f.end,
         description: f.description, links, participants: f.participants, color: f.color,
-        author: f.author, team: f.team, room: f.room,
+        author: f.author, teams: f.teams, teamIds: f.teams.map(t => t.id), team: f.teams.map(t => t.name).join(', '),
+        teamId: f.teams[0]?.id ?? null, room: f.room,
         createdAt: src.createdAt || Date.now(), updatedAt: Date.now(),
       };
-      // встреча серии в тот же день: изменить только её или эту и следующие
-      const rest = src.series && f.date === src.date
-        ? state.events.filter(e => e.series?.id === src.series.id && e.date > src.date).length : 0;
-      if (rest) {
+      // встреча серии в тот же день: изменить только её или эту и следующие (до выбранной даты)
+      const ss = src.series && f.date === src.date ? seriesScope(src) : null;
+      if (ss?.rest) {
         confirmDialog({
           title: 'Изменить повторяющуюся встречу',
           html: `<b>${esc(src.title)}</b> — ${repeatText(src.series).toLowerCase()}.`,
-          choice: [{ value: 'one', label: 'Только эту встречу' }, { value: 'following', label: `Эту и следующие (ещё ${rest})` }],
+          choice: ss.choice, init: ss.init,
           ok: 'Сохранить',
-          onSubmit: async ({ choice }) => { commit(ev, choice === 'following' ? { scope: 'following' } : undefined); },
+          onSubmit: async ({ choice }) => { commit(ev, ss.extra(choice)); },
         });
         return;
       }
@@ -3314,7 +3864,7 @@
 
     renderChips();
     syncAuthor();
-    tIn.value = f.team;
+    renderTeams();
     renderLinks();
     renderColors();
     syncWhere();
@@ -3544,9 +4094,28 @@
   $('#periodTitle').addEventListener('click', e => openDatePicker(e.currentTarget, state.cursor, goTo));
   const openCalSheet = e => openDatePicker(e.currentTarget, state.cursor, goTo, { sheet: true });
   $('#mPeriod').addEventListener('click', openCalSheet);
-  $('#placeBtn').addEventListener('click', e => {
-    openMenu(e.currentTarget, placeItems(), setPlace, { selected: place() });
-  });
+  $$('#placeBtn, #mPlace').forEach(b => b.addEventListener('click', e => {
+    haptic();
+    openMenu(e.currentTarget, placeItems(), setPlace, {
+      selected: place(),
+      // пометка «по умолчанию» у зала: в него новые брони, когда в «Где» выбрано «Все»
+      tool: {
+        text: 'по умолчанию',
+        on: v => state.me?.defaultRoom === v,
+        label: v => (state.me?.defaultRoom === v ? 'Зал по умолчанию — нажмите, чтобы снять' : 'Сделать залом по умолчанию'),
+        toggle(v) {
+          const prev = state.me.defaultRoom, next = prev === v ? null : v;
+          state.me.defaultRoom = next;
+          snackbar(next ? `«${roomById(v).name}» — зал по умолчанию для новых броней`
+            : 'Зала по умолчанию нет — в новой брони выберете сами');
+          api('PUT', 'api/me', { defaultRoom: next }).then(r => { state.me = r.user; }).catch(e => {
+            state.me.defaultRoom = prev;
+            snackbar(e.message || 'Не удалось сохранить');
+          });
+        },
+      },
+    });
+  }));
   $('#viewBtn').addEventListener('click', e => {
     openMenu(e.currentTarget, Object.entries(VIEWS).map(([v, x]) => ({ value: v, label: x.label, hint: x.key })),
       v => setView(v), { selected: state.view });
@@ -3558,13 +4127,6 @@
   $('#tbMine').addEventListener('click', () => { haptic(); openMine(); });
   $('#tbNotif').addEventListener('click', () => { haptic(); openNotifications(); });
   $('#tbMenu').addEventListener('click', () => { haptic(); openUserMenu(); });
-  // плашка статуса зала: занят — текущая бронь, свободен — «Занять сейчас» и следующая бронь
-  $('#roomPill').addEventListener('click', e => {
-    const pill = e.currentTarget, id = pill.dataset.id, now = takeNowOptions();
-    haptic();
-    if (!now) { if (id) openDetails(id, pill); else openCreate(); return; }
-    openTakeNow(pill, id);
-  });
 
   $('#sidebar').addEventListener('click', e => {
     const act = e.target.closest('[data-act]')?.dataset.act;

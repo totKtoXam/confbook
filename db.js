@@ -17,8 +17,8 @@ const ROOM_TZ = /^[\w/+-]{1,64}$/.test(process.env.ROOM_TZ || '') ? process.env.
 const NOT_ENDED = `(b.day + make_interval(mins => b.end_min)) > (now() at time zone '${ROOM_TZ}')`;
 
 // ============ Схема ============
-// Справочники people и teams пополняются при каждом сохранении брони и при входе через Telegram,
-// поэтому подсказки в форме читаются из них напрямую, без distinct по истории броней.
+// Справочник people пополняется при каждом сохранении брони и при входе через Telegram,
+// поэтому подсказки в форме читаются из него напрямую, без distinct по истории броней. Команды заводят сами люди.
 const SCHEMA = `
 create table if not exists users (
   id            bigint primary key,              -- id пользователя Telegram
@@ -45,7 +45,6 @@ create table if not exists teams (
   last_used_at  timestamptz,
   created_at    timestamptz not null default now()
 );
-create unique index if not exists teams_name_key on teams (lower(name));
 
 create table if not exists people (
   id            serial primary key,
@@ -237,11 +236,67 @@ create table if not exists rooms (
 create unique index if not exists rooms_name_key on rooms (lower(name));
 insert into rooms (id, name) values (1, 'Конференц-зал 1') on conflict do nothing;
 select setval(pg_get_serial_sequence('rooms', 'id'), (select max(id) from rooms));
+-- Зал по умолчанию — в него новые брони, когда в «Где» выбрано «Все»; null — выбирать каждый раз.
+-- Тем, кто уже был, когда появилась настройка, — первый зал
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_name = 'users' and column_name = 'default_room_id') then
+    alter table users add column default_room_id int references rooms(id) on delete set null;
+    update users set default_room_id = 1;
+  end if;
+end $$;
 alter table bookings add column if not exists room_id int default 1 references rooms(id);
 -- «Сообщить, если освободится» — про время в своём зале
 alter table slot_watches add column if not exists room_id int not null default 1 references rooms(id);
 create unique index if not exists slot_watches_room_key on slot_watches (user_id, room_id, day, start_min, end_min);
 drop index if exists slot_watches_key;
+
+-- Команды с составом и владельцем. kind: public — видят все, вступить и добавить людей может любой;
+-- closed — видят все, состав меняют владелец и администратор; hidden — видят владелец, участники и администратор.
+-- Команды-названия без состава, вписанные в брони раньше, удаляются: у их броней команды больше нет.
+alter table teams add column if not exists kind text;
+alter table teams add column if not exists owner_id bigint references users(id) on delete set null;
+delete from teams where kind is null;
+alter table teams alter column kind set not null;
+drop index if exists teams_name_key;
+-- названия видимых всем команд не повторяются; скрытые — только у одного владельца
+create unique index if not exists teams_open_name_key on teams (lower(name)) where kind <> 'hidden';
+create unique index if not exists teams_hidden_name_key on teams (owner_id, lower(name)) where kind = 'hidden';
+create table if not exists team_members (
+  team_id    int not null references teams(id) on delete cascade,
+  person_id  int not null references people(id) on delete cascade,
+  added_by   bigint,
+  added_at   timestamptz not null default now(),
+  primary key (team_id, person_id)
+);
+-- менеджер команды меняет её состав
+alter table team_members add column if not exists is_manager boolean not null default false;
+-- «Все» — одна системная команда: её состав — участники группы (people.in_group), кроме исключённых администратором
+create table if not exists team_excluded (
+  team_id    int not null references teams(id) on delete cascade,
+  person_id  int not null references people(id) on delete cascade,
+  added_by   bigint,
+  added_at   timestamptz not null default now(),
+  primary key (team_id, person_id)
+);
+update teams set name = name || ' (команда)' where lower(name) = 'все' and kind not in ('all', 'hidden');
+create unique index if not exists teams_all_key on teams (kind) where kind = 'all';
+insert into teams (name, kind) select 'Все', 'all' where not exists (select 1 from teams where kind = 'all');
+-- избранные команды — у каждого пользователя свои
+create table if not exists team_favorites (
+  user_id    bigint not null references users(id) on delete cascade,
+  team_id    int not null references teams(id) on delete cascade,
+  added_at   timestamptz not null default now(),
+  primary key (user_id, team_id)
+);
+-- команды брони (несколько, по порядку выбора); bookings.team_id — первая из них, для старых версий.
+-- Перенос старых броней: их единственная команда становится первой (повторный запуск ничего не меняет)
+create table if not exists booking_teams (
+  booking_id text not null references bookings(id) on delete cascade,
+  team_id    int not null references teams(id) on delete cascade,
+  pos        int not null default 0,
+  primary key (booking_id, team_id)
+);
+insert into booking_teams (booking_id, team_id) select id, team_id from bookings where team_id is not null on conflict do nothing;
 
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
@@ -293,28 +348,16 @@ async function resolvePerson(c, p) {
   return r.rows[0].id;
 }
 
-async function resolveTeam(c, name) {
-  name = (name || '').trim();
-  if (!name) return null;
-  const r = await c.query(
-    `insert into teams (name) values ($1)
-     on conflict (lower(name)) do update set name = teams.name
-     returning id`, [name]);
-  return r.rows[0].id;
-}
-
 async function directory() {
-  const [people, teams] = await Promise.all([
+  const [people] = await Promise.all([
     pool.query(`
       select p.id, p.name, p.email, p.tg_user_id is not null as tg, p.in_group, coalesce(t.name, '') as team
       from people p
       left join users u on u.id = p.tg_user_id
       left join teams t on t.id = u.team_id
       order by p.use_count desc, p.last_used_at desc nulls last, p.name`),
-    // сверху — недавно выбранные: так их показывает выпадающий список в форме брони
-    pool.query('select id, name from teams order by last_used_at desc nulls last, use_count desc, name'),
   ]);
-  return { people: people.rows, teams: teams.rows };
+  return { people: people.rows };
 }
 
 // ============ Брони ============
@@ -331,7 +374,10 @@ const BOOKING_SELECT = `
          b.ended_at is not null as ended,
          b.room_id, rm.name as room_name,
          a.id as author_id, a.name as author_name, a.email as author_email, a.tg_user_id as author_tg,
-         coalesce(t.name, '') as team,
+         coalesce((
+           select json_agg(json_build_object('id', t.id, 'name', t.name) order by bt.pos)
+           from booking_teams bt join teams t on t.id = bt.team_id where bt.booking_id = b.id
+         ), '[]') as teams,
          u.id as cb_id, ${userName('u')} as cb_name,
          coalesce((
            select json_agg(json_build_object('id', p.id, 'name', p.name, 'email', p.email,
@@ -349,7 +395,6 @@ const BOOKING_SELECT = `
          ), '[]') as requests
   from bookings b
   left join people a on a.id = b.author_id
-  left join teams t on t.id = b.team_id
   left join users u on u.id = b.created_by
   left join booking_series s on s.id = b.series_id
   left join rooms rm on rm.id = b.room_id`;
@@ -362,7 +407,7 @@ const toEvent = r => ({
   author: r.author_id
     ? { id: r.author_id, name: r.author_name, email: r.author_email, userId: r.author_tg ? Number(r.author_tg) : null }
     : null,
-  team: r.team,
+  teams: r.teams, team: r.teams.map(t => t.name).join(', '), teamId: r.teams[0]?.id ?? null,
   createdBy: r.cb_id ? { id: Number(r.cb_id), name: r.cb_name } : null,
   requests: r.requests,
   createdAt: Math.round(r.created_at), updatedAt: Math.round(r.updated_at),
@@ -434,7 +479,16 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
       .rows.map(r => [r.person_id, r.status])
     : []);
   const authorId = b.author ? await resolvePerson(c, b.author) : null;
-  const teamId = await resolveTeam(c, b.team);
+  // команды: не указаны — прежние; удалённые (их успели удалить) пропускаем
+  const prevTeams = prev
+    ? (await c.query('select team_id from booking_teams where booking_id = $1 order by pos', [b.id])).rows.map(r => r.team_id)
+    : [];
+  let teamIds = prevTeams;
+  if (b.teamIds !== undefined) {
+    const alive = new Set((await c.query('select id from teams where id = any($1::int[])', [b.teamIds])).rows.map(r => r.id));
+    teamIds = b.teamIds.filter(id => alive.has(id));
+  }
+  const teamId = teamIds[0] ?? null;
   const ids = [];
   for (const p of b.participants) {
     const id = await resolvePerson(c, p);
@@ -469,6 +523,13 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
                             then booking_participants.responded_at end`,
       [b.id, ids, status]);
   }
+  await c.query('delete from booking_teams where booking_id = $1 and not (team_id = any($2::int[]))', [b.id, teamIds]);
+  if (teamIds.length) {
+    await c.query(`
+      insert into booking_teams (booking_id, team_id, pos)
+      select $1, x.id, x.pos from unnest($2::int[]) with ordinality as x(id, pos)
+      on conflict (booking_id, team_id) do update set pos = excluded.pos`, [b.id, teamIds]);
+  }
   await c.query(
     'update booking_participants set removed_at = now() where booking_id = $1 and removed_at is null and not (person_id = any($2::int[]))',
     [b.id, ids]);
@@ -477,8 +538,9 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
   const fresh = ids.filter(id => !prevStatus.has(id));
   if (authorId && (!prev || prev.author_id !== authorId) && !fresh.includes(authorId)) fresh.push(authorId);
   if (counters && fresh.length) await c.query('update people set use_count = use_count + 1, last_used_at = now() where id = any($1)', [fresh]);
-  if (counters && teamId && (!prev || prev.team_id !== teamId)) {
-    await c.query('update teams set use_count = use_count + 1, last_used_at = now() where id = $1', [teamId]);
+  const freshTeams = teamIds.filter(id => !prevTeams.includes(id));
+  if (counters && freshTeams.length) {
+    await c.query('update teams set use_count = use_count + 1, last_used_at = now() where id = any($1::int[])', [freshTeams]);
   }
   // команда автора запоминается: в следующий раз подставится сама
   if (teamId && authorId) {
@@ -567,23 +629,25 @@ async function saveSeries(b, { every, days, until, dates }, userId) {
   });
 }
 
-// Встречи серии с этой даты, которые ещё не отменены
-async function seriesFrom(c, id) {
+// Встречи серии с этой даты (и до until, если указана), которые ещё не отменены
+async function seriesFrom(c, id, until = null) {
   const cur = (await c.query(
     `select series_id, room_id, to_char(day, 'YYYY-MM-DD') as date from bookings where id = $1 and deleted_at is null`, [id])).rows[0];
   if (!cur) return null;
   if (!cur.series_id) return [{ id, date: cur.date, room_id: cur.room_id }];
   return (await c.query(
     `select id, room_id, to_char(day, 'YYYY-MM-DD') as date from bookings
-     where series_id = $1 and deleted_at is null and day >= $2::date order by day, start_min`, [cur.series_id, cur.date])).rows;
+     where series_id = $1 and deleted_at is null and day >= $2::date and ($3::date is null or day <= $3::date)
+     order by day, start_min`, [cur.series_id, cur.date, until])).rows;
 }
 
-// «Эта и следующие»: тема, время, участники и остальное — у этой встречи серии и всех следующих; дни не меняются.
+// «Эта и следующие»: тема, время, участники и остальное — у этой встречи серии и всех следующих (до until, если указана);
+// дни не меняются.
 // Если новое время где-то занято, ничего не сохраняется: { conflicts: [даты], conflict }. Иначе { events, moved, notify, mention }
 // по этой встрече; null — бронь отменена, { badRoom } — такого зала нет.
-async function saveSeriesFrom(b, userId) {
+async function saveSeriesFrom(b, userId, until = null) {
   return tx(async c => {
-    const occ = await seriesFrom(c, b.id);
+    const occ = await seriesFrom(c, b.id, until);
     if (!occ) return null;
     const conflicts = [];
     let conflict = null;
@@ -610,10 +674,10 @@ async function saveSeriesFrom(b, userId) {
   });
 }
 
-// Отмена «эта и следующие». Возвращает { events, notify } — notify без повторов — или null, если бронь уже отменена.
-async function cancelSeriesFrom(id, userId, reason) {
+// Отмена «эта и следующие» (до until, если указана). Возвращает { events, notify } — notify без повторов — или null, если бронь уже отменена.
+async function cancelSeriesFrom(id, userId, reason, until = null) {
   return tx(async c => {
-    const occ = await seriesFrom(c, id);
+    const occ = await seriesFrom(c, id, until);
     if (!occ) return null;
     const events = [], notify = new Set();
     for (const o of occ) {
@@ -790,7 +854,7 @@ async function revokeSession(token) {
 
 const USER_SELECT = `
   select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify, u.status,
-         u.remind_min, u.is_admin, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
+         u.remind_min, u.default_room_id, u.is_admin, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
   left join people p on p.tg_user_id = u.id
@@ -806,6 +870,7 @@ const toUser = r => {
     nameConfirmed: r.name_confirmed,
     notify: r.notify,
     remindMin: r.remind_min,
+    defaultRoom: r.default_room_id,
     username: r.username,
     status: r.status,
     byGroup: r.blocked_by_group,
@@ -840,6 +905,13 @@ async function setNotify(userId, on) {
 
 async function setRemind(userId, min) {
   await pool.query('update users set remind_min = $2 where id = $1', [userId, min]);
+}
+
+// зал по умолчанию: только открытый; null — без него. false — такого зала нет или он скрыт
+async function setDefaultRoom(userId, roomId) {
+  const r = await pool.query(`update users set default_room_id = $2 where id = $1
+    and ($2::int is null or exists (select 1 from rooms where id = $2 and hidden_at is null))`, [userId, roomId]);
+  return r.rowCount > 0;
 }
 
 // ============ Напоминания ============
@@ -1233,6 +1305,125 @@ async function updateRoom(id, { name, hidden }) {
   });
 }
 
+// ============ Команды ============
+// Все команды с владельцем и составом; кому какие видны, решает сервер. Сверху — «Все», затем недавно выбранные в бронях.
+// У «Все» состав — участники группы без исключённых, excluded — исключённые (тоже только те, кто в группе).
+const PERSON_JSON = `'id', p.id, 'name', p.name, 'email', p.email, 'tg', p.tg_user_id`;
+const PERSON_ORDER = 'lower(coalesce(nullif(p.name, \'\'), p.email)), p.id';
+async function listTeams(id = null) {
+  const r = await pool.query(`
+    select t.id, t.name, t.kind, t.owner_id, ${userName('o')} as owner_name,
+           case when t.kind = 'all' then
+             coalesce((select json_agg(json_build_object(${PERSON_JSON}, 'manager', false) order by ${PERSON_ORDER})
+                       from people p where p.in_group
+                         and not exists (select 1 from team_excluded x where x.team_id = t.id and x.person_id = p.id)), '[]')
+           else
+             coalesce((select json_agg(json_build_object(${PERSON_JSON}, 'manager', m.is_manager) order by m.added_at, p.id)
+                       from team_members m join people p on p.id = m.person_id where m.team_id = t.id), '[]')
+           end as members,
+           case when t.kind = 'all' then
+             coalesce((select json_agg(json_build_object(${PERSON_JSON}) order by ${PERSON_ORDER})
+                       from team_excluded x join people p on p.id = x.person_id where x.team_id = t.id and p.in_group), '[]')
+           end as excluded
+    from teams t left join users o on o.id = t.owner_id
+    where $1::int is null or t.id = $1
+    order by t.kind = 'all' desc, t.last_used_at desc nulls last, t.use_count desc, lower(t.name)`, [id]);
+  const person = m => ({ ...m, tg: m.tg ? Number(m.tg) : null });
+  return r.rows.map(t => ({
+    id: t.id, name: t.name, kind: t.kind, owner: t.owner_id ? { id: Number(t.owner_id), name: t.owner_name } : null,
+    members: t.members.map(person),
+    ...(t.excluded ? { excluded: t.excluded.map(person) } : {}),
+  }));
+}
+const getTeam = async id => (await listTeams(id))[0] || null;
+// занято ли название: видимые всем — среди всех видимых, скрытые — среди скрытых того же владельца
+async function teamNameTaken(c, name, kind, ownerId, exceptId) {
+  const r = await c.query(`
+    select 1 from teams where lower(name) = lower($1) and id <> $4
+      and (case when $2 = 'hidden' then kind = 'hidden' and owner_id = $3 else kind <> 'hidden' end)`,
+  [name, kind, ownerId, exceptId || 0]);
+  return !!r.rows[0];
+}
+// Новая команда; владелец сразу в составе. { team } | { exists }
+async function addTeam(name, kind, ownerId) {
+  const id = await tx(async c => {
+    if (await teamNameTaken(c, name, kind, ownerId)) return null;
+    const t = (await c.query('insert into teams (name, kind, owner_id) values ($1, $2, $3) returning id', [name, kind, ownerId])).rows[0].id;
+    await c.query(`insert into team_members (team_id, person_id, added_by) select $1, id, $2 from people where tg_user_id = $2`, [t, ownerId]);
+    return t;
+  });
+  return id ? { team: await getTeam(id) } : { exists: true };
+}
+// Переименовать, сменить тип или владельца (ownerId — пользователь из состава). { ok } | { gone } | { exists } | { notMember }
+async function updateTeam(id, { name, kind, ownerId }) {
+  return tx(async c => {
+    const t = (await c.query('select name, kind, owner_id from teams where id = $1 for update', [id])).rows[0];
+    if (!t) return { gone: true };
+    if (ownerId !== undefined) {
+      const m = (await c.query(
+        'select 1 from team_members m join people p on p.id = m.person_id where m.team_id = $1 and p.tg_user_id = $2', [id, ownerId])).rows[0];
+      if (!m) return { notMember: true };
+    }
+    const next = { name: name ?? t.name, kind: kind ?? t.kind, owner: ownerId ?? t.owner_id };
+    if ((name !== undefined || kind !== undefined || ownerId !== undefined)
+      && await teamNameTaken(c, next.name, next.kind, next.owner, id)) return { exists: true };
+    await c.query('update teams set name = $2, kind = $3, owner_id = $4 where id = $1', [id, next.name, next.kind, next.owner]);
+    // новый владелец больше не менеджер — у него и так все права
+    if (ownerId !== undefined) {
+      await c.query(`update team_members m set is_manager = false from people p
+        where m.team_id = $1 and p.id = m.person_id and p.tg_user_id = $2`, [id, ownerId]);
+    }
+    return { ok: true };
+  });
+}
+// Удалить команду: у её броней команды больше нет. Возвращает id этих броней (чтобы разослать их заново) или null
+async function deleteTeam(id) {
+  return tx(async c => {
+    const ids = (await c.query('select booking_id from booking_teams where team_id = $1', [id])).rows.map(r => r.booking_id);
+    const r = await c.query('delete from teams where id = $1', [id]);
+    return r.rowCount ? ids : null;
+  });
+}
+// Добавить людей в состав: как участников брони — по id из справочника, @username, email или имени
+async function addTeamMembers(id, people, byUserId) {
+  return tx(async c => {
+    for (const p of people) {
+      const pid = await resolvePerson(c, p);
+      if (pid) await c.query('insert into team_members (team_id, person_id, added_by) values ($1, $2, $3) on conflict do nothing', [id, pid, byUserId]);
+    }
+  });
+}
+// Вступить самому (в публичную команду)
+async function joinTeam(id, userId) {
+  await pool.query(`insert into team_members (team_id, person_id, added_by) select $1, id, $2 from people where tg_user_id = $2
+    on conflict do nothing`, [id, userId]);
+}
+// personIds — один id или массив
+async function removeTeamMember(id, personIds) {
+  return (await pool.query('delete from team_members where team_id = $1 and person_id = any($2::int[])', [id, [].concat(personIds)])).rowCount > 0;
+}
+async function setTeamManager(id, personIds, on) {
+  return (await pool.query('update team_members set is_manager = $3 where team_id = $1 and person_id = any($2::int[])',
+    [id, [].concat(personIds), !!on])).rowCount > 0;
+}
+// Избранные команды пользователя: id
+async function listFavoriteTeams(userId) {
+  return (await pool.query('select team_id from team_favorites where user_id = $1', [userId])).rows.map(r => r.team_id);
+}
+async function setTeamFavorite(userId, teamId, on) {
+  if (on) await pool.query('insert into team_favorites (user_id, team_id) values ($1, $2) on conflict do nothing', [userId, teamId]);
+  else await pool.query('delete from team_favorites where user_id = $1 and team_id = $2', [userId, teamId]);
+}
+// «Все»: исключить людей (on) или вернуть
+async function setTeamExcluded(id, personIds, on, byUserId) {
+  if (on) {
+    await pool.query(`insert into team_excluded (team_id, person_id, added_by) select $1, unnest($2::int[]), $3
+      on conflict do nothing`, [id, personIds, byUserId]);
+  } else {
+    await pool.query('delete from team_excluded where team_id = $1 and person_id = any($2::int[])', [id, personIds]);
+  }
+}
+
 // ============ «Напомнить о встрече» ============
 // Брони, о которых человек просил напомнить, — ещё не закончившиеся
 async function listFollows(userId) {
@@ -1251,12 +1442,13 @@ module.exports = {
   listBookings, getBooking, saveBooking, cancelBooking,
   saveSeries, saveSeriesFrom, cancelSeriesFrom, setSeriesRsvp, setBookingEnd,
   createCancelRequest, getCancelRequest, decideCancelRequest, setRsvp,
-  upsertTgUser, getUser, setDisplayName, setNotify, setRemind, createSession, revokeSession, sessionUser,
+  upsertTgUser, getUser, setDisplayName, setNotify, setRemind, setDefaultRoom, createSession, revokeSession, sessionUser,
   takeDueReminders, listAppointed, setAppointed,
   listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, deleteUser, reopenGroupBlock, listPeopleCheck, setInGroup, listGroupPeople, removeGroupPerson, getSettings, setSettings,
   markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,
   addNotifications, listNotifications, readNotifications,
   listWatches, addWatch, removeWatch, takeFreedWatches, dropOwnWatches, listFollows, setFollow,
   listRooms, addRoom, updateRoom,
+  listTeams, getTeam, addTeam, updateTeam, deleteTeam, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
   SESSION_DAYS, ROOM_TZ,
 };
