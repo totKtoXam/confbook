@@ -137,6 +137,8 @@ create table if not exists settings (
 
 -- за сколько минут до встречи напоминать в боте (0 — не напоминать); назначенный администратор
 alter table users add column if not exists remind_min int not null default 15;
+-- описание встречи в личных приглашениях (по умолчанию нет)
+alter table users add column if not exists show_desc boolean not null default false;
 alter table users add column if not exists is_admin boolean not null default false;
 -- заблокирован проверкой группы (а не администратором): вернётся в группу — разблокируется сам
 alter table users add column if not exists blocked_by_group boolean not null default false;
@@ -293,6 +295,8 @@ create table if not exists team_favorites (
 -- Группа Telegram команды (и тема): туда бот пишет о бронях с этой командой; '' — нет своей группы
 alter table teams add column if not exists chat_id text not null default '';
 alter table teams add column if not exists topic_id text not null default '';
+-- описание встречи в сообщениях в группу команды (по умолчанию нет)
+alter table teams add column if not exists show_desc boolean not null default false;
 create table if not exists booking_teams (
   booking_id text not null references bookings(id) on delete cascade,
   team_id    int not null references teams(id) on delete cascade,
@@ -803,6 +807,19 @@ async function decideCancelRequest(id, deciderId, approve) {
   });
 }
 
+// Бронь вернули на прежнее время, пока о переносе не написали: прежние ответы участников — обратно,
+// если они ещё не ответили заново. statuses: [[person_id, status]]. Возвращает, у скольких вернули.
+async function restoreRsvp(bookingId, statuses) {
+  const keep = statuses.filter(([, s]) => s !== 'pending');
+  if (!keep.length) return 0;
+  const r = await pool.query(`
+    update booking_participants bp set status = x.status
+    from unnest($2::int[], $3::text[]) as x(id, status)
+    where bp.booking_id = $1 and bp.person_id = x.id and bp.removed_at is null and bp.status = 'pending'`,
+  [bookingId, keep.map(x => x[0]), keep.map(x => x[1])]);
+  return r.rowCount;
+}
+
 // ============ Ответ на приглашение ============
 // answer: accepted | declined. Возвращает бронь или null, если человек в ней не участвует.
 // { event, changed } или null — не участник или бронь отменена. Тот же ответ ещё раз ничего не меняет (changed: false).
@@ -862,7 +879,7 @@ async function revokeSession(token) {
 
 const USER_SELECT = `
   select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify, u.status,
-         u.remind_min, u.default_room_id, u.is_admin, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
+         u.remind_min, u.show_desc, u.default_room_id, u.is_admin, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
   left join people p on p.tg_user_id = u.id
@@ -878,6 +895,7 @@ const toUser = r => {
     nameConfirmed: r.name_confirmed,
     notify: r.notify,
     remindMin: r.remind_min,
+    showDesc: r.show_desc,
     defaultRoom: r.default_room_id,
     username: r.username,
     status: r.status,
@@ -913,6 +931,16 @@ async function setNotify(userId, on) {
 
 async function setRemind(userId, min) {
   await pool.query('update users set remind_min = $2 where id = $1', [userId, min]);
+}
+
+async function setShowDesc(userId, on) {
+  await pool.query('update users set show_desc = $2 where id = $1', [userId, on]);
+}
+// кому из них показывать описание встречи в личных приглашениях
+async function showDescUsers(ids) {
+  if (!ids.length) return new Set();
+  const r = await pool.query('select id from users where id = any($1::bigint[]) and show_desc', [ids]);
+  return new Set(r.rows.map(x => Number(x.id)));
 }
 
 // зал по умолчанию: только открытый; null — без него. false — такого зала нет или он скрыт
@@ -1320,7 +1348,7 @@ const PERSON_JSON = `'id', p.id, 'name', p.name, 'email', p.email, 'tg', p.tg_us
 const PERSON_ORDER = 'lower(coalesce(nullif(p.name, \'\'), p.email)), p.id';
 async function listTeams(id = null) {
   const r = await pool.query(`
-    select t.id, t.name, t.kind, t.owner_id, ${userName('o')} as owner_name, t.chat_id, t.topic_id,
+    select t.id, t.name, t.kind, t.owner_id, ${userName('o')} as owner_name, t.chat_id, t.topic_id, t.show_desc,
            case when t.kind = 'all' then
              coalesce((select json_agg(json_build_object(${PERSON_JSON}, 'manager', false) order by ${PERSON_ORDER})
                        from people p where p.in_group
@@ -1341,17 +1369,17 @@ async function listTeams(id = null) {
     id: t.id, name: t.name, kind: t.kind, owner: t.owner_id ? { id: Number(t.owner_id), name: t.owner_name } : null,
     members: t.members.map(person),
     ...(t.excluded ? { excluded: t.excluded.map(person) } : {}),
-    chat: t.chat_id ? { id: t.chat_id, topic: t.topic_id } : null,
+    chat: t.chat_id ? { id: t.chat_id, topic: t.topic_id, desc: t.show_desc } : null,
   }));
 }
-async function setTeamChat(id, chatId, topicId) {
-  await pool.query('update teams set chat_id = $2, topic_id = $3 where id = $1', [id, chatId, topicId]);
+async function setTeamChat(id, chatId, topicId, desc) {
+  await pool.query('update teams set chat_id = $2, topic_id = $3, show_desc = $4 where id = $1', [id, chatId, topicId, !!chatId && desc]);
 }
-// группы команд: [{ name, chatId, topicId }] — только у тех, где группа указана
+// группы команд: [{ name, chatId, topicId, desc }] — только у тех, где группа указана; desc — показывать описание встречи
 async function teamChats(ids) {
   if (!ids.length) return [];
-  const r = await pool.query(`select name, chat_id, topic_id from teams where id = any($1::int[]) and chat_id <> ''`, [ids]);
-  return r.rows.map(t => ({ name: t.name, chatId: t.chat_id, topicId: t.topic_id }));
+  const r = await pool.query(`select name, chat_id, topic_id, show_desc from teams where id = any($1::int[]) and chat_id <> ''`, [ids]);
+  return r.rows.map(t => ({ name: t.name, chatId: t.chat_id, topicId: t.topic_id, desc: t.show_desc }));
 }
 const getTeam = async id => (await listTeams(id))[0] || null;
 // занято ли название: видимые всем — среди всех видимых, скрытые — среди скрытых того же владельца
@@ -1459,8 +1487,8 @@ module.exports = {
   pool, migrate, directory,
   listBookings, getBooking, saveBooking, cancelBooking,
   saveSeries, saveSeriesFrom, cancelSeriesFrom, setSeriesRsvp, setBookingEnd,
-  createCancelRequest, getCancelRequest, decideCancelRequest, setRsvp,
-  upsertTgUser, getUser, setDisplayName, setNotify, setRemind, setDefaultRoom, createSession, revokeSession, sessionUser,
+  createCancelRequest, getCancelRequest, decideCancelRequest, setRsvp, restoreRsvp,
+  upsertTgUser, getUser, setDisplayName, setNotify, setRemind, setShowDesc, showDescUsers, setDefaultRoom, createSession, revokeSession, sessionUser,
   takeDueReminders, listAppointed, setAppointed,
   listUsers, countPendingUsers, setUserStatus, listGroupCheck, blockUser, deleteUser, reopenGroupBlock, listPeopleCheck, setInGroup, listGroupPeople, removeGroupPerson, getSettings, setSettings,
   markGroupMember, importGroupPeople, countGroupPeople, addGroupCheck, listGroupChecks,

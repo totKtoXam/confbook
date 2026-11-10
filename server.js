@@ -529,6 +529,12 @@ function eventLines(ev, full = true) {
   return lines.join('\n');
 }
 
+// Описание встречи — отдельным абзацем после деталей (если его показывают); длинное обрезаем: у сообщения Telegram предел 4096 знаков
+function descHtml(ev) {
+  const d = (ev.description || '').trim();
+  return d ? `\n\n${esc(d.length > 1500 ? d.slice(0, 1500).trimEnd() + '…' : d)}` : '';
+}
+
 // Кнопки ответа на приглашение; выбранный ответ отмечен, второй можно нажать, чтобы передумать.
 // all — ответ сразу на все встречи серии (в приглашении на повторяющуюся встречу)
 function rsvpKeyboard(ev, status = 'pending', all = false) {
@@ -562,7 +568,15 @@ const informLater = (...a) => inform(...a).catch(e => console.error('Уведо�
 
 // Новым участникам — приглашение с кнопками ответа, тем, у кого встречу перенесли, — просьба ответить заново.
 // all — сохранили сразу несколько встреч серии: одно сообщение, ответ — на все. Ошибки отправки не мешают сохранению.
+// Описание встречи — в приглашении тем, кто включил это в своих настройках (в просьбе ответить после переноса — нет).
 function notifySaved(ev, list, by, all = false) {
+  if (!list.length) return;
+  const desc = descHtml(ev);
+  (desc ? db.showDescUsers(list.map(n => n.tgId)) : Promise.resolve(new Set()))
+    .catch(e => { console.error('Описание в приглашениях:', e.message); return new Set(); })
+    .then(withDesc => sendSaved(ev, list, by, all, withDesc.size ? desc : '', withDesc));
+}
+function sendSaved(ev, list, by, all, desc, withDesc) {
   const tail = by ? `\n\nОт: ${esc(by.name)}` : '';
   const many = all && ev.series;
   for (const n of list) {
@@ -570,8 +584,61 @@ function notifySaved(ev, list, by, all = false) {
       : n.author ? (many ? 'Вас указали автором повторяющейся встречи' : 'Вас указали автором встречи')
         : many ? 'Вас пригласили на повторяющуюся встречу' : 'Вас пригласили на встречу';
     informLater([n.tgId], { kind: n.kind === 'moved' ? 'moved' : 'invited', title, event: snap(ev), note: by ? `От: ${by.name}` : '' },
-      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [joinRow(ev), openRow(ev)] });
+      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}${n.kind !== 'moved' && withDesc.has(Number(n.tgId)) ? desc : ''}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [joinRow(ev), openRow(ev)] });
   }
+}
+
+// ============ Пауза перед сообщением о сохранении ============
+// Бронь часто правят несколько раз подряд: перетащили, потом растянули. Пишем не сразу, а через NOTIFY_DELAY_MS
+// после последней правки — одним сообщением с итоговым временем: подвинутая новая встреча — одна «Новая встреча»;
+// вернули на прежнее время — о переносе молчим, а участникам возвращаем прежние ответы; новую отменили до сообщения — молчим.
+// Пауза живёт в памяти: если сервер перезапустить в эти секунды, сообщение не уйдёт.
+const NOTIFY_DELAY = Number(process.env.NOTIFY_DELAY_MS ?? 30000);
+const pendingSaves = new Map(); // id брони (у «этой и следующих» — первой из них) → накопленное за паузу
+const RANK = { invited: 1, moved: 2, created: 3 };
+// kind — что писать в группы (created | moved | invited | null), notify и mention — как у notifySaved и notifyGroup
+function notifyLater(id, { old, kind, notify, mention, by, all = false }) {
+  const q = pendingSaves.get(id) || {
+    kind: null, notify: new Map(), mention: new Map(), all: false,
+    was: old && { date: old.date, start: old.start, end: old.end, room: old.room?.id ?? null, status: old.participants.map(p => [p.id, p.status]) },
+  };
+  clearTimeout(q.timer);
+  if (kind && RANK[kind] > (RANK[q.kind] || 0)) q.kind = kind;
+  for (const n of notify) {
+    const p = q.notify.get(n.tgId);
+    // приглашение ещё не ушло — после переноса это то же приглашение, только с новым временем
+    q.notify.set(n.tgId, p?.kind === 'invite' ? { ...p, rsvp: p.rsvp || n.rsvp } : n);
+  }
+  for (const m of mention) q.mention.set(`${m.email}|${m.tgId}`, m);
+  q.by = by;
+  q.all ||= all;
+  q.timer = setTimeout(() => flushSave(id).catch(e => console.error('Сообщение о сохранении:', e.message)), NOTIFY_DELAY);
+  pendingSaves.set(id, q);
+}
+async function flushSave(id) {
+  const q = pendingSaves.get(id);
+  pendingSaves.delete(id);
+  let ev = q && await db.getBooking(id);
+  if (!ev || ev.deleted) return;
+  let kind = q.kind, list = [...q.notify.values()];
+  const w = q.was;
+  if (kind === 'moved' && !q.all && w && ev.date === w.date && ev.start === w.start && ev.end === w.end && (ev.room?.id ?? null) === w.room) {
+    if (await db.restoreRsvp(id, w.status)) broadcastEvent(ev = await db.getBooking(id));
+    kind = q.mention.size ? 'invited' : null;
+    list = list.filter(n => n.kind !== 'moved');
+  }
+  // кого за паузу убрали из встречи — не пишем; кто уже ответил в приложении — не переспрашиваем
+  const status = new Map(ev.participants.filter(p => p.tg).map(p => [Number(p.tg), p.status]));
+  list = list.filter(n => (n.kind === 'moved' ? status.get(n.tgId) === 'pending'
+    : status.has(n.tgId) || (n.author && ev.author?.userId === n.tgId)));
+  notifySaved(ev, list, q.by, q.all);
+  if (kind) notifyGroup(kind, ev, q.by, '', [...q.mention.values()]);
+}
+// Бронь отменили: накопленное о ней больше не отправляем
+function dropPending(id) {
+  const q = pendingSaves.get(id);
+  if (q) { clearTimeout(q.timer); pendingSaves.delete(id); }
+  return q;
 }
 
 function notifyCancelled(ev, ids, by, reason) {
@@ -589,15 +656,15 @@ const START_BOT = 'Чтобы отвечать «Приду / Не приду» 
 
 // Уведомление в группу (и тему), если администратор её указал, — о бронях залов. kind: created | moved | cancelled | invited;
 // mention — позванные, кто ещё не запускал бота: их бот упоминает, даже если уведомления в группу выключены.
-// У команд брони может быть своя группа: туда — о новой, перенесённой и отменённой встрече (вдобавок к общей группе);
+// У команд брони может быть своя группа: туда — о новой, перенесённой и отменённой встрече, и залов, и онлайн-созвонов
+// (вдобавок к общей группе);
 // в одну и ту же группу и тему одно сообщение уходит один раз
 function notifyGroup(kind, ev, by, reason, mention = []) {
-  // онлайн-созвон видят только его участники — в группу о нём не пишем
-  if (!bot || !ev.room) return;
+  if (!bot) return;
   const who = mention.map(mentionHtml).join(', ');
   const head = { created: '📅 Новая встреча', moved: '🕑 Встречу перенесли', cancelled: '🚫 Встречу отменили' }[kind];
   // в общей группе детали брони скрыты («Занято»), в группе команды — с темой и ссылкой: это встреча этой команды
-  const fullHtml = (detail = false) => `${head}\n\n${eventLines(ev, detail)}` +
+  const fullHtml = (detail = false, desc = '') => `${head}\n\n${eventLines(ev, detail)}${desc}` +
     (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '') +
     (who ? `\n\n👋 ${who} — вас позвали на эту встречу. ${START_BOT}` : '');
   const keyboard = [
@@ -613,7 +680,8 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
     sent.add(key);
     bot.notify(chatId, html, { threadId: Number(topicId) || undefined, keyboard: keyboard.length ? keyboard : undefined });
   };
-  if (settings.group_chat_id) {
+  // онлайн-созвон видят только его участники — в общую группу о нём не пишем, в группу команды — пишем: это встреча команды
+  if (settings.group_chat_id && ev.room) {
     const full = settings.group_notify === '1' && kind !== 'invited';
     if (full) post(settings.group_chat_id, settings.group_topic_id, fullHtml());
     else if (mention.length) {
@@ -623,7 +691,8 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
   }
   if (kind === 'invited' || !ev.teams?.length) return;
   db.teamChats(ev.teams.map(t => t.id))
-    .then(list => { for (const t of list) post(t.chatId, t.topicId, fullHtml(true)); })
+    // описание — только в сообщении о новой встрече и если команда его показывает
+    .then(list => { for (const t of list) post(t.chatId, t.topicId, fullHtml(true, kind === 'created' && t.desc ? descHtml(ev) : '')); })
     .catch(e => console.error('Группы команд:', e.message));
 }
 
@@ -668,8 +737,13 @@ const exceptAsked = (notify, done) => notify.filter(x => !done.some(q => q.by ==
 // о них отдельно не пишем
 function afterCancel(ev, notify, by, reason, more = []) {
   for (const e of [ev, ...more]) broadcast({ type: 'delete', id: e.id });
-  notifyCancelled(ev, notify, by, reason);
-  notifyGroup('cancelled', ev, by, reason);
+  // о сохранении ещё не написали: новую встречу никто не видел — молчим; приглашённым за паузу об отмене не пишем
+  const q = dropPending(ev.id);
+  more.forEach(e => dropPending(e.id));
+  if (q?.kind !== 'created') {
+    notifyCancelled(ev, q ? notify.filter(id => q.notify.get(Number(id))?.kind !== 'invite') : notify, by, reason);
+    notifyGroup('cancelled', ev, by, reason);
+  }
   freedLater();
 }
 
@@ -717,9 +791,8 @@ async function decideRequest(me, id, approve) {
     const sv = r.saved;
     broadcastEvent(sv.event);
     broadcast({ type: 'directory' });
-    notifySaved(sv.event, exceptAsked(sv.notify, sv.moveDone), me);
+    notifyLater(sv.event.id, { old: ev, kind: 'moved', notify: exceptAsked(sv.notify, sv.moveDone), mention: sv.mention, by: me });
     freedLater();
-    notifyGroup('moved', sv.event, me, '', sv.mention);
     movedOnRequest(sv.moveDone, [sv.event], me);
   } else if (approve) {
     afterCancel(r.event, r.notify, me, `по просьбе ${req.byName}: ${req.reason}`);
@@ -1342,6 +1415,7 @@ async function handleApi(req, res, url) {
     if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
     const body = (await readBody(req)) || {};
     if (typeof body.notify === 'boolean') await db.setNotify(user.id, body.notify);
+    if (typeof body.showDesc === 'boolean') await db.setShowDesc(user.id, body.showDesc);
     if (body.remindMin !== undefined) {
       if (!REMIND_MIN.includes(body.remindMin)) return send(res, 400, { error: 'Напоминание — за 0, 5, 10, 15, 30 или 60 минут' });
       await db.setRemind(user.id, body.remindMin);
@@ -1439,7 +1513,7 @@ async function handleApi(req, res, url) {
           `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nНастроил: ${esc(user.name)}`);
         if (err) return send(res, 400, { error: err });
       }
-      await db.setTeamChat(team.id, chatId, topicId);
+      await db.setTeamChat(team.id, chatId, topicId, typeof b.desc === 'boolean' ? b.desc : !!team.chat?.desc);
       broadcast({ type: 'teams' });
       return teamsReply(200);
     }
@@ -1677,10 +1751,12 @@ async function handleApi(req, res, url) {
       }
       r.events.forEach(e => broadcastEvent(e, old));
       broadcast({ type: 'directory' });
-      notifySaved(r.events[0], exceptAsked(r.notify, r.moveDone), user, true);
+      notifyLater(r.events[0].id, {
+        old, kind: r.moved ? 'moved' : r.mention.length ? 'invited' : null,
+        notify: exceptAsked(r.notify, r.moveDone), mention: r.mention, by: user, all: true,
+      });
       movedOnRequest(r.moveDone, r.events, user);
       freedLater();
-      if (r.moved || r.mention.length) notifyGroup(r.moved ? 'moved' : 'invited', r.events[0], user, '', r.mention);
       return send(res, 200, { event: viewFor(user?.id, r.events[0]), events: views(r.events) });
     }
     const r = await db.saveBooking(ev, user ? user.id : null);
@@ -1688,13 +1764,13 @@ async function handleApi(req, res, url) {
     if (r.conflict) return send(res, 409, { error: 'Зал уже занят', conflict: viewFor(user?.id, r.conflict) });
     broadcastEvent(r.event, old);
     broadcast({ type: 'directory' });
-    notifySaved(r.event, exceptAsked(r.notify, r.moveDone), user);
+    notifyLater(r.event.id, {
+      old, kind: r.created ? 'created' : r.moved ? 'moved' : r.mention.length ? 'invited' : null,
+      notify: exceptAsked(r.notify, r.moveDone), mention: r.mention, by: user,
+    });
     movedOnRequest(r.moveDone, [r.event], user);
     if (!r.created) freedLater(); // перенос мог освободить чьё-то ожидаемое время
     if (user && await db.dropOwnWatches(user.id, r.event)) sendTo(user.id, { type: 'watches' });
-    if (r.created || r.moved || r.mention.length) {
-      notifyGroup(r.created ? 'created' : r.moved ? 'moved' : 'invited', r.event, user, '', r.mention);
-    }
     return send(res, r.created ? 201 : 200, { event: viewFor(user?.id, r.event) });
   }
 

@@ -1202,7 +1202,9 @@
       <label class="menu-item">${icon('alarm', 20)}<span>Напоминать о встрече</span><span class="spacer"></span>
         <select class="menu-select" data-act-select="remind" aria-label="За сколько напоминать о встрече">
           ${REMIND.map(([m, t]) => `<option value="${m}"${(u.remindMin ?? 15) === m ? ' selected' : ''}>${t}</option>`).join('')}
-        </select></label>`;
+        </select></label>
+      <label class="menu-item">${icon('notes', 20)}<span>Описание встречи в приглашениях</span><span class="spacer"></span>
+        <input type="checkbox" class="switch" data-act-switch="desc"${u.showDesc ? ' checked' : ''}></label>`;
   }
   function bindPrefs(el) {
     el.addEventListener('change', async e => {
@@ -1213,6 +1215,15 @@
           state.me = (await api('PUT', 'api/me', { remindMin: min })).user;
           snackbar(min ? `Бот напомнит ${REMIND.find(r => r[0] === min)[1]} до встречи` : 'Напоминания выключены');
         } catch (err) { sel.value = prev; snackbar(err.message); }
+        return;
+      }
+      const ds = e.target.closest('[data-act-switch="desc"]');
+      if (ds) {
+        haptic();
+        try {
+          state.me = (await api('PUT', 'api/me', { showDesc: ds.checked })).user;
+          snackbar(ds.checked ? 'В приглашениях бот покажет описание встречи' : 'В приглашениях — без описания');
+        } catch (err) { ds.checked = !ds.checked; snackbar(err.message); }
         return;
       }
       const sw = e.target.closest('[data-act-switch="notify"]');
@@ -1843,10 +1854,13 @@
             <input id="cdChat" class="f-input" maxlength="64" autocomplete="off" placeholder="-1001234567890" value="${esc(t.chat?.id || '')}">
             <label class="f-label" for="cdTopic">id темы — необязательно</label>
             <input id="cdTopic" class="f-input" maxlength="20" autocomplete="off" inputmode="numeric" value="${esc(t.chat?.topic || '')}">
+            <label class="cd-sw"><span>Показывать описание встречи</span>
+              <input type="checkbox" class="switch" id="cdDesc"${t.chat?.desc ? ' checked' : ''}></label>
             ${t.chat ? '<button type="button" class="btn-text sm danger cd-off" data-chat-off>Не писать в группу команды</button>' : ''}`,
           ok: 'Сохранить',
           invalid: d => !$('#cdChat', d).value.trim()
-            || ($('#cdChat', d).value.trim() === (t.chat?.id || '') && $('#cdTopic', d).value.trim() === (t.chat?.topic || '')),
+            || ($('#cdChat', d).value.trim() === (t.chat?.id || '') && $('#cdTopic', d).value.trim() === (t.chat?.topic || '')
+              && $('#cdDesc', d).checked === !!t.chat?.desc),
           init(d) {
             $('[data-chat-off]', d)?.addEventListener('click', async () => {
               try { await chatPut({ chatId: '' }); $('[data-act=cancel]', d).click(); snackbar(`Брони команды «${t.name}» — только в общую группу`); }
@@ -1854,8 +1868,10 @@
             });
           },
           async onSubmit({ el: d }) {
-            await chatPut({ chatId: $('#cdChat', d).value.trim(), topicId: $('#cdTopic', d).value.trim() });
-            snackbar('Группа сохранена — бот прислал туда проверочное сообщение');
+            const chatId = $('#cdChat', d).value.trim(), topicId = $('#cdTopic', d).value.trim();
+            await chatPut({ chatId, topicId, desc: $('#cdDesc', d).checked });
+            snackbar(chatId === (t.chat?.id || '') && topicId === (t.chat?.topic || '') ? 'Сохранено'
+              : 'Группа сохранена — бот прислал туда проверочное сообщение');
           },
         });
       } else if (q('[data-kind]')) {
