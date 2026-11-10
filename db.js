@@ -179,6 +179,11 @@ create table if not exists group_checks (
 );
 -- справочник участников в той же сверке: { checked, added: [имена], removed: [имена] }
 alter table group_checks add column if not exists people jsonb not null default '{}';
+-- сверка состава команды с её группой: название команды (пусто — сверка рабочей группы); people — { added, removed } для команды
+alter table group_checks add column if not exists team text not null default '';
+-- id команды: по нему владелец видит журнал своей команды и после переименования; удалили команду — записи остаются у администратора
+alter table group_checks add column if not exists team_id int;
+create index if not exists group_checks_team on group_checks (team_id, id) where team_id is not null;
 
 -- лента «Уведомления» в приложении: то же, что бот присылает в Telegram, — и тем, кто выключил сообщения бота.
 -- event — снимок брони на момент события (её могли потом отменить), note — причина, кто позвал и т. п.
@@ -299,6 +304,8 @@ alter table teams add column if not exists chat_id text not null default '';
 alter table teams add column if not exists topic_id text not null default '';
 -- описание встречи в сообщениях в группу команды (по умолчанию нет)
 alter table teams add column if not exists show_desc boolean not null default false;
+-- состав команды — по её группе: сверка убирает тех, кого там нет, вступивших и написавших в группе бот добавляет сам
+alter table teams add column if not exists chat_sync boolean not null default false;
 create table if not exists booking_teams (
   booking_id text not null references bookings(id) on delete cascade,
   team_id    int not null references teams(id) on delete cascade,
@@ -1215,27 +1222,28 @@ async function readNotifications(userId, upTo) {
 // ============ Журнал сверок с группой ============
 async function addGroupCheck(r) {
   await pool.query(`
-    insert into group_checks (kind, by_user, checked, failed, cancelled, blocked, unblocked, skipped, results, error, ms, people)
-    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    insert into group_checks (kind, by_user, checked, failed, cancelled, blocked, unblocked, skipped, results, error, ms, people, team, team_id)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
   [r.kind, r.by || null, r.checked || 0, r.failed || 0, r.cancelled || 0, JSON.stringify(r.blocked || []),
-    JSON.stringify(r.unblocked || []), JSON.stringify(r.skipped || []), JSON.stringify(r.results || []), r.error || '', r.ms || 0, JSON.stringify(r.people || {})]);
+    JSON.stringify(r.unblocked || []), JSON.stringify(r.skipped || []), JSON.stringify(r.results || []), r.error || '', r.ms || 0, JSON.stringify(r.people || {}), r.team || '', r.teamId || null]);
 }
 
 // Записи журнала, новые сверху, страницами. changes — только те, где кого-то заблокировали, разблокировали или была ошибка.
-async function listGroupChecks({ before = 0, changes = false, limit = 30 } = {}) {
+// teamId — только записи этой команды (журнал для её владельца)
+async function listGroupChecks({ before = 0, changes = false, limit = 30, teamId = null } = {}) {
   const r = await pool.query(`
     select g.*, extract(epoch from g.at) * 1000 as at_ms,
            coalesce(nullif(u.display_name, ''), nullif(trim(u.first_name || ' ' || u.last_name), ''), '@' || u.username) as by_name
     from group_checks g left join users u on u.id = g.by_user
-    where ($1 = 0 or g.id < $1)
+    where ($1 = 0 or g.id < $1) and ($4::int is null or g.team_id = $4)
       and (not $2 or g.error <> '' or g.blocked <> '[]' or g.unblocked <> '[]' or g.failed > 0
         or coalesce(g.people->'added', '[]') <> '[]' or coalesce(g.people->'removed', '[]') <> '[]')
-    order by g.id desc limit $3`, [before, changes, limit + 1]);
+    order by g.id desc limit $3`, [before, changes, limit + 1, teamId]);
   return {
     checks: r.rows.slice(0, limit).map(x => ({
       id: Number(x.id), at: Math.round(x.at_ms), kind: x.kind, byName: x.by_name || '',
       checked: x.checked, failed: x.failed, cancelled: x.cancelled,
-      blocked: x.blocked, unblocked: x.unblocked, skipped: x.skipped, results: x.results, error: x.error, ms: x.ms, people: x.people,
+      blocked: x.blocked, unblocked: x.unblocked, skipped: x.skipped, results: x.results, error: x.error, ms: x.ms, people: x.people, team: x.team,
     })),
     more: r.rows.length > limit,
   };
@@ -1350,7 +1358,7 @@ const PERSON_JSON = `'id', p.id, 'name', p.name, 'email', p.email, 'tg', p.tg_us
 const PERSON_ORDER = 'lower(coalesce(nullif(p.name, \'\'), p.email)), p.id';
 async function listTeams(id = null) {
   const r = await pool.query(`
-    select t.id, t.name, t.kind, t.owner_id, ${userName('o')} as owner_name, t.chat_id, t.topic_id, t.show_desc,
+    select t.id, t.name, t.kind, t.owner_id, ${userName('o')} as owner_name, t.chat_id, t.topic_id, t.show_desc, t.chat_sync,
            case when t.kind = 'all' then
              coalesce((select json_agg(json_build_object(${PERSON_JSON}, 'manager', false) order by ${PERSON_ORDER})
                        from people p where p.in_group
@@ -1371,11 +1379,50 @@ async function listTeams(id = null) {
     id: t.id, name: t.name, kind: t.kind, owner: t.owner_id ? { id: Number(t.owner_id), name: t.owner_name } : null,
     members: t.members.map(person),
     ...(t.excluded ? { excluded: t.excluded.map(person) } : {}),
-    chat: t.chat_id ? { id: t.chat_id, topic: t.topic_id, desc: t.show_desc } : null,
+    chat: t.chat_id ? { id: t.chat_id, topic: t.topic_id, desc: t.show_desc, sync: t.chat_sync } : null,
   }));
 }
-async function setTeamChat(id, chatId, topicId, desc) {
-  await pool.query('update teams set chat_id = $2, topic_id = $3, show_desc = $4 where id = $1', [id, chatId, topicId, !!chatId && desc]);
+async function setTeamChat(id, chatId, topicId, desc, sync) {
+  await pool.query('update teams set chat_id = $2, topic_id = $3, show_desc = $4, chat_sync = $5 where id = $1',
+    [id, chatId, topicId, !!chatId && desc, !!chatId && sync]);
+}
+// Команды, чей состав ведёт их группа: [{ id, name, chatId, ownerId, members: [{ id, name, tg }] }]; chatId — только эта группа.
+// tg — Telegram id участника (вошедшего или известного по группе); без него сверка человека не проверит
+async function syncTeams(chatId = null) {
+  const r = await pool.query(`
+    select t.id, t.name, t.chat_id, t.owner_id,
+           coalesce((select json_agg(json_build_object('id', p.id, 'name', coalesce(nullif(p.name, ''), p.email), 'tg', coalesce(p.tg_user_id, p.tg_id))
+                     order by p.id) from team_members m join people p on p.id = m.person_id where m.team_id = t.id), '[]') as members
+    from teams t where t.chat_sync and t.chat_id <> '' and t.kind <> 'all' and ($1::text is null or t.chat_id = $1)
+    order by t.id`, [chatId]);
+  return r.rows.map(t => ({ id: t.id, name: t.name, chatId: t.chat_id, ownerId: t.owner_id ? Number(t.owner_id) : null,
+    members: t.members.map(m => ({ ...m, tg: m.tg ? Number(m.tg) : null })) }));
+}
+// Человек вступил в группу команды или написал в ней — в состав; в справочнике заводим, если его там нет.
+// Возвращает имя добавленного или null, если он уже в команде
+async function addTeamMemberTg(teamId, u) {
+  const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : '');
+  const email = u.username ? '@' + u.username : '';
+  return tx(async c => {
+    let p = (await c.query('select id, name, email from people where tg_user_id = $1 or tg_id = $1 order by tg_user_id nulls last limit 1', [u.id])).rows[0];
+    if (!p && email) p = (await c.query('select id, name, email from people where lower(email) = lower($1) and tg_user_id is null order by id limit 1', [email])).rows[0];
+    if (p) await c.query(`update people set tg_id = coalesce(tg_id, $2), name = case when name = '' then $3 else name end where id = $1`, [p.id, u.id, name]);
+    else {
+      p = (await c.query(`insert into people (name, email, key, tg_id) values ($1, $2, $3, $4)
+        on conflict (key) do update set tg_id = excluded.tg_id returning id, name, email`, [name, email, 'tg:' + u.id, u.id])).rows[0];
+    }
+    const r = await c.query('insert into team_members (team_id, person_id) values ($1, $2) on conflict do nothing', [teamId, p.id]);
+    return r.rowCount ? (p.name || p.email || name) : null;
+  });
+}
+// Вышел из группы команды — из состава (владельца не трогаем). Возвращает имя убранного или null
+async function removeTeamMemberTg(teamId, tgId) {
+  const r = await pool.query(`
+    delete from team_members m using people p, teams t
+    where m.team_id = $1 and t.id = m.team_id and p.id = m.person_id and coalesce(p.tg_user_id, p.tg_id) = $2
+      and (t.owner_id is null or coalesce(p.tg_user_id, 0) <> t.owner_id)
+    returning coalesce(nullif(p.name, ''), p.email) as name`, [teamId, tgId]);
+  return r.rows[0]?.name || null;
 }
 // группы команд: [{ name, chatId, topicId, desc }] — только у тех, где группа указана; desc — показывать описание встречи
 async function teamChats(ids) {
@@ -1497,6 +1544,6 @@ module.exports = {
   addNotifications, listNotifications, readNotifications,
   listWatches, addWatch, removeWatch, takeFreedWatches, dropOwnWatches, listFollows, setFollow,
   listRooms, addRoom, updateRoom,
-  listTeams, getTeam, addTeam, updateTeam, deleteTeam, setTeamChat, teamChats, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
+  listTeams, getTeam, addTeam, updateTeam, deleteTeam, setTeamChat, syncTeams, addTeamMemberTg, removeTeamMemberTg, teamChats, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
   SESSION_DAYS, ROOM_TZ,
 };

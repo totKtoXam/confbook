@@ -1561,16 +1561,72 @@
   const teamStaff = t => teamManager(t) || t.members.some(x => x.tg === state.me?.id && x.manager);
   const teamSub = t => [kindOf(t)[1], `${t.members.length} ${plural(t.members.length, 'участник', 'участника', 'участников')}`,
     t.excluded?.length && `исключено ${t.excluded.length}`, t.owner && `владелец ${t.owner.name}`].filter(Boolean).join(' · ');
+  // --- рабочая группа: её настраивает администратор в «Все» ---
+  // Что бот может в группе: без прав администратора он не видит обычные сообщения и уход участников
+  function botNote(s) {
+    if (!s.groupChatId || !s.bot) return '';
+    if (s.botInGroup === 'administrator' || s.botInGroup === 'creator') {
+      return `<div class="adm-note">${icon('check', 18)}<span>Бот — администратор группы: видит сообщения «Бронь» и сразу узнаёт, кто вышел из группы.</span></div>`;
+    }
+    if (s.botInGroup === 'member' || s.botInGroup === 'restricted') {
+      return `<div class="adm-note warn">${icon('warn', 18)}<span>Бот в группе, но не администратор. Сделайте его администратором —
+        можно выключить все права: тогда он увидит сообщения «Бронь», а вышедшие из группы потеряют доступ сразу, а не в течение 10 минут.</span></div>`;
+    }
+    return `<div class="adm-note warn">${icon('warn', 18)}<span>Бот не видит эту группу — добавьте его туда.</span></div>`;
+  }
+  function everyText(m) {
+    if (m === 1440) return 'раз в сутки';
+    if (m === 60) return 'каждый час';
+    return m < 60 ? `каждые ${m} минут` : `каждые ${m / 60} ${m / 60 < 5 ? 'часа' : 'часов'}`;
+  }
+  // Итог последней сверки с группой
+  function sweepNote(s) {
+    if (!s.groupSweep) return '';
+    const l = s.sweepLast;
+    if (!l) return '<p class="f-hint">Первая сверка — в течение минуты после включения.</p>';
+    const facts = [`проверено ${l.checked}`,
+      l.blocked.length && `заблокированы: ${esc(l.blocked.join(', '))}`,
+      l.unblocked.length && `вернулись: ${esc(l.unblocked.join(', '))}`,
+      l.skipped.length && `админы не в группе (не тронуты): ${esc(l.skipped.join(', '))}`,
+      l.failed && `Telegram не ответил про ${l.failed}`,
+      l.people?.added?.length && `в участники: ${esc(l.people.added.join(', '))}`,
+      l.people?.removed?.length && `убраны из участников: ${esc(l.people.removed.join(', '))}`].filter(Boolean).join(' · ');
+    return `<div class="adm-note${l.error ? ' warn' : ''}">${icon(l.error ? 'warn' : 'check', 18)}<span>Сверка с группой ${fmtWhen(l.at)}: ${facts}.
+      ${l.error ? `<br>${esc(l.error)}` : ''}</span></div>`;
+  }
+  // Что включено у рабочей группы — одной строкой
+  const groupFacts = s => [s.groupNotify && 'пишем о бронях', s.groupAccess && 'пускаем только участников',
+    s.groupSweep && `блокируем ушедших, сверка ${everyText(s.sweepEvery)}`].filter(Boolean).join(' · ');
+  // Переключатель в диалоге: подпись, пояснение мелким и сам переключатель
+  const dlgSwitch = (id, label, hint, on) => `<label class="cd-sw"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span>
+    <input type="checkbox" class="switch" id="${id}"${on ? ' checked' : ''}></label>`;
   let teamsView = null, teamsTimer = 0;
 
-  function openTeams() {
+  // open — id команды, которую показать сразу (из админки — «Все»)
+  function openTeams(open = null) {
     if (teamsView || !state.me) return;
     const sheet = isMobile();
     const el = document.createElement('div');
     el.className = (sheet ? 'sheet' : 'name-card') + ' mine teams';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Команды');
-    let cur = null; // id открытой команды; null — список; 'new' — новая команда
+    let cur = open ?? null; // id открытой команды; null — список; 'new' — новая команда
+    // настройки рабочей группы — администратору в «Все»; грузим, когда он её открыл
+    let wg = null, wgLoad = null;
+    const loadWg = () => (wgLoad ||= api('GET', 'api/admin/settings').then(r => { wg = r; if (current()?.kind === 'all') render(); },
+      e => { wgLoad = null; snackbar(e.message); }));
+    function groupRow() {
+      if (!wg) { loadWg(); return `<div class="tm-info">${icon('bell', 18)}<span>Рабочая группа…</span></div>`; }
+      const facts = groupFacts(wg);
+      return `<div class="tm-info">${icon('bell', 18)}<span>${wg.groupChatId
+        ? `Рабочая группа <b>${esc(wg.groupChatId)}</b>${wg.groupTopicId ? `, тема <b>${esc(wg.groupTopicId)}</b>` : ''}<small>${esc(facts || 'уведомления, доступ и сверка выключены')}</small>`
+        : 'Рабочая группа не указана — о бронях в Telegram не пишем, «Все» не собирается'}</span>
+        ${wg.groupChatId ? `<button type="button" class="icon-btn sm" data-wg-test aria-label="Проверить группу" title="Проверить — бот пришлёт в группу проверочное сообщение">${icon('test', 20)}</button>` : ''}
+        ${wg.groupSweep ? `<button type="button" class="icon-btn sm" data-wg-log aria-label="Журнал сверок" title="Журнал — все сверки с группой">${icon('history', 20)}</button>
+          <button type="button" class="icon-btn sm" data-wg-sweep aria-label="Сверить с группой" title="Сверить пользователей с группой прямо сейчас">${icon('sync', 20)}</button>` : ''}
+        <button type="button" class="icon-btn sm" data-wg aria-label="Настроить рабочую группу" title="Настроить рабочую группу">${icon(wg.groupChatId ? 'edit' : 'add', 20)}</button></div>`
+        + (wg.groupChatId ? botNote(wg) + sweepNote(wg) : '');
+    }
     const sel = new Set(); // отмеченные галочкой участники открытой команды (id из people)
     // tools — значки действий справа от названия
     const head = (title, back, tools = '') => `<div class="mine-h">${back ? `<button type="button" class="icon-btn" data-back aria-label="Назад">${icon('left')}</button>` : ''}
@@ -1590,6 +1646,24 @@
           : fav.some(inTeam) ? ''
           : '<div class="mine-empty">Вы пока ни в одной команде. Создайте свою или вступите в публичную.</div>')
         + (other.length ? '<div class="mine-day">Другие</div>' + other.map(row).join('') : '');
+    }
+    // журнал команды: logOf — id команды, чей журнал открыт; записи грузятся страницами
+    let logOf = null, log = null;
+    function logHTML(t) {
+      return head(`Журнал · ${esc(t.name)}`, true) + `<p class="f-hint tm-log-hint">Кого бот добавил в команду и убрал из неё по её группе — сверки и вступившие, вышедшие, написавшие.</p>
+        <ul class="adm-log tm-log">${!log ? '<li class="adm-empty">Загрузка…</li>'
+          : log.checks.length ? log.checks.map(c => logItem(c, true)).join('') : '<li class="adm-empty">Записей пока нет</li>'}</ul>
+        ${log?.more ? '<div class="adm-more"><button type="button" class="btn-outline" data-log-more>Показать ещё</button></div>' : ''}`;
+    }
+    async function loadTeamLog(t, btn) {
+      const id = t.id, before = log?.checks.length ? log.checks[log.checks.length - 1].id : 0;
+      setBusy(btn, true);
+      try {
+        const r = await api('GET', `api/teams/${id}/checks?before=${before}`);
+        if (logOf !== id) return; // пока грузилось, журнал закрыли
+        log = { checks: [...(before ? log.checks : []), ...r.checks], more: r.more };
+        render();
+      } catch (e) { setBusy(btn, false); snackbar(e.message); }
     }
     function newHTML() {
       return head('Новая команда', true) + `<div class="tm-form">
@@ -1622,6 +1696,7 @@
       return head(t.name, true, star(t, 22))
         + `<div class="tm-info">${icon(ALL_KIND[0], 18)}<span>Все участники группы в Telegram — состав обновляется сам: кто вступил в группу, появляется здесь.
           Исключённых не добавляет в бронь выбор этой команды${adm ? '' : '; исключить себя и вернуться может каждый, других — администратор'}.</span></div>`
+        + (state.me.admin ? groupRow() : '')
         + (selfIn ? `<div class="tm-acts"><button type="button" class="btn-outline sm danger" data-excl="${selfIn.id}">${icon('block', 18)}Исключить себя</button></div>`
           : selfOut ? `<div class="tm-acts"><button type="button" class="btn-filled sm" data-incl="${selfOut.id}">Вернуться в «Все»</button></div>` : '')
         + (pickM.length ? secHead('Участники', pickM, 'members') : `<div class="mine-day">Участники · ${t.members.length}</div>`)
@@ -1656,10 +1731,15 @@
           ${mgr ? `<button type="button" class="icon-btn sm" data-kind aria-label="Кто видит команду" title="Кто видит команду">${icon('visibility', 20)}</button>` : ''}</div>`
         // своя группа для уведомлений о бронях — её видят и меняют владелец и администратор
         + (mgr ? `<div class="tm-info">${icon('bell', 18)}<span>${t.chat
-          ? `Брони команды бот пишет и в её группу <b>${esc(t.chat.id)}</b>${t.chat.topic ? `, тема <b>${esc(t.chat.topic)}</b>` : ''}`
+          ? `Брони команды бот пишет и в её группу <b>${esc(t.chat.id)}</b>${t.chat.topic ? `, тема <b>${esc(t.chat.topic)}</b>` : ''}${
+            t.chat.sync ? `<small>Состав — по группе: сверка ${everyText(t.chat.every)}, вступивших бот добавляет сам</small>` : ''}`
           : 'Своей группы для уведомлений нет — о бронях пишем только в общую группу'}</span>
+          ${t.chat?.sync ? `<button type="button" class="icon-btn sm" data-chat-log aria-label="Журнал команды" title="Журнал — кого бот добавил и убрал по группе">${icon('history', 20)}</button>` : ''}
+          ${t.chat?.sync ? `<button type="button" class="icon-btn sm" data-chat-sweep aria-label="Сверить состав с группой" title="Сверить состав с группой прямо сейчас">${icon('sync', 20)}</button>` : ''}
           ${t.chat ? `<button type="button" class="icon-btn sm" data-chat-test aria-label="Проверить группу" title="Проверить группу — бот пришлёт туда сообщение">${icon('test', 20)}</button>` : ''}
-          <button type="button" class="icon-btn sm" data-chat aria-label="${t.chat ? 'Изменить группу' : 'Указать группу'}" title="${t.chat ? 'Изменить группу' : 'Указать группу'}">${icon(t.chat ? 'edit' : 'add', 20)}</button></div>` : '')
+          <button type="button" class="icon-btn sm" data-chat aria-label="${t.chat ? 'Изменить группу' : 'Указать группу'}" title="${t.chat ? 'Изменить группу' : 'Указать группу'}">${icon(t.chat ? 'edit' : 'add', 20)}</button></div>`
+          // остальным — без id группы: только почему состав меняется сам
+          : t.synced ? `<div class="tm-info">${icon('sync', 18)}<span>Состав ведёт группа команды в Telegram: вступившие в неё добавляются сами, вышедшие — убираются</span></div>` : '')
         + (!inTeam(t) && t.kind === 'public' ? '<div class="tm-acts"><button type="button" class="btn-filled sm" data-join>Вступить</button></div>'
           : selfM && !(t.owner && t.owner.id === state.me.id)
             ? `<div class="tm-acts"><button type="button" class="btn-outline sm danger" data-rm="${selfM.id}">${icon('logout', 18)}Выйти из команды</button></div>` : '')
@@ -1728,17 +1808,51 @@
         });
       }
     }
+    // Рабочая группа: уведомления о бронях, доступ только участникам и блокировка ушедших — раньше это было в настройках админки
+    function groupDialog() {
+      const s = wg;
+      const val = d => ({ groupChatId: $('#cdChat', d).value.trim(), groupTopicId: $('#cdTopic', d).value.trim(),
+        groupNotify: $('#cdNotify', d).checked, groupAccess: $('#cdAccess', d).checked, groupSweep: $('#cdSweep', d).checked,
+        sweepEvery: Number($('#cdEvery', d).value) });
+      confirmDialog({
+        title: 'Рабочая группа',
+        html: 'Из её участников собирается «Все». Добавьте бота в группу и отправьте там <code>/chatid</code> (в нужной теме) — он ответит её id.',
+        extra: `<label class="f-label" for="cdChat">id группы</label>
+          <input id="cdChat" class="f-input" maxlength="64" autocomplete="off" placeholder="-1001234567890" value="${esc(s.groupChatId)}">
+          <label class="f-label" for="cdTopic">id темы — необязательно</label>
+          <input id="cdTopic" class="f-input" maxlength="20" autocomplete="off" inputmode="numeric" placeholder="Например, 42" value="${esc(s.groupTopicId)}">
+          ${dlgSwitch('cdNotify', 'Сообщать о встречах', 'Новые, перенесённые и отменённые брони — в группу.', s.groupNotify)}
+          ${dlgSwitch('cdAccess', 'Пускать только участников группы', 'Участник входит без подтверждения, остальным доступ закрыт. Вышел из группы — доступ закрывается, брони остаются.', s.groupAccess)}
+          ${dlgSwitch('cdSweep', 'Блокировать тех, кого нет в группе', `Кого нет в группе — блокируется, его будущие брони отменяются. Ждущих проверки — тоже.
+            Вернётся в группу — доступ откроется сам, а ждавший проверки снова попадёт на неё (при «Пускать только участников группы» — сразу получит доступ).
+            Администраторов не трогает.`, s.groupSweep)}
+          <label class="cd-sw"><span>Как часто сверять<small>И рабочую группу, и составы команд по их группам.</small></span>
+            <select class="menu-select" id="cdEvery" aria-label="Как часто сверять с группой">
+              ${s.sweepSteps.map(m => `<option value="${m}"${s.sweepEvery === m ? ' selected' : ''}>${everyText(m)}</option>`).join('')}
+            </select></label>
+          ${botNote(s)}`,
+        ok: 'Сохранить',
+        invalid: d => { const x = val(d); return Object.keys(x).every(k => x[k] === s[k]); },
+        async onSubmit({ el: d }) {
+          wg = await api('PUT', 'api/admin/settings', val(d));
+          render();
+          snackbar('Сохранено');
+        },
+      });
+    }
     const current = () => (typeof cur === 'number' ? state.teams.find(x => x.id === cur) : null);
     function render() {
       if (typeof cur === 'number' && !current()) cur = null; // команду удалили или её больше не видно
       const t = current();
+      if (logOf && (logOf !== t?.id || !t.chat)) logOf = null; // ушли из команды или журнал стал недоступен
       // перерисовка того же экрана (добавили человека, кто-то изменил команду) — прокрутка остаётся на месте
-      const keep = el.dataset.view === String(cur) ? el.scrollTop : 0;
-      if (el.dataset.view !== String(cur)) sel.clear(); // выбор — только в пределах одной команды
-      el.dataset.view = String(cur);
+      const view = String(cur) + (logOf ? ':log' : '');
+      const keep = el.dataset.view === view ? el.scrollTop : 0;
+      if ((el.dataset.view || '').split(':')[0] !== String(cur)) sel.clear(); // выбор — только в пределах одной команды
+      el.dataset.view = view;
       // кого уже нет в команде (убрали с другого устройства) — из выбора долой
       if (t) for (const id of [...sel]) if (![...t.members, ...(t.excluded || [])].some(m => m.id === id)) sel.delete(id);
-      el.innerHTML = cur === 'new' ? newHTML() : t ? teamHTML(t) : listHTML();
+      el.innerHTML = cur === 'new' ? newHTML() : t && logOf === t.id ? logHTML(t) : t ? teamHTML(t) : listHTML();
       el.scrollTop = keep;
       if (t && $('[data-add]', el)) wireAdd(t);
       syncBulk(t);
@@ -1786,7 +1900,7 @@
     el.addEventListener('click', async e => {
       const q = s => e.target.closest(s), t = current(), btn = q('button');
       if (q('[data-close]')) { closeLayer(L); return; }
-      if (q('[data-back]')) { cur = null; render(); return; }
+      if (q('[data-back]')) { if (logOf) logOf = null; else cur = null; render(); return; }
       if (q('[data-new]')) { cur = 'new'; render(); setTimeout(() => $('#tmName', el)?.focus(), 60); return; }
       const favBtn = q('[data-fav]');
       if (favBtn) {
@@ -1858,6 +1972,38 @@
           invalid: d => !$('#cdTeam', d).value.trim() || $('#cdTeam', d).value.trim() === t.name,
           async onSubmit({ el: d }) { await put({ name: $('#cdTeam', d).value.trim() }); },
         });
+      } else if (q('[data-chat-log]')) {
+        logOf = t.id; log = null;
+        render();
+        loadTeamLog(t);
+      } else if (q('[data-log-more]')) {
+        loadTeamLog(t, btn);
+      } else if (q('[data-chat-sweep]')) {
+        setBusy(btn, true);
+        try {
+          const r = await api('POST', `api/teams/${t.id}/sweep`);
+          state.teams = r.teams;
+          render();
+          const x = r.result;
+          snackbar(x.error || (x.people.removed.length ? `Убраны — нет в группе: ${x.people.removed.join(', ')}` : `Все на месте — проверено ${x.checked}`));
+        } catch (x) { setBusy(btn, false); snackbar(x.message); }
+      } else if (q('[data-wg-test]')) {
+        setBusy(btn, true);
+        api('POST', 'api/admin/group-test').then(() => snackbar('Проверочное сообщение отправлено в группу'), x => snackbar(x.message))
+          .finally(() => setBusy(btn, false));
+      } else if (q('[data-wg-sweep]')) {
+        setBusy(btn, true);
+        try {
+          wg = await api('POST', 'api/admin/group-sweep');
+          const l = wg.sweepLast;
+          render();
+          snackbar(l.error || (l.blocked.length || l.unblocked.length
+            ? `Заблокировано: ${l.blocked.length}, разблокировано: ${l.unblocked.length}` : 'Все на месте'));
+        } catch (x) { setBusy(btn, false); snackbar(x.message); }
+      } else if (q('[data-wg-log]')) {
+        openAdmin('log');
+      } else if (q('[data-wg]')) {
+        groupDialog();
       } else if (q('[data-chat-test]')) {
         btn.disabled = true;
         api('POST', `api/teams/${t.id}/chat`).then(() => snackbar('Бот отправил в группу проверочное сообщение'), x => snackbar(x.message))
@@ -1874,11 +2020,14 @@
             <input id="cdTopic" class="f-input" maxlength="20" autocomplete="off" inputmode="numeric" value="${esc(t.chat?.topic || '')}">
             <label class="cd-sw"><span>Показывать описание встречи</span>
               <input type="checkbox" class="switch" id="cdDesc"${t.chat?.desc ? ' checked' : ''}></label>
+            ${dlgSwitch('cdSync', 'Состав — по группе', `Кого нет в группе, бот уберёт из команды при сверке${t.chat?.every ? ' — ' + everyText(t.chat.every) : ''};
+              вступивших и написавших в группе — добавит. Владельца не трогает, людей без Telegram не проверяет.
+              Чтобы вступившие и вышедшие менялись сразу, сделайте бота администратором группы.`, t.chat?.sync)}
             ${t.chat ? '<button type="button" class="btn-text sm danger cd-off" data-chat-off>Не писать в группу команды</button>' : ''}`,
           ok: 'Сохранить',
           invalid: d => !$('#cdChat', d).value.trim()
             || ($('#cdChat', d).value.trim() === (t.chat?.id || '') && $('#cdTopic', d).value.trim() === (t.chat?.topic || '')
-              && $('#cdDesc', d).checked === !!t.chat?.desc),
+              && $('#cdDesc', d).checked === !!t.chat?.desc && $('#cdSync', d).checked === !!t.chat?.sync),
           init(d) {
             $('[data-chat-off]', d)?.addEventListener('click', async () => {
               try { await chatPut({ chatId: '' }); $('[data-act=cancel]', d).click(); snackbar(`Брони команды «${t.name}» — только в общую группу`); }
@@ -1887,8 +2036,10 @@
           },
           async onSubmit({ el: d }) {
             const chatId = $('#cdChat', d).value.trim(), topicId = $('#cdTopic', d).value.trim();
-            await chatPut({ chatId, topicId, desc: $('#cdDesc', d).checked });
-            snackbar(chatId === (t.chat?.id || '') && topicId === (t.chat?.topic || '') ? 'Сохранено'
+            const sync = $('#cdSync', d).checked;
+            await chatPut({ chatId, topicId, desc: $('#cdDesc', d).checked, sync });
+            snackbar(chatId === (t.chat?.id || '') && topicId === (t.chat?.topic || '')
+              ? (sync && !t.chat?.sync ? 'Сохранено — состав сверим с группой при ближайшей сверке' : 'Сохранено')
               : 'Группа сохранена — бот прислал туда проверочное сообщение');
           },
         });
@@ -1952,6 +2103,39 @@
   let adminView = null;
   const USER_ST = { pending: 'Ждёт проверки', approved: 'Подтверждён', blocked: 'Заблокирован' };
   const fmtWhen = ms => new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+  // --- журнал сверок с группой: у администратора — весь, у владельца команды — её записи ---
+  const CHECK_KIND = { auto: 'По расписанию', manual: 'Вручную', join: 'Вступил в группу', login: 'Зашёл — бот проверил сам', message: 'Написал в группе', leave: 'Вышел из группы' };
+  const CHECK_WHO = { true: ['in', 'check', 'в группе'], false: ['out', 'close', 'нет в группе'], null: ['unk', 'help', 'Telegram не ответил'] };
+  // ownTeam — в журнале самой команды: её название в каждой записи не повторяем
+  function logItem(c, ownTeam = false) {
+    const line = (cls, ic, text) => `<div class="log-s ${cls}">${icon(ic, 16)}<span>${text}</span></div>`;
+    const names = a => esc(a.join(', '));
+    const sweep = c.kind === 'auto' || c.kind === 'manual';
+    // сверка состава команды с её группой: people — кого добавили в команду и убрали из неё
+    const team = !!c.team;
+    const lines = team ? [
+      c.error && line('warn', 'warn', esc(c.error)),
+      c.failed && line('warn', 'help', `Telegram не ответил про ${c.failed}`),
+      c.people?.added?.length && line('ok', 'people', `Добавлены в команду: ${names(c.people.added)}`),
+      c.people?.removed?.length && line('bad', 'close', `Убраны из команды${c.kind === 'leave' ? '' : ' — нет в группе'}: ${names(c.people.removed)}`),
+    ].filter(Boolean) : [
+      c.error && line('warn', 'warn', esc(c.error)),
+      c.blocked.length && line('bad', 'close', `Заблокированы — нет в группе: ${names(c.blocked)}${c.cancelled ? `. Отменено их броней: ${c.cancelled}` : ''}`),
+      c.unblocked.length && line('ok', 'check', `Вернулись в группу, доступ открыт: ${names(c.unblocked)}`),
+      c.skipped.length && line('warn', 'shield', `Администраторы не в группе — не тронуты: ${names(c.skipped)}`),
+      c.failed && line('warn', 'help', `Telegram не ответил про ${c.failed}`),
+      c.people?.added?.length && line('ok', 'people', `В участники группы: ${names(c.people.added)}`),
+      c.people?.removed?.length && line('warn', 'people', `Убраны из участников — нет в группе: ${names(c.people.removed)}`),
+    ].filter(Boolean);
+    if (!lines.length) lines.push(line('ok', 'check', 'Все на месте'));
+    const meta = [team && !ownTeam && `команда «${esc(c.team)}»`, CHECK_KIND[c.kind] || c.kind, c.kind === 'manual' && c.byName && esc(c.byName),
+      sweep && `проверено ${c.checked}${!team && c.people?.checked ? ` + ${c.people.checked} из справочника` : ''}`, c.ms >= 1000 && `${(c.ms / 1000).toFixed(1)} с`].filter(Boolean).join(' · ');
+    const who = sweep && c.results.length ? `<details><summary>Кого проверили (${c.results.length})</summary><div class="log-who">${
+      c.results.map(x => { const [cls, ic, t] = CHECK_WHO[x.ok]; return `<span class="${cls}" title="${t}${x.person ? ' · не заходил, только в справочнике' : ''}">${icon(ic, 14)}${esc(x.name)}${x.person ? '<small>справочник</small>' : ''}</span>`; }).join('')
+    }</div></details>` : '';
+    return `<li><div class="log-h"><b>${fmtWhen(c.at)}</b><span>${meta}</span></div>${lines.join('')}${who}</li>`;
+  }
 
   function openAdmin(tab = 'users') {
     if (adminView) return;
@@ -2252,76 +2436,14 @@
           </details>
         </section>
         <section class="adm-sec">
-          <h3>${icon('people', 20)}Уведомления в группу<span class="spacer"></span><span class="adm-h-tools" data-group-tools>${groupTools(s)}</span></h3>
-          <label class="menu-item adm-switch"><span>Сообщать в группу о новых, перенесённых и отменённых встречах</span>
-            <span class="spacer"></span><input type="checkbox" class="switch" data-f="notify"${s.groupNotify ? ' checked' : ''}></label>
-          <label class="f-label" for="admChat">id группы</label>
-          <input id="admChat" class="f-input" data-f="chat" placeholder="-1001234567890" autocomplete="off" value="${esc(s.groupChatId)}">
-          <label class="f-label" for="admTopic">id темы — необязательно</label>
-          <input id="admTopic" class="f-input" data-f="topic" placeholder="Например, 42" inputmode="numeric" autocomplete="off" value="${esc(s.groupTopicId)}">
-          <p class="f-hint">Добавьте бота в группу и отправьте там <code>/chatid</code> — в нужной теме, если темы включены.
-            Бот ответит id группы и темы.</p>
-          <label class="menu-item adm-switch"><span>Пускать в Переговорку только участников группы
-            <small>Участник входит без подтверждения, остальным доступ закрыт. Вышел из группы — доступ закрывается, брони остаются.</small></span>
-            <span class="spacer"></span><input type="checkbox" class="switch" data-f="access"${s.groupAccess ? ' checked' : ''}></label>
-          <label class="menu-item adm-switch"><span>Блокировать тех, кого нет в группе
-            <small>Кого нет в группе — блокируется, его будущие брони отменяются. Ждущих проверки — тоже.
-              Вернётся в группу — доступ откроется сам, а ждавший проверки снова попадёт на неё
-              (при «Пускать только участников группы» — сразу получит доступ). Администраторов не трогает.</small></span>
-            <span class="spacer"></span><input type="checkbox" class="switch" data-f="sweep"${s.groupSweep ? ' checked' : ''}></label>
-          <label class="menu-item adm-switch"><span>Как часто сверять</span><span class="spacer"></span>
-            <select class="menu-select" data-f="every" aria-label="Как часто сверять с группой">
-              ${s.sweepSteps.map(m => `<option value="${m}"${s.sweepEvery === m ? ' selected' : ''}>${everyText(m)}</option>`).join('')}
-            </select></label>
-          <div data-group-notes>${botNote(s)}${sweepNote(s)}</div>
-        </section>
-        <section class="adm-sec">
           <h3>${icon('event', 20)}Бронь сообщением</h3>
-          <p class="f-hint">Боту в личку или в группе выше можно написать:</p>
+          <p class="f-hint">Боту в личку или в рабочей группе можно написать:</p>
           <pre>Бронь\n05.11.2025\n17:00-18:30\nТема — необязательно</pre>
           <p class="f-hint">Подойдут и «завтра», «с 9 до 10:30», порядок строк не важен. Под ответом бота есть кнопка «Отменить бронь».</p>
           <label class="menu-item adm-switch"><span>Спрашивать подтверждение
             <small>Выключено — бот бронирует сразу. Включено — сначала показывает, как понял, и ждёт кнопку «Забронировать».</small></span>
             <span class="spacer"></span><input type="checkbox" class="switch" data-f="confirm"${s.textConfirm ? ' checked' : ''}></label>
         </section>`;
-    }
-    // журнал и сверка — когда сверка включена; проверка — всегда
-    function groupTools(s) {
-      return (s.groupSweep ? `<button type="button" class="icon-btn sm" data-act="log" aria-label="Журнал сверок" title="Журнал — все сверки с группой">${icon('history', 20)}</button>
-        <button type="button" class="icon-btn sm" data-act="sweep" aria-label="Сверить с группой" title="Сверить пользователей с группой прямо сейчас">${icon('sync', 20)}</button>` : '')
-        + `<button type="button" class="icon-btn sm" data-act="test" aria-label="Проверить группу" title="Проверить — бот пришлёт в группу проверочное сообщение">${icon('test', 20)}</button>`;
-    }
-    // Что бот может в группе: без прав администратора он не видит обычные сообщения и уход участников
-    function botNote(s) {
-      if (!s.groupChatId || !s.bot) return '';
-      if (s.botInGroup === 'administrator' || s.botInGroup === 'creator') {
-        return `<div class="adm-note">${icon('check', 18)}<span>Бот — администратор группы: видит сообщения «Бронь» и сразу узнаёт, кто вышел из группы.</span></div>`;
-      }
-      if (s.botInGroup === 'member' || s.botInGroup === 'restricted') {
-        return `<div class="adm-note warn">${icon('warn', 18)}<span>Бот в группе, но не администратор. Сделайте его администратором —
-          можно выключить все права: тогда он увидит сообщения «Бронь», а вышедшие из группы потеряют доступ сразу, а не в течение 10 минут.</span></div>`;
-      }
-      return `<div class="adm-note warn">${icon('warn', 18)}<span>Бот не видит эту группу — добавьте его туда.</span></div>`;
-    }
-    function everyText(m) {
-      if (m === 1440) return 'раз в сутки';
-      if (m === 60) return 'каждый час';
-      return m < 60 ? `каждые ${m} минут` : `каждые ${m / 60} ${m / 60 < 5 ? 'часа' : 'часов'}`;
-    }
-    // Итог последней сверки с группой
-    function sweepNote(s) {
-      if (!s.groupSweep) return '';
-      const l = s.sweepLast;
-      if (!l) return '<p class="f-hint">Первая сверка — в течение минуты после включения.</p>';
-      const facts = [`проверено ${l.checked}`,
-        l.blocked.length && `заблокированы: ${esc(l.blocked.join(', '))}`,
-        l.unblocked.length && `вернулись: ${esc(l.unblocked.join(', '))}`,
-        l.skipped.length && `админы не в группе (не тронуты): ${esc(l.skipped.join(', '))}`,
-        l.failed && `Telegram не ответил про ${l.failed}`,
-        l.people?.added?.length && `в участники: ${esc(l.people.added.join(', '))}`,
-        l.people?.removed?.length && `убраны из участников: ${esc(l.people.removed.join(', '))}`].filter(Boolean).join(' · ');
-      return `<div class="adm-note${l.error ? ' warn' : ''}">${icon(l.error ? 'warn' : 'check', 18)}<span>Сверка с группой ${fmtWhen(l.at)}: ${facts}.
-        ${l.error ? `<br>${esc(l.error)}` : ''}</span></div>`;
     }
     const field = k => $(`[data-f="${k}"]`, body);
     function err(k, msg) { const e = $(`[data-err="${k}"]`, body); e.textContent = msg || ''; e.hidden = !msg; }
@@ -2331,24 +2453,12 @@
       if (inp) inp.setAttribute('aria-invalid', 'true');
       snackbar(e.message, inp && 'Исправить', () => { inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); inp.focus({ preventScroll: true }); }, true);
     }
-    async function saveGroup() {
-      return api('PUT', 'api/admin/settings', {
-        groupChatId: field('chat').value.trim(), groupTopicId: field('topic').value.trim(), groupNotify: field('notify').checked,
-        groupAccess: field('access').checked, textConfirm: field('confirm').checked, groupSweep: field('sweep').checked,
-        sweepEvery: Number(field('every').value),
-      });
-    }
+    // здесь осталась только бронь сообщением: рабочую группу настраивают в «Все»
+    const saveConfirm = () => api('PUT', 'api/admin/settings', { textConfirm: field('confirm').checked });
     async function settingsAction(act, btn) {
       setBusy(btn, true);
       try {
-        if (act === 'sweep') {
-          const l = (await api('POST', 'api/admin/group-sweep')).sweepLast;
-          snackbar(l.error || (l.blocked.length || l.unblocked.length
-            ? `Заблокировано: ${l.blocked.length}, разблокировано: ${l.unblocked.length}` : 'Все на месте'));
-          showSettings();
-        }
-        else if (act === 'test') { await saving; await api('POST', 'api/admin/group-test'); snackbar('Проверочное сообщение отправлено в группу'); }
-        else if (act === 'token') {
+        if (act === 'token') {
           err('token');
           const token = field('token').value.trim();
           if (!token) { err('token', 'Вставьте токен'); return; }
@@ -2368,12 +2478,11 @@
     }
 
     // --- журнал сверок с группой ---
-    const CHECK_KIND = { auto: 'По расписанию', manual: 'Вручную', join: 'Вступил в группу', login: 'Зашёл — бот проверил сам', message: 'Написал в группе' };
-    const CHECK_WHO = { true: ['in', 'check', 'в группе'], false: ['out', 'close', 'нет в группе'], null: ['unk', 'help', 'Telegram не ответил'] };
     async function showLog() {
       body.innerHTML = `<div class="adm-tools">
-          <p class="f-hint">Сверки с группой — по расписанию из настроек и по кнопке «Сверить», а ещё случаи, когда человек вернулся в группу
-            и доступ открылся сразу. Сверка заодно добавляет и убирает участников группы в справочнике. История хранится целиком.</p>
+          <p class="f-hint">Сверки с рабочей группой — по расписанию и по кнопке «Сверить», а ещё случаи, когда человек вернулся в группу
+            и доступ открылся сразу. Сверка заодно добавляет и убирает участников группы в справочнике.
+            Здесь же — сверки команд, чей состав ведёт их группа, и кто вступил в такую группу или вышел из неё. История хранится целиком.</p>
           <div class="adm-filters" role="group" aria-label="Фильтр">
             <button type="button" class="f-chip" data-lf="all">Все</button>
             <button type="button" class="f-chip" data-lf="changes">С изменениями и ошибками</button>
@@ -2402,43 +2511,19 @@
       if (v.tab !== 'log' || changes !== v.logChanges) return;
       v.log.push(...r.checks);
       const list = $('.adm-log', body);
-      list.innerHTML = v.log.length ? v.log.map(logItem).join('')
+      list.innerHTML = v.log.length ? v.log.map(c => logItem(c)).join('')
         : `<li class="adm-empty">${changes ? 'Изменений и ошибок не было' : 'Сверок ещё не было'}</li>`;
       $('.adm-more', body).hidden = !r.more;
     }
-    function logItem(c) {
-      const line = (cls, ic, text) => `<div class="log-s ${cls}">${icon(ic, 16)}<span>${text}</span></div>`;
-      const names = a => esc(a.join(', '));
-      const sweep = c.kind === 'auto' || c.kind === 'manual';
-      const lines = [
-        c.error && line('warn', 'warn', esc(c.error)),
-        c.blocked.length && line('bad', 'close', `Заблокированы — нет в группе: ${names(c.blocked)}${c.cancelled ? `. Отменено их броней: ${c.cancelled}` : ''}`),
-        c.unblocked.length && line('ok', 'check', `Вернулись в группу, доступ открыт: ${names(c.unblocked)}`),
-        c.skipped.length && line('warn', 'shield', `Администраторы не в группе — не тронуты: ${names(c.skipped)}`),
-        c.failed && line('warn', 'help', `Telegram не ответил про ${c.failed}`),
-        c.people?.added?.length && line('ok', 'people', `В участники группы: ${names(c.people.added)}`),
-        c.people?.removed?.length && line('warn', 'people', `Убраны из участников — нет в группе: ${names(c.people.removed)}`),
-      ].filter(Boolean);
-      if (!lines.length) lines.push(line('ok', 'check', 'Все на месте'));
-      const meta = [CHECK_KIND[c.kind] || c.kind, c.kind === 'manual' && c.byName && esc(c.byName),
-        sweep && `проверено ${c.checked}${c.people?.checked ? ` + ${c.people.checked} из справочника` : ''}`, c.ms >= 1000 && `${(c.ms / 1000).toFixed(1)} с`].filter(Boolean).join(' · ');
-      const who = sweep && c.results.length ? `<details><summary>Кого проверили (${c.results.length})</summary><div class="log-who">${
-        c.results.map(x => { const [cls, ic, t] = CHECK_WHO[x.ok]; return `<span class="${cls}" title="${t}${x.person ? ' · не заходил, только в справочнике' : ''}">${icon(ic, 14)}${esc(x.name)}${x.person ? '<small>справочник</small>' : ''}</span>`; }).join('')
-      }</div></details>` : '';
-      return `<li><div class="log-h"><b>${fmtWhen(c.at)}</b><span>${meta}</span></div>${lines.join('')}${who}</li>`;
-    }
 
-    // Настройки сохраняются сами: переключатели и список — сразу, поля id — когда из них ушли.
-    // Сохранения идут по очереди; не сохранилось — переключатель возвращается, ошибка — красной всплывашкой.
+    // Настройка сохраняется сама, как только переключили. Сохранения идут по очереди;
+    // не сохранилось — переключатель возвращается, ошибка — красной всплывашкой.
     let saving = Promise.resolve();
     function autoSave(inp) {
       saving = saving.then(async () => {
         try {
-          const s = await saveGroup();
+          await saveConfirm();
           if (v.tab !== 'settings') return;
-          body.querySelectorAll('[data-f][aria-invalid]').forEach(i => i.removeAttribute('aria-invalid'));
-          $('[data-group-tools]', body).innerHTML = groupTools(s);
-          $('[data-group-notes]', body).innerHTML = botNote(s) + sweepNote(s);
           snackbar('Сохранено');
         } catch (e) {
           if (inp.type === 'checkbox') inp.checked = !inp.checked;

@@ -474,6 +474,9 @@ body:has(.snackbar.show) .fab { transform: translateY(-60px); }
 .tm-info .sm { flex: none; height: 32px; padding: 0 12px; font-size: 13px; }
 .teams .tm-del { color: var(--err); }
 .tm-info .ic { flex: none; margin-top: 2px; }
+.tm-info small { display: block; font-size: 12px; }
+/* под строкой рабочей группы в «Все» — что бот может в группе и итог сверки */
+.teams .adm-note { margin: 0 8px 8px; }
 .tm-acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 4px; }
 .tm-acts .sm { height: 32px; padding: 0 12px; font-size: 13px; }
 .tm-add { margin: 0 8px 8px; }
@@ -1227,6 +1230,8 @@ label.menu-item { cursor: pointer; }
 .cd-sw { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; cursor: pointer; }
 .cd-sw > span { flex: 1; }
 .cd-sw > .switch { flex: none; }
+.cd-sw small { display: block; margin-top: 2px; font-size: 12px; color: var(--text2); line-height: 1.4; }
+.cd-sw > .menu-select { flex: none; }
 .watch-note > .bell-btn { flex: none; margin: -6px -6px -6px 0; }
 .watch-note > .bell-btn .ic { color: inherit; }
 .f-watch { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 700; }
@@ -1561,3 +1566,5 @@ body.ev-resizing, body.ev-resizing * { cursor: ns-resize !important; }
 @media (max-width: 767px) {
   .adm-u.adm-room { flex-wrap: wrap; }
 }
+.teams .tm-log { margin: 0 8px; }
+.teams .tm-log-hint { margin: 0 12px 4px; }

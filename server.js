@@ -225,21 +225,27 @@ const blockedBody = u => ({ error: u.byGroup ? leftText(u) : BLOCKED.error, bloc
 const gateOn = () => settings.group_access === '1' && !!settings.group_chat_id && !!bot;
 const members = new Map(); // id -> { ok, exp }
 const isMemberStatus = m => ['creator', 'administrator', 'member'].includes(m.status) || (m.status === 'restricted' && m.is_member);
-const isGroupChat = chat => !!settings.group_chat_id && (String(chat.id) === settings.group_chat_id
-  || (!!chat.username && '@' + chat.username.toLowerCase() === settings.group_chat_id.toLowerCase()));
+// чат из Telegram — тот, что указан в настройках: по числовому id или по @имени публичной группы
+const sameChat = (chat, id) => !!id && (String(chat.id) === id || (!!chat.username && '@' + chat.username.toLowerCase() === id.toLowerCase()));
+const isGroupChat = chat => sameChat(chat, settings.group_chat_id);
 
-// Спрашивает Telegram, состоит ли человек в группе: true / false / null — Telegram не ответил
-async function groupMember(userId) {
+// Спрашивает Telegram, состоит ли человек в группе chatId: true / false / null — Telegram не ответил
+async function chatMember(chatId, userId) {
   try {
-    const ok = isMemberStatus(await bot.request('getChatMember', { chat_id: settings.group_chat_id, user_id: userId }));
-    members.set(userId, { ok, exp: Date.now() + (ok ? 10 : 1) * 60000 });
-    return ok;
+    return isMemberStatus(await bot.request('getChatMember', { chat_id: chatId, user_id: userId }));
   } catch (e) {
     // 400 — человека в группе нет (или он там никогда не был); остальное — сеть
-    if (e.code === 400) { members.set(userId, { ok: false, exp: Date.now() + 60000 }); return false; }
+    if (e.code === 400) return false;
     console.error('Telegram: проверка участника группы —', e.message);
     return null;
   }
+}
+
+// То же для рабочей группы — с памятью: участника помним 10 минут, отказ — минуту
+async function groupMember(userId) {
+  const ok = await chatMember(settings.group_chat_id, userId);
+  if (ok !== null) members.set(userId, { ok, exp: Date.now() + (ok ? 10 : 1) * 60000 });
+  return ok;
 }
 
 async function inGroup(userId, fallback) {
@@ -290,6 +296,7 @@ async function touchUser(from) {
 let bot = null;
 // блокировка из бота: администратор нажал «Заблокировать» и должен прислать @username
 const groupSeen = new Map(); // id писавшего в группе -> до какого времени его не перепроверять
+const teamSeen = new Map(); // 'чат:id' писавшего в группе команды -> до какого времени его не перепроверять
 const pendingBlock = new Map(); // id администратора -> { userId, exp }
 
 const botHandlers = {
@@ -321,6 +328,10 @@ const botHandlers = {
   },
   // в чате с участниками приходят и вступление, и выход: доступ меняется сразу, без ожидания проверки
   async onMember(cm) {
+    if (!cm.new_chat_member.user.is_bot) {
+      await teamChatEvent(cm.chat, cm.new_chat_member.user, isMemberStatus(cm.new_chat_member) ? 'join' : 'leave')
+        .catch(e => console.error('Состав команды по группе:', e.message));
+    }
     if (!isGroupChat(cm.chat)) return;
     const id = cm.new_chat_member.user.id, ok = isMemberStatus(cm.new_chat_member);
     members.set(id, { ok, exp: Date.now() + 10 * 60000 });
@@ -341,7 +352,14 @@ const botHandlers = {
   // Заблокированного проверкой разблокируем сразу. Одного человека — не чаще раза в сутки, а не на каждое сообщение.
   async onGroupMessage(msg) {
     const u = msg.from;
-    if (!u || u.is_bot || !isGroupChat(msg.chat) || (groupSeen.get(u.id) || 0) > Date.now()) return;
+    if (!u || u.is_bot) return;
+    // группа команды, чей состав ведёт группа: написавшего — в команду, тоже не чаще раза в сутки
+    const key = msg.chat.id + ':' + u.id;
+    if ((teamSeen.get(key) || 0) <= Date.now()) {
+      teamSeen.set(key, Date.now() + 24 * 3600000);
+      await teamChatEvent(msg.chat, u, 'message').catch(e => console.error('Состав команды по группе:', e.message));
+    }
+    if (!isGroupChat(msg.chat) || (groupSeen.get(u.id) || 0) > Date.now()) return;
     groupSeen.set(u.id, Date.now() + 24 * 3600000);
     if (await groupMember(u.id) !== true) { groupSeen.delete(u.id); return; }
     if (await db.markGroupMember(u, true)) broadcast({ type: 'directory' });
@@ -1084,6 +1102,93 @@ async function reopenAccess(userId, kind, name) {
 
 setInterval(() => sweepGroup().catch(e => console.error('Проверка группы:', e.message)), 60000).unref();
 
+// ============ Состав команды по её группе ============
+// Владелец или администратор включает у команды «Состав — по группе». Тогда с той же периодичностью, что и сверка
+// рабочей группы, всех участников команды, чей Telegram id известен, сверяем с группой команды: кого там нет — убираем
+// из команды (владельца — никогда). Вступившего в группу и написавшего в ней бот добавляет в команду сам, вышедшего — убирает.
+// Вступление и выход Telegram присылает, только если бот — администратор группы; без этого работают сверка и сообщения.
+// Каждая сверка и каждое изменение пишутся в общий журнал сверок с названием команды; владельцу бот присылает итог.
+const BOT_SEES = ['creator', 'administrator', 'member', 'restricted'];
+const teamBusy = new Map(); // id команды -> идущая сверка
+const teamErrors = new Map(); // id команды -> последняя ошибка: одну и ту же владельцу не повторяем
+
+function sweepTeam(t, manual = false, by = null) {
+  if (!teamBusy.has(t.id)) teamBusy.set(t.id, runTeamSweep(t, manual, by).finally(() => teamBusy.delete(t.id)));
+  return teamBusy.get(t.id);
+}
+
+async function runTeamSweep(t, manual, by) {
+  const res = { at: Date.now(), checked: 0, failed: 0, error: '', team: t.name, teamId: t.id, people: { checked: 0, added: [], removed: [] } };
+  const results = [];
+  if (!BOT_SEES.includes(await botGroupStatus(t.chatId))) {
+    res.error = 'Бот не видит группу команды — никого не проверил';
+  } else {
+    const gone = [];
+    for (const m of t.members) {
+      if (!m.tg || m.tg === t.ownerId) continue;
+      const ok = await chatMember(t.chatId, m.tg);
+      results.push({ id: m.tg, name: m.name, ok });
+      await new Promise(r => setTimeout(r, 50)); // не упираемся в лимиты Telegram
+      if (ok === null) { res.failed++; continue; }
+      res.checked++;
+      if (!ok) gone.push(m);
+    }
+    // большинства нет в группе — скорее ошибка в id группы, чем массовый уход
+    if (gone.length >= 3 && gone.length * 2 > res.checked) {
+      res.error = `Не нашёл в группе ${gone.length} из ${res.checked} — похоже на ошибку в id группы. Никого не убрал.`;
+    } else if (gone.length) {
+      await db.removeTeamMember(t.id, gone.map(m => m.id));
+      res.people.removed = gone.map(m => m.name);
+      broadcast({ type: 'teams' });
+    }
+  }
+  res.people.checked = res.checked;
+  await db.addGroupCheck({ ...res, kind: manual ? 'manual' : 'auto', by, results, ms: Date.now() - res.at })
+    .catch(e => console.error('Журнал проверки группы:', e.message));
+  // владельцу — если кого-то убрали или появилась новая ошибка; сверку, которую он запустил сам, он видит в приложении
+  const newError = res.error && res.error !== teamErrors.get(t.id);
+  teamErrors.set(t.id, res.error);
+  if (t.ownerId && by !== t.ownerId && (res.people.removed.length || newError)) {
+    bot.notify(t.ownerId, [`👥 <b>Состав команды «${esc(t.name)}» по её группе</b>`,
+      res.people.removed.length && `Убраны из команды — нет в группе: ${esc(res.people.removed.join(', '))}`,
+      res.error && `⚠️ ${esc(res.error)}`].filter(Boolean).join('\n\n'));
+  }
+  return res;
+}
+
+// Плановая сверка всех команд с составом по группе; когда была последняя — в настройках, перезапуск расписание не сбивает
+let teamsSweeping = null;
+function sweepTeams() {
+  if (teamsSweeping || !bot || Date.now() - (Number(settings.team_sweep_at) || 0) < sweepEvery() * 60000) return teamsSweeping;
+  teamsSweeping = (async () => {
+    const at = Date.now();
+    for (const t of await db.syncTeams()) await sweepTeam(t).catch(e => console.error(`Сверка команды «${t.name}»:`, e.message));
+    await db.setSettings({ team_sweep_at: String(at) }, null);
+    settings.team_sweep_at = String(at);
+  })().finally(() => { teamsSweeping = null; });
+  return teamsSweeping;
+}
+setInterval(() => sweepTeams()?.catch(e => console.error('Сверка команд:', e.message)), 60000).unref();
+
+// Человек вступил в группу команды, вышел из неё или написал в ней (kind: join | leave | message)
+async function teamChatEvent(chat, u, kind) {
+  if (!bot) return;
+  const teams = (await db.syncTeams()).filter(t => sameChat(chat, t.chatId));
+  if (!teams.length) return;
+  // писать могут и не участники (обсуждение канала) — членство спрашиваем у Telegram
+  if (kind === 'message' && await chatMember(chat.id, u.id) !== true) return;
+  let changed = false;
+  for (const t of teams) {
+    const name = kind === 'leave' ? await db.removeTeamMemberTg(t.id, u.id) : await db.addTeamMemberTg(t.id, u);
+    if (!name) continue;
+    changed = true;
+    db.addGroupCheck({ kind, team: t.name, teamId: t.id, checked: 1, results: [{ id: u.id, name, ok: kind !== 'leave' }],
+      people: { checked: 1, added: kind === 'leave' ? [] : [name], removed: kind === 'leave' ? [name] : [] } })
+      .catch(e => console.error('Журнал проверки группы:', e.message));
+  }
+  if (changed) { broadcast({ type: 'teams' }); broadcast({ type: 'directory' }); }
+}
+
 // Закрывает человеку открытые вкладки: они покажут экран «доступ закрыт» с этим текстом
 function kick(userId, error) {
   for (const [k, v] of initCache) if (v.id === userId) initCache.delete(k);
@@ -1311,17 +1416,23 @@ async function handleAdmin(req, res, url, user) {
   if (url.pathname === '/api/admin/settings' && req.method === 'GET') return send(res, 200, await adminSettings());
 
   if (url.pathname === '/api/admin/settings' && req.method === 'PUT') {
-    const b = (await readBody(req)) || {};
-    const chatId = str(b.groupChatId, 64), topicId = str(b.groupTopicId, 20);
+    // меняются только присланные поля: рабочую группу настраивают в команде «Все», бронь сообщением — в настройках
+    const body = (await readBody(req)) || {};
+    const cur = { groupChatId: settings.group_chat_id || '', groupTopicId: settings.group_topic_id || '', groupNotify: settings.group_notify === '1',
+      groupAccess: settings.group_access === '1', textConfirm: settings.text_confirm === '1', groupSweep: settings.group_sweep === '1' };
+    const b = { ...cur, ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)) };
+    // сохраняют только бронь сообщением — группу не перепроверяем
+    const groupPart = ['groupChatId', 'groupTopicId', 'groupNotify', 'groupAccess', 'groupSweep', 'sweepEvery'].some(k => body[k] !== undefined);
+    const chatId = str(b.groupChatId, 64), topicId = chatId ? str(b.groupTopicId, 20) : '';
     if (chatId && !/^(-?\d{5,20}|@\w{4,64})$/.test(chatId)) {
       return send(res, 400, { error: 'id группы — число вида -1001234567890 (или @имя публичной группы)', field: 'chat' });
     }
     if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число', field: 'topic' });
     const every = b.sweepEvery === undefined ? sweepEvery() : Number(b.sweepEvery);
     if (!SWEEP_STEPS.includes(every)) return send(res, 400, { error: 'Периодичность сверки — одно из значений списка', field: 'every' });
-    if ((b.groupNotify || b.groupAccess || b.groupSweep) && !chatId) return send(res, 400, { error: 'Укажите id группы', field: 'chat' });
+    if (groupPart && (b.groupNotify || b.groupAccess || b.groupSweep) && !chatId) return send(res, 400, { error: 'Укажите id группы', field: 'chat' });
     // доступ и проверку по группе включаем, только если бот видит группу, а сам администратор в ней есть — иначе он себя запрёт
-    if ((b.groupAccess || b.groupSweep) && bot) {
+    if (groupPart && (b.groupAccess || b.groupSweep) && bot) {
       const st = await botGroupStatus(chatId);
       if (st === 'left' || st === 'kicked') return send(res, 400, { error: 'Бот не видит эту группу — добавьте его туда', field: 'chat' });
       if (b.groupAccess && !user.root) {
@@ -1476,9 +1587,10 @@ async function handleApi(req, res, url) {
   // видимые команды; favorite — в избранном у этого пользователя
   const myTeams = async () => {
     const favs = user ? await db.listFavoriteTeams(user.id) : [];
-    // группу команды видят только те, кто может её менять
+    // группу команды видят только те, кто может её менять; synced — всем: состав ведёт группа, люди меняются сами
     return (await db.listTeams()).filter(t => teamVisible(user?.id, t))
-      .map(t => ({ ...t, favorite: favs.includes(t.id), chat: teamManager(user?.id, t) ? t.chat : undefined }));
+      .map(t => ({ ...t, favorite: favs.includes(t.id), synced: !!t.chat?.sync,
+        chat: !teamManager(user?.id, t) ? undefined : t.chat && { ...t.chat, every: sweepEvery() } }));
   };
   if (url.pathname === '/api/teams' && req.method === 'GET') {
     return send(res, 200, { teams: await myTeams() });
@@ -1500,7 +1612,7 @@ async function handleApi(req, res, url) {
       broadcast({ type: 'teams' });
       return send(res, 201, { team: r.team, teams: await myTeams() });
     }
-    const tm = url.pathname.match(/^\/api\/teams\/(\d{1,10})(?:\/(members|join|favorite|chat)(?:\/(\d{1,10}))?)?$/);
+    const tm = url.pathname.match(/^\/api\/teams\/(\d{1,10})(?:\/(members|join|favorite|chat|sweep|checks)(?:\/(\d{1,10}))?)?$/);
     if (!tm) return send(res, 404, { error: 'Не найдено' });
     const team = await db.getTeam(Number(tm[1]));
     if (!team || !teamVisible(user.id, team)) return send(res, 404, { error: 'Команда не найдена' });
@@ -1528,6 +1640,19 @@ async function handleApi(req, res, url) {
         `✅ Переговорка: проверка связи. Сюда приходят новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nПроверил: ${esc(user.name)}`);
       return err ? send(res, 400, { error: err }) : send(res, 200, { ok: true });
     }
+    // журнал команды: кого бот добавил и убрал по её группе — владельцу и администратору
+    if (sub === 'checks' && !personId && req.method === 'GET') {
+      if (!teamManager(user.id, team)) return send(res, 403, { error: 'Журнал команды видят владелец и администратор' });
+      return send(res, 200, await db.listGroupChecks({ before: Number(url.searchParams.get('before')) || 0, teamId: team.id }));
+    }
+    if (sub === 'sweep' && !personId && req.method === 'POST') {
+      if (!teamManager(user.id, team)) return send(res, 403, { error: 'Сверить состав с группой могут владелец и администратор' });
+      const t = (await db.syncTeams()).find(x => x.id === team.id);
+      if (!t) return send(res, 400, { error: 'У команды не включён состав по группе' });
+      if (!bot) return send(res, 400, { error: 'Бот не подключён' });
+      const r = await sweepTeam(t, true, user.id);
+      return send(res, 200, { result: r, teams: await myTeams() });
+    }
     if (sub === 'chat' && !personId && req.method === 'PUT') {
       if (!teamManager(user.id, team)) return send(res, 403, { error: 'Группу для уведомлений указывают владелец и администратор' });
       const b = (await readBody(req)) || {};
@@ -1541,7 +1666,11 @@ async function handleApi(req, res, url) {
           `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nНастроил: ${esc(user.name)}`);
         if (err) return send(res, 400, { error: err });
       }
-      await db.setTeamChat(team.id, chatId, topicId, typeof b.desc === 'boolean' ? b.desc : !!team.chat?.desc);
+      const sync = typeof b.sync === 'boolean' ? b.sync : !!team.chat?.sync;
+      if (chatId && sync && !BOT_SEES.includes(await botGroupStatus(chatId))) {
+        return send(res, 400, { error: 'Бот не видит эту группу — состав по ней не сверить. Добавьте бота в группу' });
+      }
+      await db.setTeamChat(team.id, chatId, topicId, typeof b.desc === 'boolean' ? b.desc : !!team.chat?.desc, sync);
       broadcast({ type: 'teams' });
       return teamsReply(200);
     }
