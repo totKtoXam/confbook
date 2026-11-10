@@ -976,6 +976,65 @@ label.menu-item { cursor: pointer; }
   background: var(--field); padding: 10px 12px; font-size: 14px; line-height: 20px;
 }
 .f-desc:focus { border-color: var(--primary); }
+
+/* описание с оформлением: панель как в Telegram и поле contenteditable */
+.rt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: -2px 0 0 -6px; color: var(--text2); }
+.rt-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+.rt-area { position: relative; min-height: 96px; max-height: 50vh; overflow-y: auto; cursor: text; white-space: normal; overflow-wrap: anywhere; }
+.rt-area.rt-empty::before { content: attr(data-placeholder); color: var(--text3); pointer-events: none; position: absolute; }
+.rt-area > :first-child { margin-top: 0; }
+.rt-area > :last-child { margin-bottom: 0; }
+.menu-ic .menu-item { justify-content: flex-start; gap: 12px; }
+.menu-ic .menu-item > .ic { flex: none; color: var(--text2); }
+.menu-ic .menu-item > span:first-of-type { margin-right: auto; }
+.menu-ic .menu-item small { margin-left: 16px; }
+@media (hover: none) { .menu-ic .menu-item small { display: none; } } /* сочетания клавиш на телефоне не нужны */
+.menu-item.on { background: var(--sel); font-weight: 700; }
+.menu-item.on > .ic { color: var(--primary); }
+
+/* оформленный текст — и в редакторе, и в карточке встречи */
+.rt-view { white-space: normal; line-height: 20px; }
+.rt-view p { margin: 0 0 6px; }
+.rt-view h1, .rt-view h2, .rt-view h3 { margin: 10px 0 6px; font-weight: 800; letter-spacing: -.01em; }
+.rt-view h1 { font-size: 20px; line-height: 26px; }
+.rt-view h2 { font-size: 17px; line-height: 24px; }
+.rt-view h3 { font-size: 15px; line-height: 22px; }
+.rt-view blockquote { margin: 6px 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--primary); color: var(--text2); }
+.rt-view pre {
+  margin: 6px 0; padding: 8px 10px; border-radius: 8px; overflow-x: auto; white-space: pre;
+  background: var(--hover); font: 13px/18px ui-monospace, Consolas, monospace;
+}
+.rt-view code { font: 13px ui-monospace, Consolas, monospace; padding: 1px 4px; border-radius: 4px; background: var(--hover); }
+.rt-view pre code { padding: 0; background: none; }
+.rt-view mark { background: color-mix(in srgb, #facc15 42%, transparent); color: inherit; border-radius: 2px; }
+.rt-view hr { margin: 10px 0; border: 0; border-top: 1px solid var(--line); }
+.rt-view ul, .rt-view ol { margin: 4px 0 6px; padding-left: 22px; }
+.rt-view li { margin: 2px 0; }
+.rt-view li > ul, .rt-view li > ol { margin: 2px 0; }
+.rt-view a { overflow-wrap: anywhere; }
+.rt-view tg-spoiler {
+  border-radius: 4px; background: var(--text3); color: transparent; cursor: pointer;
+  transition: background-color .2s, color .2s;
+}
+.rt-view tg-spoiler * { color: transparent; }
+.rt-view tg-spoiler.shown, .rt-view tg-spoiler.shown * { background: none; color: inherit; cursor: auto; }
+/* в редакторе скрытое видно, только подчёркнуто точками */
+.rt-area tg-spoiler, .rt-area tg-spoiler * { background: color-mix(in srgb, var(--text3) 18%, transparent); color: inherit; cursor: text; }
+.rt-area tg-spoiler { text-decoration: underline dotted var(--text3); }
+/* чеклист: в карточке — <input disabled>, в редакторе — ul[data-check] > li[data-checked] с галочкой в отступе */
+.rt-view li:has(> input[type="checkbox"]), .rt-area ul[data-check] > li { list-style: none; }
+.rt-view li > input[type="checkbox"] { appearance: none; position: absolute; left: 2px; top: 2px; margin: 0; }
+.rt-view li > input[type="checkbox"], .rt-area ul[data-check] > li::before {
+  width: 16px; height: 16px; box-sizing: border-box; border: 2px solid var(--outline); border-radius: 4px;
+}
+.rt-view li > input[type="checkbox"]:checked, .rt-area ul[data-check] > li[data-checked="1"]::before {
+  border-color: var(--primary);
+  background: var(--primary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z' fill='%23fff'/%3E%3C/svg%3E") center / 14px no-repeat;
+}
+.rt-view li:has(> input[type="checkbox"]), .rt-area ul[data-check] > li { position: relative; margin-left: -22px; padding-left: 28px; }
+.rt-area ul[data-check] > li::before { content: ""; position: absolute; left: 2px; top: 2px; cursor: pointer; }
+.rt-view li:has(> input:checked), .rt-area ul[data-check] > li[data-checked="1"] { color: var(--text3); }
 .colors { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 3px; }
 .color {
   width: 26px; height: 26px; border-radius: 8px;

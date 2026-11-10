@@ -171,16 +171,23 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
     }
   }
 
-  // Сообщение в личку или группу (replyTo — ответом на сообщение); ошибки Telegram пробрасываются
-  async function send(chatId, html, { keyboard, threadId, replyTo } = {}) {
+  // Сообщение в личку или группу (replyTo — ответом на сообщение); ошибки Telegram пробрасываются.
+  // rich — то же оформленным сообщением (Rich HTML, sendRichMessage); не приняли — уходит обычное html
+  async function send(chatId, html, { keyboard, threadId, replyTo, rich } = {}) {
     const group = !(Number(chatId) > 0);
-    return call('sendMessage', {
-      chat_id: chatId, text: html, parse_mode: 'HTML',
-      link_preview_options: { is_disabled: true },
+    const common = {
+      chat_id: chatId,
       ...(threadId && { message_thread_id: threadId }),
       ...(replyTo && { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }),
       ...(keyboard && { reply_markup: markup(keyboard, group) }),
-    });
+    };
+    if (rich) {
+      try { return await call('sendRichMessage', { ...common, rich_message: { html: rich } }); } catch (e) {
+        if (e.code === 403) throw e; // бота заблокировали — обычное тоже не дойдёт
+        console.error('Telegram: оформленное сообщение не принято —', e.message);
+      }
+    }
+    return call('sendMessage', { ...common, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
   }
 
   return {

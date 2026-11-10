@@ -139,6 +139,8 @@ create table if not exists settings (
 alter table users add column if not exists remind_min int not null default 15;
 -- описание встречи в личных приглашениях (по умолчанию нет)
 alter table users add column if not exists show_desc boolean not null default false;
+-- описание с оформлением (Rich HTML Telegram, очищено richtext.js); description — тот же текст без оформления
+alter table bookings add column if not exists description_html text not null default '';
 alter table users add column if not exists is_admin boolean not null default false;
 -- заблокирован проверкой группы (а не администратором): вернётся в группу — разблокируется сам
 alter table users add column if not exists blocked_by_group boolean not null default false;
@@ -373,7 +375,7 @@ const userName = a => `coalesce(nullif(${a}.display_name, ''), nullif(trim(${a}.
 
 const BOOKING_SELECT = `
   select b.id, b.title, to_char(b.day, 'YYYY-MM-DD') as date, b.start_min, b.end_min,
-         b.description, b.links, b.color,
+         b.description, b.description_html, b.links, b.color,
          extract(epoch from b.created_at) * 1000 as created_at,
          extract(epoch from b.updated_at) * 1000 as updated_at,
          b.deleted_at is not null as deleted,
@@ -408,7 +410,7 @@ const BOOKING_SELECT = `
 
 const toEvent = r => ({
   id: r.id, title: r.title, date: r.date, start: r.start_min, end: r.end_min,
-  description: r.description, links: r.links, color: r.color,
+  description: r.description, descriptionHtml: r.description_html, links: r.links, color: r.color,
   room: r.room_id ? { id: r.room_id, name: r.room_name } : null,
   participants: r.participants,
   author: r.author_id
@@ -506,13 +508,13 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
     : null;
 
   await c.query(`
-    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by, room_id)
-    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by, room_id, description_html)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
     on conflict (id) do update set
       title = excluded.title, day = excluded.day, start_min = excluded.start_min, end_min = excluded.end_min,
-      description = excluded.description, links = excluded.links, color = excluded.color,
+      description = excluded.description, description_html = excluded.description_html, links = excluded.links, color = excluded.color,
       author_id = excluded.author_id, team_id = excluded.team_id, room_id = excluded.room_id, updated_at = now()`,
-    [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId, room.id]);
+    [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId, room.id, b.descriptionHtml || '']);
 
   // сохранивший точно придёт; автор — тоже, пока сам не ответит иначе
   const status = ids.map(id => {

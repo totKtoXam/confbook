@@ -92,6 +92,23 @@
     tune: '<path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>',
     person_remove: '<path d="M14 8c0-2.21-1.79-4-4-4S6 5.79 6 8s1.79 4 4 4 4-1.79 4-4zm3 2v2h6v-2h-6zM2 18v2h16v-2c0-2.66-5.33-4-8-4s-8 1.34-8 4z"/>',
     history: '<path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.95 8.95 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/>',
+    undo: '<path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/>',
+    redo: '<path d="M18.4 10.6C16.55 8.99 14.15 8 11.5 8c-4.65 0-8.58 3.03-9.96 7.22L3.9 16c1.05-3.19 4.05-5.5 7.6-5.5 1.95 0 3.73.72 5.12 1.88L13 16h9V7l-3.6 3.6z"/>',
+    text_fields: '<path d="M2.5 4v3h5v12h3V7h5V4h-13zm19 5h-9v3h3v7h3v-7h3V9z"/>',
+    title: '<path d="M5 4v3h5.5v12h3V7H19V4z"/>',
+    h1: '<text x="12" y="17" text-anchor="middle" font-size="12" font-weight="700" font-family="inherit" fill="currentColor">H1</text>', h2: '<text x="12" y="17" text-anchor="middle" font-size="12" font-weight="700" font-family="inherit" fill="currentColor">H2</text>', h3: '<text x="12" y="17" text-anchor="middle" font-size="12" font-weight="700" font-family="inherit" fill="currentColor">H3</text>',
+    bold: '<path d="M15.6 10.79c.97-.67 1.65-1.77 1.65-2.79 0-2.26-1.75-4-4-4H7v14h7.04c2.09 0 3.71-1.7 3.71-3.79 0-1.52-.86-2.82-2.15-3.42zM10 6.5h3c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5h-3v-3zm3.5 9H10v-3h3.5c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5z"/>',
+    italic: '<path d="M10 4v3h2.21l-3.42 8H6v3h8v-3h-2.21l3.42-8H18V4z"/>',
+    underline: '<path d="M12 17c3.31 0 6-2.69 6-6V3h-2.5v8c0 1.93-1.57 3.5-3.5 3.5S8.5 12.93 8.5 11V3H6v8c0 3.31 2.69 6 6 6zm-7 2v2h14v-2H5z"/>',
+    strike: '<path d="M10 19h4v-3h-4v3zM5 4v3h5v3h4V7h5V4H5zM3 14h18v-2H3v2z"/>',
+    marker: '<path d="M18.5 1.15c-.53 0-1.04.19-1.43.58l-5.81 5.82 5.65 5.65 5.82-5.81c.77-.78.77-2.04 0-2.83l-2.84-2.83c-.39-.39-.89-.58-1.39-.58zM10.3 8.5l-5.96 5.96c-.78.78-.78 2.04.02 2.85C3.14 18.54 1.9 19.77.67 21h5.66l.86-.86c.78.76 2.03.75 2.81-.02l5.95-5.96L10.3 8.5z"/>',
+    code: '<path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/>',
+    format_clear: '<path d="M3.27 5 2 6.27l6.97 6.97L6.5 19h3l1.57-3.66L16.73 21 18 19.73 3.55 5.27 3.27 5zM6 5v.18L8.82 8h2.4l-.72 1.68 2.1 2.1L14.21 8H20V5H6z"/>',
+    quote: '<path d="M6 17h3l2-4V7H5v6h3zm8 0h3l2-4V7h-6v6h3z"/>',
+    hr: '<path d="M3 11h18v2H3z"/>',
+    list_bullet: '<path d="M4 10.5c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5 1.5-.67 1.5-1.5-.67-1.5-1.5-1.5zm0-6c-.83 0-1.5.67-1.5 1.5S3.17 7.5 4 7.5 5.5 6.83 5.5 6 4.83 4.5 4 4.5zm0 12c-.83 0-1.5.68-1.5 1.5s.68 1.5 1.5 1.5 1.5-.68 1.5-1.5-.67-1.5-1.5-1.5zM7 19h14v-2H7v2zm0-6h14v-2H7v2zm0-8v2h14V5H7z"/>',
+    list_number: '<path d="M2 17h2v.5H3v1h1v.5H2v1h3v-4H2v1zm1-9h1V4H2v1h1v3zm-1 3h1.8L2 13.1v.9h3v-1H3.2L5 10.9V10H2v1zm5-6v2h14V5H7zm0 14h14v-2H7v2zm0-6h14v-2H7v2z"/>',
+    checklist: '<path d="M22 7h-9v2h9V7zm0 8h-9v2h9v-2zM5.54 11 2 7.46l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41L5.54 11zm0 8L2 15.46l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41L5.54 19z"/>',
     search: '<path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   };
   const icon = (name, size = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -271,6 +288,7 @@
     hidden: !!e.hidden,
     title: e.hidden ? 'Занято' : String(e.title || ''),
     description: String(e.description || ''),
+    descriptionHtml: e.hidden ? '' : String(e.descriptionHtml || ''),
     links: Array.isArray(e.links) ? e.links.filter(u => normUrl(u)) : [],
     participants: Array.isArray(e.participants) ? e.participants.filter(p => p && personLabel(p)) : [],
     author: e.author && personLabel(e.author) ? e.author : null,
@@ -970,7 +988,7 @@
     const toolHTML = (it, i) => (tool && it.tool
       ? `<span class="menu-tool" data-tool="${i}" role="button" tabindex="-1">${esc(tool.text)}</span>` : '');
     el.innerHTML = items.map((it, i) =>
-      `<button type="button" class="menu-item${it.value === selected ? ' sel' : ''}" data-i="${i}" role="option" aria-selected="${it.value === selected}"><span>${esc(it.label)}</span>${it.hint ? `<small>${esc(it.hint)}</small>` : ''}${toolHTML(it, i)}</button>`).join('');
+      `<button type="button" class="menu-item${it.value === selected ? ' sel' : ''}${it.on ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${it.value === selected || !!it.on}">${it.icon ? icon(it.icon, 20) : ''}<span>${esc(it.label)}</span>${it.hint ? `<small>${esc(it.hint)}</small>` : ''}${toolHTML(it, i)}</button>`).join('');
     const syncTools = () => $$('[data-tool]', el).forEach(t => {
       const v = items[+t.dataset.tool].value, on = tool.on(v);
       t.classList.toggle('on', on);
@@ -2755,7 +2773,7 @@
     if (busy(ymd(d))) d = first;
     const strip = p => ({ id: p.id, name: p.name, email: p.email });
     openEditor({
-      title: ev.title, date: ymd(d), start: ev.start, end: ev.end, room: ev.room, description: ev.description, links: ev.links,
+      title: ev.title, date: ymd(d), start: ev.start, end: ev.end, room: ev.room, description: ev.description, descriptionHtml: ev.descriptionHtml, links: ev.links,
       participants: ev.participants.map(strip), author: ev.author && strip(ev.author), teams: ev.teams, color: ev.color,
     });
   }
@@ -2898,7 +2916,8 @@
       ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}${answers ? `<small>${answers}</small>` : ''}</div>
         <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
       ${ev.hidden ? `<div class="pop-row">${icon('lock', 20)}<div class="pop-main pop-hint">Тема, описание и ссылки видны только участникам встречи</div></div>` : ''}
-      ${ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
+      ${ev.descriptionHtml ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc rt-view">${rtView(ev.descriptionHtml)}</div></div>`
+        : ev.description ? `<div class="pop-row">${icon('notes', 20)}<div class="pop-main desc">${linkify(ev.description)}</div></div>` : ''}
       ${canWatch ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main">
         <div class="req-note watch-note"><span>${watching ? 'Сообщим' : 'Сообщить'}, когда ${fmtT((watching || ev).start)} – ${fmtT((watching || ev).end)} освободится</span>
           <button type="button" class="icon-btn sm bell-btn${watching ? ' on' : ''}" data-act="${watching ? 'unwatch' : 'watch'}" aria-pressed="${!!watching}"
@@ -3233,6 +3252,305 @@
     return L;
   }
 
+  // ============ Описание с оформлением ============
+  // Как в Telegram: абзац, заголовки, цитата, блок кода, разделитель; жирный, курсив, подчёркнутый, зачёркнутый, скрытый,
+  // выделенный, моноширинный; списки и чеклист; ссылка. Хранится Rich HTML Telegram — его чистит richtext.js (и здесь,
+  // и на сервере). В редакторе пункт чеклиста — ul[data-check] > li[data-checked="1|0"], в сохранённом — <input type=checkbox>.
+  const RT = window.RichText;
+  const rtClean = html => (RT ? RT.sanitize(html).html || '' : '');
+  const rtFrag = html => { const t = document.createElement('template'); t.innerHTML = html; return t; };
+  function rtToEditor(html) {
+    const t = rtFrag(rtClean(html));
+    $$('li > input[type=checkbox]', t.content).forEach(b => {
+      const li = b.parentElement;
+      li.dataset.checked = b.hasAttribute('checked') ? '1' : '0';
+      li.parentElement.dataset.check = '';
+      b.remove();
+    });
+    return t.innerHTML;
+  }
+  // показ в карточке: ссылки — в новой вкладке, галочки — только для чтения
+  function rtView(html) {
+    const t = rtFrag(rtClean(html));
+    $$('a', t.content).forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
+    $$('input', t.content).forEach(b => { b.disabled = true; b.tabIndex = -1; });
+    return t.innerHTML;
+  }
+  // скрытый текст открывается нажатием
+  document.addEventListener('click', e => {
+    const s = e.target.closest('.rt-view tg-spoiler');
+    if (s) s.classList.add('shown');
+  });
+
+  const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+  const RT_BLOCKS = [
+    { value: 'h1', label: 'Заголовок 1', icon: 'h1', hint: MOD + 'Alt+1' },
+    { value: 'h2', label: 'Заголовок 2', icon: 'h2', hint: MOD + 'Alt+2' },
+    { value: 'h3', label: 'Заголовок 3', icon: 'h3', hint: MOD + 'Alt+3' },
+    { value: 'p', label: 'Текст', icon: 'title', hint: MOD + 'Alt+0' },
+    { value: 'blockquote', label: 'Цитата', icon: 'quote', hint: MOD + 'Shift+.' },
+    { value: 'pre', label: 'Блок кода', icon: 'code' },
+    { value: 'hr', label: 'Разделитель', icon: 'hr' },
+  ];
+  const RT_MARKS = [
+    { value: 'bold', label: 'Жирный', icon: 'bold', hint: MOD + 'B' },
+    { value: 'italic', label: 'Курсив', icon: 'italic', hint: MOD + 'I' },
+    { value: 'underline', label: 'Подчёркнутый', icon: 'underline', hint: MOD + 'U' },
+    { value: 'strikeThrough', label: 'Зачёркнутый', icon: 'strike', hint: MOD + 'Shift+X' },
+    { value: 'tg-spoiler', label: 'Скрытый', icon: 'visibility_off', hint: MOD + 'Shift+P' },
+    { value: 'mark', label: 'Выделенный', icon: 'marker' },
+    { value: 'code', label: 'Моноширинный', icon: 'code', hint: MOD + 'Shift+M' },
+    { value: 'clear', label: 'Убрать оформление', icon: 'format_clear', hint: MOD + 'Shift+N' },
+  ];
+  const RT_LISTS = [
+    { value: 'ol', label: 'Нумерованный список', icon: 'list_number', hint: MOD + 'Shift+7' },
+    { value: 'ul', label: 'Маркированный список', icon: 'list_bullet', hint: MOD + 'Shift+8' },
+    { value: 'check', label: 'Чеклист', icon: 'checklist', hint: MOD + 'Shift+9' },
+  ];
+  const RT_KEYS = {
+    'b': 'bold', 'i': 'italic', 'u': 'underline', 'S-x': 'strikeThrough', 'S-p': 'tg-spoiler', 'S-m': 'code', 'S-n': 'clear',
+    'k': 'link', 'S-.': 'blockquote', 'S->': 'blockquote', 'S-7': 'ol', 'S-8': 'ul', 'S-9': 'check',
+    'A-1': 'h1', 'A-2': 'h2', 'A-3': 'h3', 'A-0': 'p', 'z': 'undo', 'y': 'redo', 'S-z': 'redo',
+  };
+
+  // box — куда вставить; html — сохранённое описание (или текст старого описания — text)
+  function richEditor(box, { html = '', text = '', placeholder = '' } = {}) {
+    box.innerHTML = `<div class="rt">
+      <div class="rt-bar" role="toolbar" aria-label="Оформление описания">
+        <button type="button" class="icon-btn sm" data-rt="undo" title="Отменить (${MOD}Z)" aria-label="Отменить">${icon('undo', 20)}</button>
+        <button type="button" class="icon-btn sm" data-rt="redo" title="Повторить (${MOD}Y)" aria-label="Повторить">${icon('redo', 20)}</button>
+        <span class="rt-sep"></span>
+        <button type="button" class="icon-btn sm" data-rt-menu="block" title="Абзац, заголовок, цитата, код" aria-label="Вид абзаца" aria-haspopup="true">${icon('text_fields', 20)}</button>
+        <button type="button" class="icon-btn sm" data-rt-menu="mark" title="Оформление текста" aria-label="Оформление текста" aria-haspopup="true">${icon('bold', 20)}</button>
+        <button type="button" class="icon-btn sm" data-rt-menu="list" title="Списки" aria-label="Списки" aria-haspopup="true">${icon('list_bullet', 20)}</button>
+        <button type="button" class="icon-btn sm" data-rt="link" title="Ссылка (${MOD}K)" aria-label="Ссылка">${icon('link', 20)}</button>
+      </div>
+      <div class="rt-area f-desc rt-view" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Описание"
+        data-placeholder="${esc(placeholder)}" spellcheck="true"></div>
+    </div>`;
+    const area = $('.rt-area', box), bar = $('.rt-bar', box);
+    area.innerHTML = html ? rtToEditor(html) : RT && text ? rtToEditor(RT.fromText(text)) : '';
+    try { document.execCommand('defaultParagraphSeparator', false, 'p'); document.execCommand('styleWithCSS', false, false); } catch { /* старый браузер */ }
+
+    // Chrome кладёт список, созданный в абзаце, внутрь <p> — выносим блоки из абзацев, курсор оставляем на месте
+    const BLOCK = /^(P|DIV|H[1-6]|UL|OL|BLOCKQUOTE|PRE|HR)$/;
+    function liftBlocks() {
+      const bad = $$('p', area).filter(p => [...p.children].some(c => BLOCK.test(c.nodeName)));
+      if (!bad.length) return;
+      const s = getSelection(), r = s.rangeCount ? s.getRangeAt(0) : null;
+      const caret = r && inArea(r.startContainer) ? [r.startContainer, r.startOffset] : null;
+      for (const p of bad.reverse()) {
+        let run = null;
+        for (const c of [...p.childNodes]) {
+          if (c.nodeType === 1 && BLOCK.test(c.nodeName)) { p.before(c); run = null; } else {
+            if (!run) { run = document.createElement('p'); p.before(run); }
+            run.append(c);
+          }
+        }
+        p.remove();
+      }
+      $$('p', area).forEach(p => { if (!p.textContent && !p.querySelector('br') && !p.contains(caret?.[0])) p.remove(); });
+      if (caret && caret[0].isConnected) { const nr = document.createRange(); nr.setStart(...caret); s.removeAllRanges(); s.addRange(nr); }
+    }
+    const sync = () => {
+      liftBlocks();
+      area.classList.toggle('rt-empty', !area.textContent.trim() && !$('hr, li', area));
+      // новый пункт чеклиста (Enter) — без галочки; пункты без отметки — тоже
+      $$('ul[data-check] > li', area).forEach(li => { if (li.dataset.checked !== '1' && li.dataset.checked !== '0') li.dataset.checked = '0'; });
+    };
+    const inArea = n => n && area.contains(n.nodeType === 1 ? n : n.parentNode);
+    const range = () => {
+      const s = getSelection();
+      return s.rangeCount && inArea(s.anchorNode) ? s.getRangeAt(0) : null;
+    };
+    const up = (node, test) => {
+      for (let n = node && (node.nodeType === 1 ? node : node.parentNode); n && n !== area; n = n.parentNode) if (test(n)) return n;
+      return null;
+    };
+    const tagUp = (node, tags) => up(node, n => tags.includes(n.nodeName.toLowerCase()));
+    const unwrap = el => { el.replaceWith(...el.childNodes); };
+    const exec = (cmd, arg) => { area.focus(); document.execCommand(cmd, false, arg); sync(); };
+
+    // скрытый, выделенный, моноширинный: внутри — снять, иначе обернуть выделение
+    function toggleWrap(tag) {
+      const r = range();
+      if (!r) return;
+      const inside = tagUp(r.startContainer, [tag]) || tagUp(r.endContainer, [tag]);
+      if (inside) { unwrap(inside); sync(); return; }
+      if (r.collapsed) return;
+      const tmp = document.createElement('div');
+      tmp.appendChild(r.cloneContents());
+      $$(tag, tmp).forEach(unwrap);
+      exec('insertHTML', `<${tag}>${tmp.innerHTML}</${tag}>`);
+    }
+    function mark(v) {
+      if (v === 'clear') {
+        const r = range();
+        if (r) for (const t of ['mark', 'code', 'tg-spoiler']) { const e = tagUp(r.startContainer, [t]); if (e) unwrap(e); }
+        exec('removeFormat');
+        exec('unlink');
+      } else if (['tg-spoiler', 'mark', 'code'].includes(v)) toggleWrap(v);
+      else exec(v);
+    }
+    function block(v) {
+      if (v === 'hr') return exec('insertHorizontalRule');
+      const r = range();
+      const cur = r && tagUp(r.startContainer, ['h1', 'h2', 'h3', 'blockquote', 'pre']);
+      exec('formatBlock', `<${cur && cur.nodeName.toLowerCase() === v ? 'p' : v}>`);
+    }
+    function list(v) {
+      const r = range();
+      const ul = r && tagUp(r.startContainer, ['ul', 'ol']);
+      const kind = !ul ? null : ul.nodeName === 'OL' ? 'ol' : 'dataCheck' in ul.dataset ? 'check' : 'ul';
+      if (kind === v) return exec(v === 'ol' ? 'insertOrderedList' : 'insertUnorderedList'); // повторно — убрать список
+      if (v === 'check' && kind === 'ul') { ul.dataset.check = ''; return sync(); }
+      if (v === 'ul' && kind === 'check') { delete ul.dataset.check; $$(':scope > li', ul).forEach(li => delete li.dataset.checked); return sync(); }
+      // Chrome сливает новый список с соседним того же тега — чеклист с обычным списком; разводим их обратно
+      const kindOf = l => l.nodeName === 'OL' ? 'ol' : 'dataCheck' in l.dataset ? 'check' : 'ul';
+      const old = $$('li', area);
+      old.forEach(li => { li.dataset.was = kindOf(li.parentNode); });
+      exec(v === 'ol' ? 'insertOrderedList' : 'insertUnorderedList');
+      const r2 = range(), cur = r2 && tagUp(r2.startContainer, ['ul', 'ol']);
+      if (cur) {
+        const caret = [r2.startContainer, r2.startOffset];
+        const runs = [];
+        for (const li of [...cur.children]) {
+          const k = li.dataset.was || v;
+          if (!runs.length || runs.at(-1).k !== k) runs.push({ k, items: [] });
+          runs.at(-1).items.push(li);
+        }
+        runs.forEach((run, i) => {
+          const l = i === 0 ? cur : document.createElement(cur.nodeName);
+          if (i) runs[i - 1].list.after(l);
+          run.list = l;
+          if (run.k === 'check') l.dataset.check = ''; else { delete l.dataset.check; run.items.forEach(li => delete li.dataset.checked); }
+          if (i) l.append(...run.items);
+        });
+        if (caret[0].isConnected) { const s = getSelection(), nr = document.createRange(); nr.setStart(...caret); s.removeAllRanges(); s.addRange(nr); }
+      }
+      $$('li[data-was]', area).forEach(li => delete li.dataset.was);
+      old.forEach(li => delete li.dataset.was);
+      sync();
+    }
+    function link() {
+      const r = range();
+      if (!r) { area.focus(); return; }
+      const saved = r.cloneRange();
+      const a = tagUp(r.startContainer, ['a']);
+      const selText = a ? a.textContent : r.toString();
+      confirmDialog({
+        title: a ? 'Изменить ссылку' : 'Ссылка', ok: 'Сохранить',
+        extra: `<label class="f-label" for="rtLinkText">Текст</label>
+          <input id="rtLinkText" class="f-input" maxlength="300" autocomplete="off" value="${esc(selText)}">
+          <label class="f-label" for="rtLinkUrl">Адрес</label>
+          <input id="rtLinkUrl" class="f-input" maxlength="2000" autocomplete="off" inputmode="url" placeholder="https://" value="${esc(a ? a.getAttribute('href') : '')}">`,
+        invalid: d => { const u = $('#rtLinkUrl', d).value.trim(); return !!u && !normUrl(u); },
+        init: d => setTimeout(() => $(selText ? '#rtLinkUrl' : '#rtLinkText', d).focus(), 80),
+        onSubmit: ({ el: d }) => {
+          const url = normUrl($('#rtLinkUrl', d).value), label = $('#rtLinkText', d).value.trim();
+          area.focus();
+          const s = getSelection();
+          s.removeAllRanges();
+          if (a) { const ar = document.createRange(); ar.selectNodeContents(a); s.addRange(ar); } else s.addRange(saved);
+          if (!url) { if (a) exec('unlink'); return; }
+          const same = label === (a ? a.textContent : saved.toString());
+          if (same && !s.isCollapsed) exec('createLink', url);
+          else exec('insertHTML', `<a href="${esc(url)}">${esc(label || url)}</a>&nbsp;`);
+        },
+      });
+    }
+    // в меню отмечено, что уже стоит у выделения
+    function marksOn() {
+      const r = range(), on = new Set();
+      if (!r) return on;
+      for (const c of ['bold', 'italic', 'underline', 'strikeThrough']) { try { if (document.queryCommandState(c)) on.add(c); } catch { /* */ } }
+      for (const t of ['tg-spoiler', 'mark', 'code']) if (tagUp(r.startContainer, [t])) on.add(t);
+      return on;
+    }
+    function blockOn() {
+      const r = range();
+      const b = r && tagUp(r.startContainer, ['h1', 'h2', 'h3', 'blockquote', 'pre']);
+      return b ? b.nodeName.toLowerCase() : 'p';
+    }
+    function listOn() {
+      const r = range(), ul = r && tagUp(r.startContainer, ['ul', 'ol']);
+      return !ul ? '' : ul.nodeName === 'OL' ? 'ol' : 'dataCheck' in ul.dataset ? 'check' : 'ul';
+    }
+    const run = v => {
+      if (v === 'undo' || v === 'redo') return exec(v);
+      if (v === 'link') return link();
+      if (RT_LISTS.some(x => x.value === v)) return list(v);
+      if (RT_BLOCKS.some(x => x.value === v)) return block(v);
+      return mark(v);
+    };
+
+    bar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); }); // выделение в тексте не теряем
+    bar.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      haptic();
+      if (b.dataset.rt) return run(b.dataset.rt);
+      const kind = b.dataset.rtMenu;
+      if (!range()) { area.focus(); placeCaretEnd(); }
+      const items = kind === 'block' ? RT_BLOCKS : kind === 'mark' ? RT_MARKS : RT_LISTS;
+      const on = kind === 'mark' ? marksOn() : new Set([kind === 'block' ? blockOn() : listOn()]);
+      openMenu(b, items.map(it => ({ ...it, on: on.has(it.value) })), run, { className: 'menu-ic' });
+    });
+    function placeCaretEnd() {
+      const r = document.createRange();
+      r.selectNodeContents(area);
+      r.collapse(false);
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+    }
+    area.addEventListener('keydown', e => {
+      // Enter в пустом пункте списка, цитате или коде — выйти из них в обычный абзац
+      if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+        const r = range(), el = r && r.collapsed && tagUp(r.startContainer, ['li', 'blockquote', 'pre']);
+        if (el && !el.textContent.trim() && !$('li, hr', el)) {
+          e.preventDefault();
+          if (el.nodeName !== 'LI') return exec('formatBlock', '<p>');
+          return exec(el.parentNode.nodeName === 'OL' ? 'insertOrderedList' : 'insertUnorderedList');
+        }
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.isComposing) return;
+      const k = (e.altKey ? 'A-' : '') + (e.shiftKey ? 'S-' : '') + (e.code.startsWith('Digit') ? e.code.slice(5) : e.code === 'Period' ? '.' : e.key.toLowerCase());
+      const v = RT_KEYS[k];
+      if (!v) return;
+      e.preventDefault();
+      run(v);
+    });
+    // галочка чеклиста — нажатием слева от пункта
+    area.addEventListener('mousedown', e => {
+      const li = e.target.closest('ul[data-check] > li');
+      if (!li || e.target !== li) return;
+      const x = e.clientX - li.getBoundingClientRect().left;
+      if (x > 28) return; // галочка — в отступе слева от текста пункта
+      e.preventDefault();
+      li.dataset.checked = li.dataset.checked === '1' ? '0' : '1';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // вставка: оформление из Telegram, Google Docs и т. п. — только разрешённое
+    area.addEventListener('paste', e => {
+      const cd = e.clipboardData;
+      if (!cd) return;
+      const h = cd.getData('text/html'), t = cd.getData('text/plain');
+      e.preventDefault();
+      if (h && RT) exec('insertHTML', rtToEditor(h));
+      else exec('insertText', t);
+    });
+    area.addEventListener('drop', e => e.preventDefault()); // перетаскивание картинок и файлов — не сюда
+    area.addEventListener('input', sync);
+    sync();
+    const value = () => {
+      const r = RT ? RT.sanitize(area.innerHTML) : { html: '', text: area.innerText };
+      return r.error ? { error: r.error } : { html: r.html, text: (r.text || '').trim() };
+    };
+    return { area, value, get html() { return value().html || ''; } };
+  }
+
   // ============ Редактор брони ============
   function makeGhost(col) {
     const g = document.createElement('div');
@@ -3318,6 +3636,7 @@
       title: src.title || '',
       date: src.date, start: src.start, end: src.end,
       description: src.description || '',
+      descriptionHtml: src.descriptionHtml || '',
       links: [...(src.links || [])],
       participants: (src.participants || (isNew && self ? [self] : [])).map(p => ({ ...p })),
       author: src.author ? { ...src.author } : (isNew && self ? self : null),
@@ -3386,7 +3705,7 @@
         <div class="f-row">${icon('link')}<div class="f-field">
           <div class="links-edit"></div>
         </div></div>
-        <div class="f-row">${icon('notes')}<textarea class="f-desc" placeholder="Добавьте описание" rows="3" aria-label="Описание"></textarea></div>
+        <div class="f-row">${icon('notes')}<div class="f-desc-box"></div></div>
         <div class="f-row">${icon('palette')}<div class="colors" role="radiogroup" aria-label="Цвет"></div></div>
       </div>
       <div class="dlg-foot hide-m">
@@ -3401,9 +3720,9 @@
     const startIn = q('[data-pick=start]'), endIn = q('[data-pick=end]'), durEl = q('.f-dur');
     const errEl = q('.f-error'), chipsBox = q('.chips-input'), pIn = q('.p-input'), sugg = q('.p-sugg');
     const aIn = q('.a-input'), aAv = q('.f-person-av'), tIn = q('.t-input');
-    const linksBox = q('.links-edit'), descIn = q('.f-desc'), colorsBox = q('.colors');
+    const linksBox = q('.links-edit'), colorsBox = q('.colors');
+    const descEd = richEditor(q('.f-desc-box'), { html: f.descriptionHtml, text: f.description, placeholder: 'Добавьте описание' });
     titleIn.value = f.title;
-    descIn.value = f.description;
 
     // --- дата и время ---
     function showErr(msg) {
@@ -3838,7 +4157,10 @@
     async function save() {
       if (saving) return;
       f.title = titleIn.value.trim();
-      f.description = descIn.value.trim();
+      const dv = descEd.value();
+      if (dv.error) { showErr(dv.error); return; }
+      f.description = dv.text;
+      f.descriptionHtml = dv.html;
       if (pIn.value.trim()) { addPeople(pIn.value); pIn.value = ''; }
       commitAuthor();
       // набранную, но не выбранную команду — только из списка; прежние (их может быть уже не видно) остаются как есть
@@ -3868,7 +4190,7 @@
       const ev = {
         id: f.id || uid(),
         title: f.title, date: f.date, start: f.start, end: f.end,
-        description: f.description, links, participants: f.participants, color: f.color,
+        description: f.description, descriptionHtml: f.descriptionHtml, links, participants: f.participants, color: f.color,
         author: f.author, teams: f.teams, teamIds: f.teams.map(t => t.id), team: f.teams.map(t => t.name).join(', '),
         teamId: f.teams[0]?.id ?? null, room: f.room,
         createdAt: src.createdAt || Date.now(), updatedAt: Date.now(),
@@ -3955,7 +4277,7 @@
     syncWhen();
     if (isNew) setTimeout(() => titleIn.focus(), 60);
     // клик мимо формы или Esc: без правок — закрываем, с правками — спрашиваем, чтобы не потерять черновик
-    const snap = () => JSON.stringify([titleIn.value, descIn.value, pIn.value, aIn.value, tIn.value, f]);
+    const snap = () => JSON.stringify([titleIn.value, descEd.html, pIn.value, aIn.value, tIn.value, f]);
     const initial = snap();
     L.guard = () => {
       if (saving || snap() === initial) return true;

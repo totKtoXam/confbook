@@ -19,6 +19,7 @@ try {
 const db = require('./db');
 const { verifyInitData, createBot, checkToken, esc } = require('./telegram');
 const { parseBookingText } = require('./booking-text');
+const RichText = require('./richtext');
 
 // ============ Настройки ============
 const PORT = Number(process.env.PORT) || Number(process.argv[2]) || 5180;
@@ -40,6 +41,7 @@ const STATIC = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/richtext.js': ['richtext.js', 'text/javascript; charset=utf-8'],
 };
 
 // ============ Валидация ============
@@ -102,9 +104,17 @@ function parseEvent(id, b) {
     : b.teamId === undefined ? undefined : b.teamId === null || b.teamId === '' ? [] : [b.teamId];
   const teamIds = rawTeams && [...new Set(rawTeams.map(Number))];
   if (teamIds && (teamIds.length > 20 || !teamIds.every(id => Number.isInteger(id) && id > 0))) return ['Некорректная команда'];
+  // описание с оформлением (descriptionHtml) — очищаем, простой текст выводим из него; без него — только текст
+  let description = str(b.description, 5000), descriptionHtml;
+  if (typeof b.descriptionHtml === 'string') {
+    const r = RichText.sanitize(b.descriptionHtml);
+    if (r.error) return [r.error];
+    description = r.text.trim().slice(0, 5000);
+    descriptionHtml = r.html;
+  }
   return [null, {
     id, title, date, start, end, room,
-    description: str(b.description, 5000),
+    description, descriptionHtml,
     links, participants,
     author: parsePerson(b.author),
     teamIds,
@@ -173,7 +183,7 @@ const canSee = (userId, ev) => !AUTH() || (!!userId && ((isAdmin(userId) && !!ev
 const visible = (userId, ev) => !!ev.room || canSee(userId, ev);
 const placeName = ev => (ev.room ? ev.room.name : 'Онлайн');
 const viewFor = (userId, ev) => (canSee(userId, ev) ? ev : {
-  ...ev, title: '', description: '', links: [], teams: [], team: '', teamId: null, color: '', hidden: true,
+  ...ev, title: '', description: '', descriptionHtml: '', links: [], teams: [], team: '', teamId: null, color: '', hidden: true,
   requests: (ev.requests || []).filter(r => Number(r.by) === Number(userId)),
 });
 // Команды: скрытую видят владелец, участники и администратор. Состав публичной меняет любой (убрать другого — владелец
@@ -395,7 +405,7 @@ async function textBooking(msg) {
   if (p.error) { await reply(`⚠️ ${esc(p.error)}\n\nФормат:\n${TEXT_FORMAT}`); return true; }
   const ev = {
     id: crypto.randomUUID(), title: p.title || `Бронь — ${me.name}`, date: p.date, start: p.start, end: p.end,
-    description: '', links: [], participants: [], author: me.person ? { id: me.person.id } : null,
+    description: '', descriptionHtml: '', links: [], participants: [], author: me.person ? { id: me.person.id } : null,
     team: '', color: 'peacock',
   };
   if (settings.text_confirm === '1') {
@@ -529,10 +539,22 @@ function eventLines(ev, full = true) {
   return lines.join('\n');
 }
 
-// Описание встречи — отдельным абзацем после деталей (если его показывают); длинное обрезаем: у сообщения Telegram предел 4096 знаков
-function descHtml(ev) {
-  const d = (ev.description || '').trim();
-  return d ? `\n\n${esc(d.length > 1500 ? d.slice(0, 1500).trimEnd() + '…' : d)}` : '';
+// Сообщение с описанием встречи после деталей: { html, rich }. rich — оформленное (sendRichMessage, Rich HTML),
+// html — обычное, если Telegram оформленное не примет: описание в нём без заголовков и списков (пунктами), длинное
+// обрезано — у обычного сообщения предел 4096 знаков. Описания нет — только html.
+const DESC_MAX = 1500;
+const hasDesc = ev => !!(ev.description || '').trim();
+const richParas = html => html.trim().split(/\n{2,}/).filter(Boolean).map(p => `<p>${p.replace(/\n/g, '<br/>')}</p>`).join('');
+function descMsg(ev, before, after = '') {
+  const text = (ev.description || '').trim();
+  if (!text) return { html: before + after };
+  const legacy = ev.descriptionHtml ? RichText.sanitize(ev.descriptionHtml).legacy : '';
+  const plain = legacy && legacy.length <= DESC_MAX * 1.5 ? legacy
+    : esc(text.length > DESC_MAX ? text.slice(0, DESC_MAX).trimEnd() + '…' : text);
+  return {
+    html: `${before}\n\n${plain}${after}`,
+    rich: richParas(before) + (ev.descriptionHtml || RichText.fromText(text)) + richParas(after),
+  };
 }
 
 // Кнопки ответа на приглашение; выбранный ответ отмечен, второй можно нажать, чтобы передумать.
@@ -571,20 +593,21 @@ const informLater = (...a) => inform(...a).catch(e => console.error('Уведо�
 // Описание встречи — в приглашении тем, кто включил это в своих настройках (в просьбе ответить после переноса — нет).
 function notifySaved(ev, list, by, all = false) {
   if (!list.length) return;
-  const desc = descHtml(ev);
-  (desc ? db.showDescUsers(list.map(n => n.tgId)) : Promise.resolve(new Set()))
+  (hasDesc(ev) ? db.showDescUsers(list.map(n => n.tgId)) : Promise.resolve(new Set()))
     .catch(e => { console.error('Описание в приглашениях:', e.message); return new Set(); })
-    .then(withDesc => sendSaved(ev, list, by, all, withDesc.size ? desc : '', withDesc));
+    .then(withDesc => sendSaved(ev, list, by, all, withDesc));
 }
-function sendSaved(ev, list, by, all, desc, withDesc) {
+function sendSaved(ev, list, by, all, withDesc) {
   const tail = by ? `\n\nОт: ${esc(by.name)}` : '';
   const many = all && ev.series;
   for (const n of list) {
     const title = n.kind === 'moved' ? (many ? 'Повторяющуюся встречу перенесли — вы придёте?' : 'Встречу перенесли — вы придёте?')
       : n.author ? (many ? 'Вас указали автором повторяющейся встречи' : 'Вас указали автором встречи')
         : many ? 'Вас пригласили на повторяющуюся встречу' : 'Вас пригласили на встречу';
+    const m = descMsg(n.kind !== 'moved' && withDesc.has(Number(n.tgId)) ? ev : { ...ev, description: '' },
+      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}`, tail);
     informLater([n.tgId], { kind: n.kind === 'moved' ? 'moved' : 'invited', title, event: snap(ev), note: by ? `От: ${by.name}` : '' },
-      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}${n.kind !== 'moved' && withDesc.has(Number(n.tgId)) ? desc : ''}${tail}`, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [joinRow(ev), openRow(ev)] });
+      m.html, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [joinRow(ev), openRow(ev)], rich: m.rich });
   }
 }
 
@@ -664,9 +687,10 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
   const who = mention.map(mentionHtml).join(', ');
   const head = { created: '📅 Новая встреча', moved: '🕑 Встречу перенесли', cancelled: '🚫 Встречу отменили' }[kind];
   // в общей группе детали брони скрыты («Занято»), в группе команды — с темой и ссылкой: это встреча этой команды
-  const fullHtml = (detail = false, desc = '') => `${head}\n\n${eventLines(ev, detail)}${desc}` +
-    (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '') +
+  const tail = (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '') +
     (who ? `\n\n👋 ${who} — вас позвали на эту встречу. ${START_BOT}` : '');
+  // описание — только в сообщении о новой встрече в группу команды, если команда его показывает
+  const fullMsg = (detail = false, desc = false) => descMsg(desc ? ev : { ...ev, description: '' }, `${head}\n\n${eventLines(ev, detail)}`, tail);
   const keyboard = [
     // позванным — сразу кнопка на созвон
     kind !== 'cancelled' && who && joinRow(ev),
@@ -674,16 +698,16 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
     who && bot.username && [{ text: 'Открыть бота', url: `https://t.me/${bot.username}` }],
   ].filter(Boolean);
   const sent = new Set();
-  const post = (chatId, topicId, html) => {
+  const post = (chatId, topicId, html, rich) => {
     const key = `${String(chatId).toLowerCase()}|${Number(topicId) || ''}`;
     if (sent.has(key)) return;
     sent.add(key);
-    bot.notify(chatId, html, { threadId: Number(topicId) || undefined, keyboard: keyboard.length ? keyboard : undefined });
+    bot.notify(chatId, html, { threadId: Number(topicId) || undefined, keyboard: keyboard.length ? keyboard : undefined, rich });
   };
   // онлайн-созвон видят только его участники — в общую группу о нём не пишем, в группу команды — пишем: это встреча команды
   if (settings.group_chat_id && ev.room) {
     const full = settings.group_notify === '1' && kind !== 'invited';
-    if (full) post(settings.group_chat_id, settings.group_topic_id, fullHtml());
+    if (full) post(settings.group_chat_id, settings.group_topic_id, fullMsg().html);
     else if (mention.length) {
       post(settings.group_chat_id, settings.group_topic_id,
         `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev, false)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`);
@@ -691,8 +715,12 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
   }
   if (kind === 'invited' || !ev.teams?.length) return;
   db.teamChats(ev.teams.map(t => t.id))
-    // описание — только в сообщении о новой встрече и если команда его показывает
-    .then(list => { for (const t of list) post(t.chatId, t.topicId, fullHtml(true, kind === 'created' && t.desc ? descHtml(ev) : '')); })
+    .then(list => {
+      for (const t of list) {
+        const m = fullMsg(true, kind === 'created' && t.desc);
+        post(t.chatId, t.topicId, m.html, m.rich);
+      }
+    })
     .catch(e => console.error('Группы команд:', e.message));
 }
 
@@ -1707,6 +1735,8 @@ async function handleApi(req, res, url) {
     const old = await db.getBooking(id);
     if (old?.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
     if (old && !visible(user?.id, old)) return send(res, 404, { error: 'Бронь не найдена' });
+    // прислали только текст (старая версия приложения, другой клиент): тот же текст — оформление остаётся, другой — сбрасывается
+    if (ev.descriptionHtml === undefined) ev.descriptionHtml = old && old.description === ev.description ? old.descriptionHtml : '';
     if (old && !canEdit(user, old)) {
       return send(res, 403, { error: 'Менять бронь могут автор, тот, кто бронировал, и администратор' });
     }
