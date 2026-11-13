@@ -408,6 +408,11 @@ function localNow() {
   return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
 }
 
+// «Напомнить» о встрече: с какого времени до начала можно и как часто одному человеку
+const NUDGE_BEFORE = 15, NUDGE_EVERY = 5 * 60000;
+const nudged = new Map(); // id брони:id пользователя -> когда напомнили
+setInterval(() => { const t = Date.now(); for (const [k, v] of nudged) if (t - v > NUDGE_EVERY) nudged.delete(k); }, 60000).unref();
+
 const textBookedKeyboard = ev => [[{ text: 'Отменить бронь', data: `tc:${ev.id}` }], openRow(ev)];
 
 async function textBooking(msg) {
@@ -619,12 +624,14 @@ function sendSaved(ev, list, by, all, withDesc) {
   const tail = by ? `\n\nОт: ${esc(by.name)}` : '';
   const many = all && ev.series;
   for (const n of list) {
+    const why = n.team ? `\n\nВы в команде «${esc(n.team)}» — она идёт на эту встречу` : tail;
     const title = n.kind === 'moved' ? (many ? 'Повторяющуюся встречу перенесли — вы придёте?' : 'Встречу перенесли — вы придёте?')
       : n.author ? (many ? 'Вас указали автором повторяющейся встречи' : 'Вас указали автором встречи')
         : many ? 'Вас пригласили на повторяющуюся встречу' : 'Вас пригласили на встречу';
     const m = descMsg(n.kind !== 'moved' && withDesc.has(Number(n.tgId)) ? ev : { ...ev, description: '' },
-      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}`, tail);
-    informLater([n.tgId], { kind: n.kind === 'moved' ? 'moved' : 'invited', title, event: snap(ev), note: by ? `От: ${by.name}` : '' },
+      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}`, why);
+    informLater([n.tgId], { kind: n.kind === 'moved' ? 'moved' : 'invited', title, event: snap(ev),
+      note: n.team ? `Вы в команде «${n.team}»` : by ? `От: ${by.name}` : '' },
       m.html, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [joinRow(ev), openRow(ev)], rich: m.rich });
   }
 }
@@ -882,7 +889,24 @@ async function sendReminders() {
     });
   }
 }
-setInterval(() => sendReminders().catch(e => console.error('Напоминания:', e.message)), 60000).unref();
+// и в группы команд встречи — у команды в настройках группы «Напоминать в группе за …»
+async function sendTeamReminders() {
+  if (!bot?.id) return;
+  const events = new Map();
+  for (const r of await db.takeDueTeamReminders()) {
+    if (!events.has(r.bookingId)) events.set(r.bookingId, await db.getBooking(r.bookingId));
+    const ev = events.get(r.bookingId);
+    if (!ev || ev.deleted) continue;
+    bot.notify(r.chatId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev)}`, {
+      threadId: Number(r.topicId) || undefined,
+      keyboard: [joinRow(ev) || (ev.links[0] && [{ text: 'Подключиться', url: ev.links[0] }]), openRow(ev)].filter(Boolean),
+    });
+  }
+}
+setInterval(() => {
+  sendReminders().catch(e => console.error('Напоминания:', e.message));
+  sendTeamReminders().catch(e => console.error('Напоминания в группы команд:', e.message));
+}, 60000).unref();
 
 // Тот же ответ ещё раз (нажали кнопку повторно) — ничего не делаем: ни рассылки, ни сообщения автору
 async function rsvp(me, bookingId, answer) {
@@ -1238,7 +1262,72 @@ const clients = new Map(); // поток -> id пользователя
 function broadcast(msg) {
   const line = `data: ${JSON.stringify(msg)}\n\n`;
   for (const res of clients.keys()) res.write(line);
+  // состав команды мог измениться (в том числе «Все» — по рабочей группе): будущие брони команды — вслед за ним
+  if (msg.type === 'teams' || msg.type === 'directory') syncTeamBookings();
 }
+
+// ============ Брони команды следуют за её составом ============
+// Состав команд помним в памяти и после каждого изменения сравниваем: вступивших добавляем в ещё не начавшиеся брони
+// с этой командой (с приглашением), ушедших убираем — если они там через команду, а не добавлены вручную.
+// После запуска сервера состав только запоминается: что поменялось, пока он стоял, брони не трогает.
+let teamSnap = null; // id команды -> Set(id людей), уже учтённый в бронях
+// сразу, без паузы: команду создали и тут же в неё вступили — первый состав должен запомниться до вступления
+let teamBusyBookings = null, teamAgain = false;
+function syncTeamBookings() {
+  if (teamBusyBookings) { teamAgain = true; return teamBusyBookings; }
+  teamBusyBookings = (async () => {
+    do { teamAgain = false; await runTeamBookings(); } while (teamAgain);
+  })().catch(e => console.error('Брони команд:', e.message)).finally(() => { teamBusyBookings = null; });
+  return teamBusyBookings;
+}
+async function runTeamBookings() {
+  const now = await db.teamMembership();
+  if (!teamSnap) { teamSnap = new Map([...now].map(([id, ids]) => [id, new Set(ids)])); return; }
+  for (const id of [...teamSnap.keys()]) if (!now.has(id)) teamSnap.delete(id);
+  for (const [id, ids] of now) {
+    const cur = new Set(ids), was = teamSnap.get(id);
+    if (!was) { teamSnap.set(id, cur); continue; } // новая команда
+    const added = ids.filter(x => !was.has(x)), removed = [...was].filter(x => !cur.has(x));
+    if (added.length || removed.length) {
+      const changes = await db.applyTeamChange(id, added, removed);
+      if (changes.length) await teamBookingsChanged(id, changes);
+    }
+    teamSnap.set(id, cur);
+  }
+}
+// Разослать изменения броней: вступившим — приглашение, ушедшим — что их убрали; серия — одним сообщением
+async function teamBookingsChanged(teamId, changes) {
+  const team = await db.getTeam(teamId);
+  const tg = await db.tgOfPeople([...new Set(changes.flatMap(c => [...c.added, ...c.removed]))]);
+  const invites = new Map(), gone = new Map(); // серия или бронь -> { ev, n, users }
+  const put = (m, ev, userId) => {
+    const key = ev.series?.id || ev.id;
+    const x = m.get(key) || { ev, n: 0, users: new Set() };
+    if (!m.has(key)) m.set(key, x);
+    x.users.add(userId);
+    x.n++;
+  };
+  for (const ch of changes) {
+    const ev = await db.getBooking(ch.id);
+    if (!ev || ev.deleted) continue;
+    // у убранных бронь пропадает из календаря, если её детали им больше не видны
+    const old = { ...ev, participants: [...ev.participants, ...ch.removed.map(id => ({ id, tg: tg.get(id) || null }))] };
+    broadcastEvent(ev, old);
+    for (const id of ch.added) if (tg.has(id)) put(invites, ev, tg.get(id));
+    for (const id of ch.removed) if (tg.has(id)) put(gone, ev, tg.get(id));
+  }
+  const name = team?.name || '';
+  for (const { ev, n, users } of invites.values()) {
+    notifySaved(ev, [...users].map(tgId => ({ tgId, kind: 'invite', rsvp: ev.author?.userId !== tgId, team: name })), null, n > 1);
+  }
+  for (const { ev, n, users } of gone.values()) {
+    const many = n > 1 && ev.series;
+    const title = many ? 'Вас убрали из повторяющейся встречи' : 'Вас убрали из встречи';
+    informLater([...users], { kind: 'removed', title, event: snap(ev), note: `Вы больше не в команде «${name}»` },
+      `➖ ${title}\n\n${eventLines(ev)}\n\nВы больше не в команде «${esc(name)}»${many ? ' — убрали из всех её следующих встреч' : ''}`);
+  }
+}
+setInterval(() => syncTeamBookings(), 60000).unref();
 // бронь — каждой вкладке в том виде, в каком её видно этому пользователю. Онлайн-созвон тем, кому его не видно,
 // не шлём вовсе, а у кого он был виден до изменения (old) — например, его убрали из участников, — убираем
 function broadcastEvent(ev, old) {
@@ -1663,14 +1752,16 @@ async function handleApi(req, res, url) {
       if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число' });
       if (chatId && (chatId !== team.chat?.id || topicId !== team.chat?.topic)) {
         const err = await chatTest(chatId, topicId,
-          `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nНастроил: ${esc(user.name)}`);
+          `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}» и напоминания о её встречах.\nНастроил: ${esc(user.name)}`);
         if (err) return send(res, 400, { error: err });
       }
       const sync = typeof b.sync === 'boolean' ? b.sync : !!team.chat?.sync;
       if (chatId && sync && !BOT_SEES.includes(await botGroupStatus(chatId))) {
         return send(res, 400, { error: 'Бот не видит эту группу — состав по ней не сверить. Добавьте бота в группу' });
       }
-      await db.setTeamChat(team.id, chatId, topicId, typeof b.desc === 'boolean' ? b.desc : !!team.chat?.desc, sync);
+      const remind = b.remind === undefined ? team.chat?.remind ?? 10 : b.remind;
+      if (!REMIND_MIN.includes(remind)) return send(res, 400, { error: 'Напоминание — за 0, 5, 10, 15, 30 или 60 минут' });
+      await db.setTeamChat(team.id, chatId, topicId, typeof b.desc === 'boolean' ? b.desc : !!team.chat?.desc, sync, remind);
       broadcast({ type: 'teams' });
       return teamsReply(200);
     }
@@ -1853,7 +1944,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
-  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|move-request|rsvp|follow|end|extend))?$/);
+  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|move-request|rsvp|follow|end|extend|nudge))?$/);
   if (!m) return send(res, 404, { error: 'Не найдено' });
   const [, id, action] = m;
 
@@ -1983,6 +2074,40 @@ async function handleApi(req, res, url) {
     return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
+  // «Напомнить»: автор, тот, кто бронировал, или администратор зовёт выбранных участников ({ people: [id людей] }) —
+  // с 15 минут до начала и до конца встречи. Отказавшимся, себе и тем, кого звали меньше 5 минут назад, не шлём
+  if (action === 'nudge' && req.method === 'POST') {
+    if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
+    const ev = await db.getBooking(id);
+    if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (!visible(user.id, ev)) return send(res, 404, { error: 'Бронь не найдена' });
+    if (!canEdit(user, ev)) return send(res, 403, { error: 'Напомнить могут автор, тот, кто бронировал, и администратор' });
+    const now = localNow();
+    if (ev.date !== now.date || ev.start - NUDGE_BEFORE > now.min || ev.end <= now.min) {
+      return send(res, 400, { error: 'Напомнить можно за 15 минут до начала и пока встреча идёт' });
+    }
+    const want = new Set((((await readBody(req)) || {}).people || []).map(Number));
+    const list = ev.participants.filter(p => want.has(p.id));
+    const tg = await db.tgOfPeople(list.map(p => p.id));
+    const t = Date.now(), sent = [], skipped = [];
+    for (const p of list) {
+      const to = tg.get(p.id);
+      const why = p.status === 'declined' ? 'отказался' : to === user.id ? 'это вы' : !to ? 'нет в Telegram'
+        : t - (nudged.get(`${id}:${to}`) || 0) < NUDGE_EVERY ? 'уже напомнили' : '';
+      if (why) { skipped.push({ id: p.id, name: p.name, why }); continue; }
+      nudged.set(`${id}:${to}`, t);
+      sent.push({ id: p.id, name: p.name, tg: to, status: p.status });
+    }
+    const going = ev.start <= now.min;
+    const title = going ? 'Вас ждут на встрече' : `Встреча через ${ev.start - now.min} ${plural(ev.start - now.min, 'минуту', 'минуты', 'минут')}`;
+    for (const p of sent) {
+      informLater([p.tg], { kind: 'nudge', title, event: snap(ev), note: `Напомнил: ${user.name}` },
+        `⏰ ${title}\n\n${eventLines(ev)}\n\nНапомнил: ${esc(user.name)}`,
+        { force: true, keyboard: p.status === 'pending' ? rsvpKeyboard(ev) : [joinRow(ev), openRow(ev)] });
+    }
+    return send(res, 200, { sent: sent.map(({ id, name }) => ({ id, name })), skipped });
+  }
+
   // Просьба отменить или перенести чужую бронь: уходит автору и тому, кто бронировал, с кнопками решения.
   // Перенести: { reason, date?, start?, end? } — можно предложить свободное время, тогда автор переносит одной кнопкой
   if ((action === 'cancel-request' || action === 'move-request') && req.method === 'POST') {
@@ -2093,6 +2218,7 @@ const server = http.createServer(async (req, res) => {
   await db.migrate();
   settings = await db.getSettings();
   appointed = new Set(await db.listAppointed());
+  await syncTeamBookings();
   botToken = settings.bot_token || BOT_TOKEN;
   if (botToken) startBot(botToken); // сервер не ждёт бота: при недоступной сети тот подключится позже сам
   else console.warn('BOT_TOKEN не задан: вход выключен, API открыт всем');

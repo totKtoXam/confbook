@@ -37,6 +37,7 @@
 
   // ============ Иконки (Material) ============
   const ICONS = {
+    campaign: '<path d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/>',
     menu: '<path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>',
     left: '<path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>',
     right: '<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>',
@@ -1280,7 +1281,7 @@
   // На компьютере — попап у колокольчика, на телефоне — шторка из нижней панели.
   const notif = { items: [], more: false, unread: 0 };
   let notifView = null, notifTimer = 0;
-  const NOTIF_IC = { freed: 'bell', invited: 'event', moved: 'time', cancelled: 'delete', declined: 'close', request: 'warn', 'request-done': 'check', role: 'shield' };
+  const NOTIF_IC = { freed: 'bell', invited: 'event', moved: 'time', cancelled: 'delete', removed: 'logout', nudge: 'campaign', declined: 'close', request: 'warn', 'request-done': 'check', role: 'shield' };
 
   async function loadNotifications() {
     if (!state.me) return;
@@ -2012,7 +2013,7 @@
         const chatPut = body => api('PUT', `api/teams/${t.id}/chat`, body).then(r => { state.teams = r.teams; render(); });
         confirmDialog({
           title: 'Группа команды',
-          html: `Сюда бот будет писать о новых, перенесённых и отменённых бронях команды <b>${esc(t.name)}</b> — вдобавок к общей группе.
+          html: `Сюда бот будет писать о новых, перенесённых и отменённых бронях команды <b>${esc(t.name)}</b> — вдобавок к общей группе — и напоминать о её встречах.
             Добавьте бота в группу и отправьте там <code>/chatid</code> (в нужной теме) — он ответит её id.`,
           extra: `<label class="f-label" for="cdChat">id группы</label>
             <input id="cdChat" class="f-input" maxlength="64" autocomplete="off" placeholder="-1001234567890" value="${esc(t.chat?.id || '')}">
@@ -2020,6 +2021,10 @@
             <input id="cdTopic" class="f-input" maxlength="20" autocomplete="off" inputmode="numeric" value="${esc(t.chat?.topic || '')}">
             <label class="cd-sw"><span>Показывать описание встречи</span>
               <input type="checkbox" class="switch" id="cdDesc"${t.chat?.desc ? ' checked' : ''}></label>
+            <label class="cd-sw"><span>Напоминать в группе о встрече</span>
+              <select class="menu-select" id="cdRemind" aria-label="За сколько напоминать в группе о встрече">
+                ${REMIND.map(([m, l]) => `<option value="${m}"${(t.chat?.remind ?? 10) === m ? ' selected' : ''}>${l}</option>`).join('')}
+              </select></label>
             ${dlgSwitch('cdSync', 'Состав — по группе', `Кого нет в группе, бот уберёт из команды при сверке${t.chat?.every ? ' — ' + everyText(t.chat.every) : ''};
               вступивших и написавших в группе — добавит. Владельца не трогает, людей без Telegram не проверяет.
               Чтобы вступившие и вышедшие менялись сразу, сделайте бота администратором группы.`, t.chat?.sync)}
@@ -2027,7 +2032,8 @@
           ok: 'Сохранить',
           invalid: d => !$('#cdChat', d).value.trim()
             || ($('#cdChat', d).value.trim() === (t.chat?.id || '') && $('#cdTopic', d).value.trim() === (t.chat?.topic || '')
-              && $('#cdDesc', d).checked === !!t.chat?.desc && $('#cdSync', d).checked === !!t.chat?.sync),
+              && $('#cdDesc', d).checked === !!t.chat?.desc && $('#cdSync', d).checked === !!t.chat?.sync
+              && Number($('#cdRemind', d).value) === (t.chat?.remind ?? 10)),
           init(d) {
             $('[data-chat-off]', d)?.addEventListener('click', async () => {
               try { await chatPut({ chatId: '' }); $('[data-act=cancel]', d).click(); snackbar(`Брони команды «${t.name}» — только в общую группу`); }
@@ -2037,7 +2043,7 @@
           async onSubmit({ el: d }) {
             const chatId = $('#cdChat', d).value.trim(), topicId = $('#cdTopic', d).value.trim();
             const sync = $('#cdSync', d).checked;
-            await chatPut({ chatId, topicId, desc: $('#cdDesc', d).checked, sync });
+            await chatPut({ chatId, topicId, desc: $('#cdDesc', d).checked, sync, remind: Number($('#cdRemind', d).value) });
             snackbar(chatId === (t.chat?.id || '') && topicId === (t.chat?.topic || '')
               ? (sync && !t.chat?.sync ? 'Сохранено — состав сверим с группой при ближайшей сверке' : 'Сохранено')
               : 'Группа сохранена — бот прислал туда проверочное сообщение');
@@ -2944,6 +2950,9 @@
     // идущая встреча: владелец может освободить зал раньше или продлить на 15 или 30 минут, если дальше свободно;
     // после «Закончили» встреча идёт ещё до ближайших 5 минут — кнопку больше не показываем
     const live = own && ev.date === ymd(new Date()) && ev.start <= nowMin() && nowMin() < ev.end;
+    // «Напомнить» участникам: владелец, с 15 минут до начала и пока встреча идёт, если есть кому (в Telegram, не сам)
+    const canNudge = remote && own && ev.date === ymd(new Date()) && ev.start - 15 <= nowMin() && nowMin() < ev.end
+      && ev.participants.some(p => p.tg && Number(p.tg) !== state.me.id);
     const blocked = m => (ev.end + m > 1440 ? 'midnight'
       : !!ev.room && state.events.find(x => x.id !== ev.id && x.room?.id === ev.room.id && x.date === ev.date && x.start < ev.end + m && x.end > ev.end));
     const b15 = live && blocked(15), b30 = live && blocked(30);
@@ -2962,6 +2971,7 @@
     el.setAttribute('aria-label', ev.title || 'Бронь');
     el.innerHTML = `
       <div class="pop-actions">
+        ${canNudge ? `<button type="button" class="icon-btn" data-act="nudge" aria-label="Напомнить участникам" title="Напомнить участникам — сообщением в Telegram">${icon('campaign', 20)}</button>` : ''}
         ${canFollow ? `<button type="button" class="icon-btn bell-btn${following ? ' on' : ''}" data-act="${following ? 'unfollow' : 'follow'}" aria-pressed="${following}"
           aria-label="${following ? 'Не напоминать' : 'Напомнить о встрече'}" title="${following ? 'Не напоминать' : 'Напомнить о встрече'}">${icon(following ? 'bell_on' : 'bell_none', 20)}</button>` : ''}
         ${ev.hidden ? '' : `<button type="button" class="icon-btn" data-act="dup" aria-label="Повторить бронь" title="Повторить бронь">${icon('copy', 20)}</button>`}
@@ -3031,6 +3041,7 @@
       else if (a === 'ask-move') { closeLayer(L); askMove(ev); }
       else if (a === 'dup') { closeLayer(L); duplicate(ev); }
       else if (a === 'share') shareEvent(ev);
+      else if (a === 'nudge') { closeLayer(L); nudgeDialog(ev); }
       else if (a === 'end' || a === 'extend') {
         const b = e.target.closest('[data-act]');
         haptic();
@@ -3335,6 +3346,33 @@
     sync();
     setTimeout(() => (m || r || $('[name=cdChoice]:checked', el) || btn).focus(), 60);
     return L;
+  }
+
+  // «Напомнить»: список участников с галочками. Отказавшиеся — без галочки (можно поставить: вдруг передумали),
+  // кто уже пришёл — снимает автор; без Telegram — не выбрать. Себя в списке нет
+  function nudgeDialog(ev) {
+    const st = s => (s === 'declined' || s === 'pending' ? s : 'accepted');
+    const list = ev.participants.filter(p => Number(p.tg) !== state.me.id);
+    const going = ev.start <= nowMin();
+    confirmDialog({
+      title: 'Напомнить о встрече',
+      html: going ? 'Бот напишет отмеченным в Telegram, что их ждут. Снимите галочки с тех, кто уже пришёл.'
+        : 'Бот напишет отмеченным в Telegram, что встреча скоро начнётся.',
+      extra: `<ul class="pp-list nudge-list">${list.map(p => `<li><label class="nudge-row${p.tg ? '' : ' off'}">
+          <input type="checkbox" class="nudge-chk" value="${p.id}"${p.tg && st(p.status) !== 'declined' ? ' checked' : ''}${p.tg ? '' : ' disabled'}>
+          ${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>
+          ${p.tg ? '' : '<div class="pp-e">Нет в Telegram</div>'}</div>${p.tg ? ppStatus(st(p.status)) : ''}</label></li>`).join('')}</ul>`,
+      ok: 'Напомнить',
+      invalid: d => !$('.nudge-chk:checked', d),
+      async onSubmit({ el: d }) {
+        const people = [...d.querySelectorAll('.nudge-chk:checked')].map(x => Number(x.value));
+        const r = await api('POST', `api/events/${encodeURIComponent(ev.id)}/nudge`, { people });
+        const again = r.skipped.filter(x => x.why === 'уже напомнили');
+        if (!r.sent.length && again.length) throw new Error('Им уже напомнили — повторно можно через 5 минут');
+        haptic();
+        snackbar(`Напомнили: ${r.sent.length}` + (again.length ? `. ${again.map(x => x.name).join(', ')} — уже напомнили недавно` : ''));
+      },
+    });
   }
 
   // ============ Описание с оформлением ============
@@ -3782,7 +3820,7 @@
           <ul class="sugg t-sugg" role="listbox" hidden></ul>
         </div></div>
         <div class="f-row">${icon('people')}<div class="f-field">
-          <div class="f-label">Участники</div>
+          <div class="f-label">Участники<span class="p-count"></span></div>
           <div class="chips-input"><input class="p-input" type="text" placeholder="Добавьте участников" autocomplete="off" enterkeyhint="enter" aria-label="Участники"></div>
           <ul class="sugg p-sugg" role="listbox" hidden></ul>
           <div class="f-hint">Имя или email. Enter или запятая — добавить</div>
@@ -4044,6 +4082,7 @@
           `<span class="pchip" title="${esc(p.email || p.name)}">${avatar(p, 22)}<span class="pchip-n">${esc(personLabel(p))}</span><button type="button" data-rm="${i}" aria-label="Убрать ${esc(personLabel(p))}">${icon('close', 14)}</button></span>`);
       });
       pIn.placeholder = f.participants.length ? 'Ещё участник' : 'Добавьте участников';
+      q('.p-count').textContent = f.participants.length ? ` · ${f.participants.length}` : '';
     }
     function addPeople(text) {
       String(text).split(/[,;\n]+/).forEach(t => {
