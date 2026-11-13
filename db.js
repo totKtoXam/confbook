@@ -147,6 +147,8 @@ alter table users add column if not exists show_desc boolean not null default fa
 -- описание с оформлением (Rich HTML Telegram, очищено richtext.js); description — тот же текст без оформления
 alter table bookings add column if not exists description_html text not null default '';
 alter table users add column if not exists is_admin boolean not null default false;
+-- администратор выбрал в профиле «как обычный пользователь»: права администратора не действуют, пока не вернёт
+alter table users add column if not exists as_user boolean not null default false;
 -- заблокирован проверкой группы (а не администратором): вернётся в группу — разблокируется сам
 alter table users add column if not exists blocked_by_group boolean not null default false;
 -- кем был до блокировки проверкой группы: ждавший проверки, вернувшись в группу, снова ждёт её (если доступ не по группе)
@@ -914,7 +916,7 @@ async function revokeSession(token) {
 
 const USER_SELECT = `
   select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify, u.status,
-         u.remind_min, u.show_desc, u.default_room_id, u.is_admin, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
+         u.remind_min, u.show_desc, u.default_room_id, u.is_admin, u.as_user, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
   left join people p on p.tg_user_id = u.id
@@ -937,6 +939,7 @@ const toUser = r => {
     byGroup: r.blocked_by_group,
     blockedFrom: r.blocked_from,
     appointed: r.is_admin,
+    asUser: r.as_user,
     person: r.person_id ? { id: r.person_id, name: r.person_name, email: r.person_email } : null,
     team: r.team,
   };
@@ -1088,6 +1091,13 @@ async function countPendingUsers() {
 // Назначенные администраторы (главные заданы в ADMIN_TG_IDS и в базе не хранятся)
 async function listAppointed() {
   return (await pool.query('select id from users where is_admin')).rows.map(x => Number(x.id));
+}
+// администраторы в режиме обычного пользователя
+async function listAsUser() {
+  return (await pool.query('select id from users where as_user')).rows.map(x => Number(x.id));
+}
+async function setAsUser(id, on) {
+  await pool.query('update users set as_user = $2 where id = $1', [id, on]);
 }
 async function setAppointed(id, on) {
   return (await pool.query('update users set is_admin = $2 where id = $1 returning id', [id, on])).rowCount > 0;
@@ -1646,6 +1656,6 @@ module.exports = {
   listWatches, addWatch, removeWatch, takeFreedWatches, dropOwnWatches, listFollows, setFollow,
   listRooms, addRoom, updateRoom,
   listTeams, getTeam, addTeam, updateTeam, deleteTeam, setTeamChat, syncTeams, addTeamMemberTg, removeTeamMemberTg, teamChats, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
-  takeDueTeamReminders, teamMembership, applyTeamChange, tgOfPeople,
+  takeDueTeamReminders, teamMembership, listAsUser, setAsUser, applyTeamChange, tgOfPeople,
   SESSION_DAYS, ROOM_TZ,
 };

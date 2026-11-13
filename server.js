@@ -160,10 +160,22 @@ function parseRepeat(r, date) {
 // а заблокировать администратора не может никто.
 const ADMIN_IDS = (process.env.ADMIN_TG_IDS || '757051459').split(',').map(s => Number(s.trim())).filter(Boolean);
 let appointed = new Set(); // назначенные администраторы, из базы
+// Администратор может переключиться в профиле на обычного пользователя (asUser): тогда его права администратора
+// не действуют — ни в приложении, ни в боте, — и задачи администратора (модерация, отчёты) ему не приходят, пока он
+// не вернётся. Его по-прежнему нельзя заблокировать, а вернуться он может в любой момент
+let asUser = new Set(); // администраторы в режиме обычного пользователя, из базы
 const isRoot = id => ADMIN_IDS.includes(Number(id));
-const isAdmin = id => isRoot(id) || appointed.has(Number(id));
-const allAdmins = () => [...new Set([...ADMIN_IDS, ...appointed])];
-const withRoles = u => ({ ...u, admin: isAdmin(u.id), root: isRoot(u.id) });
+const realAdmin = id => isRoot(id) || appointed.has(Number(id));
+const isAdmin = id => realAdmin(id) && !asUser.has(Number(id));
+// кому идут задачи администратора; если все переключились на обычного пользователя — всё равно всем
+const allAdmins = () => {
+  const all = [...new Set([...ADMIN_IDS, ...appointed])], on = all.filter(id => !asUser.has(id));
+  return on.length ? on : all;
+};
+// роли других людей (список пользователей в администрировании) — настоящие, независимо от их режима
+const withRoles = u => ({ ...u, admin: realAdmin(u.id), root: isRoot(u.id) });
+// свои права: canAdmin — может включить режим администратора
+const setRoles = u => Object.assign(u, { admin: isAdmin(u.id), root: isRoot(u.id) && isAdmin(u.id), canAdmin: realAdmin(u.id) });
 
 // Менять и отменять бронь могут автор, тот, кто бронировал, и администратор (онлайн-созвон — без администратора:
 // он его не видит). Без входа (нет токена) — все.
@@ -284,7 +296,7 @@ async function touchUser(from) {
     r.byGroup = false;
   }
   if (r.created) {
-    if (isAdmin(r.id)) await db.setUserStatus(r.id, 'approved', r.id);
+    if (realAdmin(r.id)) await db.setUserStatus(r.id, 'approved', r.id);
     // при доступе по группе модерации нет: участника подтвердит проверка группы
     else if (!gateOn()) moderate(r.id).catch(e => console.error('Модерация:', e.message));
     broadcast({ type: 'directory' });
@@ -975,7 +987,7 @@ async function botModerate(me, userId, action) {
     return { toast: 'Подтверждён', html: text + '\n\n✅ Подтверждён.', keyboard: [adminRow()] };
   }
   if (u.status === 'blocked') return { toast: 'Уже заблокирован', html: text + statusLine(u), keyboard: [adminRow()] };
-  if (isAdmin(u.id)) return { toast: 'Администратора заблокировать нельзя', alert: true };
+  if (realAdmin(u.id)) return { toast: 'Администратора заблокировать нельзя', alert: true };
   pendingBlock.set(me.id, { userId: u.id, exp: Date.now() + LOGIN_TTL });
   return {
     html: text + `\n\nЧтобы заблокировать, отправьте сюда <code>${esc(blockWord(u))}</code>.`,
@@ -1056,7 +1068,7 @@ async function runSweep(manual, by) {
       if (u.personId && ok !== u.inGroup) marks.push({ id: u.personId, name: u.name, ok });
       if (u.status === 'approved') active++;
       if (ok && u.status === 'blocked') { if (await reopenAccess(u.id)) res.unblocked.push(u.name); }
-      else if (!ok && u.status !== 'blocked') (isAdmin(u.id) ? res.skipped : gone).push(u);
+      else if (!ok && u.status !== 'blocked') (realAdmin(u.id) ? res.skipped : gone).push(u);
     }
     // справочник: кто не входил в Переговорку, но его Telegram id известен — вступал в группу или был удалён
     for (const p of await db.listPeopleCheck()) {
@@ -1253,7 +1265,7 @@ async function currentUser(req) {
   const init = req.headers['x-telegram-init-data'];
   const sid = cookies(req)[COOKIE];
   const u = init ? await userFromInitData(String(init)) : sid ? await db.sessionUser(sid) : null;
-  if (u) { u.admin = isAdmin(u.id); u.root = isRoot(u.id); }
+  if (u) setRoles(u);
   return u;
 }
 
@@ -1383,7 +1395,7 @@ async function handleAuth(req, res, url) {
     logins.delete(code);
     const s = await db.createSession(l.userId);
     setSessionCookie(req, res, s.token, s.maxAge);
-    return send(res, 200, { user: await db.getUser(l.userId) });
+    return send(res, 200, { user: setRoles(await db.getUser(l.userId)) });
   }
   if (url.pathname === '/api/auth/webapp' && req.method === 'POST') {
     const { initData } = (await readBody(req)) || {};
@@ -1394,7 +1406,7 @@ async function handleAuth(req, res, url) {
     if (!(await hasAccess(await db.getUser(u.id)))) return send(res, 403, NOT_MEMBER);
     const s = await db.createSession(u.id);
     setSessionCookie(req, res, s.token, s.maxAge);
-    return send(res, 200, { user: await db.getUser(u.id) });
+    return send(res, 200, { user: setRoles(await db.getUser(u.id)) });
   }
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
     const sid = cookies(req)[COOKIE];
@@ -1447,6 +1459,8 @@ async function handleAdmin(req, res, url, user) {
       if (on && target.status === 'blocked') return send(res, 400, { error: 'Сначала разблокируйте пользователя' });
       await db.setAppointed(target.id, on);
       if (on) appointed.add(target.id); else appointed.delete(target.id);
+      // снятого — без режима обычного пользователя: назначат снова — сразу администратор
+      if (!on && asUser.delete(target.id)) await db.setAsUser(target.id, false);
       if (on && target.status === 'pending') await db.setUserStatus(target.id, 'approved', user.id);
       // о смене роли — в любом случае, даже если человек выключил сообщения бота
       informLater([target.id], on
@@ -1458,13 +1472,13 @@ async function handleAdmin(req, res, url, user) {
       broadcast({ type: 'users' });
       broadcast({ type: 'role', id: target.id });
     } else if (action === 'block') {
-      if (isAdmin(target.id)) {
+      if (realAdmin(target.id)) {
         return send(res, 400, { error: user.root ? 'Сначала снимите с него права администратора' : 'Администратора заблокировать нельзя' });
       }
       if (!same(confirm, blockWord(target))) return send(res, 400, { error: `Введите ${blockWord(target)}, чтобы подтвердить` });
       cancelled = await doBlock(target.id, user.id);
     } else if (action === 'delete') {
-      if (isAdmin(target.id)) {
+      if (realAdmin(target.id)) {
         return send(res, 400, { error: user.root ? 'Сначала снимите с него права администратора' : 'Администратора удалить нельзя' });
       }
       if (!same(confirm, blockWord(target))) return send(res, 400, { error: `Введите ${blockWord(target)}, чтобы подтвердить` });
@@ -1661,10 +1675,15 @@ async function handleApi(req, res, url) {
       initCache.clear();
       broadcast({ type: 'names' });
     }
-    const fresh = await db.getUser(user.id);
-    fresh.admin = user.admin;
-    fresh.root = user.root;
-    return send(res, 200, { user: fresh });
+    // режим: администратор или обычный пользователь — запоминается, действует во всех вкладках и в боте
+    if (typeof body.asUser === 'boolean' && body.asUser !== asUser.has(user.id)) {
+      if (!realAdmin(user.id)) return send(res, 403, { error: 'Только для администратора' });
+      await db.setAsUser(user.id, body.asUser);
+      if (body.asUser) asUser.add(user.id); else asUser.delete(user.id);
+      sendTo(user.id, { type: 'role', id: user.id });
+    }
+    const fresh = setRoles(await db.getUser(user.id));
+    return send(res, 200, { user: fresh, ...(fresh.admin && { pendingUsers: await db.countPendingUsers() }) });
   }
 
   if (url.pathname === '/api/events' && req.method === 'GET') {
@@ -2218,6 +2237,7 @@ const server = http.createServer(async (req, res) => {
   await db.migrate();
   settings = await db.getSettings();
   appointed = new Set(await db.listAppointed());
+  asUser = new Set(await db.listAsUser());
   await syncTeamBookings();
   botToken = settings.bot_token || BOT_TOKEN;
   if (botToken) startBot(botToken); // сервер не ждёт бота: при недоступной сети тот подключится позже сам

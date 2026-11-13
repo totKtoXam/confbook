@@ -400,6 +400,14 @@
     await startRemote();
   }
 
+  // права изменились (назначили, сняли, переключил режим): брони и команды видны иначе
+  async function roleChanged() {
+    await Promise.all([loadRemoteEvents(), loadTeams()]);
+    renderUser();
+    if (!state.me.admin && adminView) adminView.close();
+    if (teamsView) teamsView.reload();
+    refresh();
+  }
   // свежие данные о себе: права администратора и сколько пользователей ждут проверки
   async function loadMe() {
     const r = await api('GET', 'api/me');
@@ -706,7 +714,7 @@
     } else if (msg.type === 'role') {
       // главный администратор назначил или снял меня — меню и панель должны это отразить
       if (state.me && msg.id === state.me.id) {
-        loadMe().then(() => { renderUser(); if (!state.me.admin && adminView) adminView.close(); }, () => {});
+        loadMe().then(roleChanged).catch(() => {});
       }
       return;
     } else return;
@@ -1187,7 +1195,9 @@
       ${sheet ? '' : item('mine', 'event', 'Мои брони', mine ? `<span class="badge">${mine}</span>` : '')}
       ${item('find', 'search', 'Найти свободное время')}
       ${item('teams', 'team', 'Команды')}
-      ${u.admin ? item('admin', 'shield', 'Администрирование', state.pendingUsers ? `<span class="badge warn" title="Ждут проверки">${state.pendingUsers}</span>` : '') : ''}
+      ${u.canAdmin ? `<label class="menu-item" title="Выключите, чтобы видеть Переговорку как обычный пользователь — без прав администратора">${icon('shield', 20)}<span>Режим администратора</span><span class="spacer"></span>
+        <input type="checkbox" class="switch" data-admin-mode${u.admin ? ' checked' : ''} aria-label="Режим администратора"></label>` : ''}
+      ${u.admin ? item('admin', 'tune', 'Администрирование', state.pendingUsers ? `<span class="badge warn" title="Ждут проверки">${state.pendingUsers}</span>` : '') : ''}
       ${item('name', 'edit', 'Изменить имя')}
       ${homeScreen === 'missed' || homeScreen === 'unknown' ? item('home', 'add_home', 'Добавить на главный экран') : ''}
       ${inTg ? '' : item('logout', 'logout', 'Выйти')}
@@ -1205,6 +1215,20 @@
       else if (a === 'teams') openTeams();
       else if (a === 'admin') openAdmin();
       else if (a === 'home') { try { tg.addToHomeScreen(); } catch { snackbar('Этот клиент Telegram не умеет добавлять ярлыки'); } }
+    });
+    $('[data-admin-mode]', el)?.addEventListener('change', async e => {
+      const sw = e.target, on = sw.checked;
+      sw.disabled = true;
+      haptic();
+      try {
+        const r = await api('PUT', 'api/me', { asUser: !on });
+        state.me = r.user;
+        state.pendingUsers = r.pendingUsers || 0;
+        await roleChanged();
+        closeLayer(L);
+        openUserMenu();
+        snackbar(on ? 'Режим администратора включён' : 'Вы — обычный пользователь. Вернуться — в этом же меню');
+      } catch (x) { sw.checked = !on; sw.disabled = false; snackbar(x.message); }
     });
     if (sheet) return;
     const r = $('#userBtn').getBoundingClientRect();
