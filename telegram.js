@@ -47,8 +47,7 @@ async function checkToken(token) {
 //   onConfirm(code, from) → { name } | { denied: текст } | null (код устарел).
 // Кнопки в уведомлениях: onAction(data, from) → { toast, alert, html, rich, keyboard } — ответ всплывашкой
 //   и новый текст или новые кнопки сообщения. Оформленное сообщение (Rich HTML) правится только целиком — rich вместе
-//   с keyboard; без rich правится лишь обычное. { ephemeral: { html, rich, keyboard, toast } } — ответ в группе,
-//   который видит только нажавший (эфемерное сообщение); не удалось — toast всплывашкой.
+//   с keyboard; без rich правится лишь обычное. Только toast — сообщение не меняется.
 // Текст в личке и в группах: onText(message) → true, если сообщение обработано (подтверждение блокировки, бронь).
 // Вход и выход участников группы (приходят, только если бот — администратор группы): onMember(chat_member).
 // Любое сообщение в группе, не только текст: onGroupMessage(message) — кто пишет, тот в группе.
@@ -156,38 +155,10 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
     } else res = (onAction && await onAction(data, q.from)) || { toast: 'Кнопка больше не работает' };
 
     const group = msg && msg.chat.type !== 'private';
-    // личный ответ в группе: эфемерное сообщение видит только нажавший; не вышло — всплывашка с res.ephemeral.toast
-    if (res.ephemeral && msg) {
-      const e = res.ephemeral;
-      try {
-        await send(msg.chat.id, e.html, { rich: e.rich, keyboard: e.keyboard, ephemeral: { callback_query_id: q.id },
-          threadId: (msg.is_topic_message && msg.message_thread_id) || undefined });
-      } catch (err) {
-        console.error('Telegram: личный ответ в группе —', err.message);
-        res = { toast: e.toast, alert: true };
-      }
-    }
     await call('answerCallbackQuery', {
       callback_query_id: q.id, ...(res.toast && { text: res.toast, show_alert: !!res.alert }),
     }).catch(() => {});
-    if (!msg || res.ephemeral) return;
-    // кнопка на эфемерном сообщении — его правят отдельными методами, оформленным, если есть rich
-    if (msg.ephemeral_message_id) {
-      const target = { chat_id: msg.chat.id, receiver_user_id: q.from.id, ephemeral_message_id: msg.ephemeral_message_id };
-      if (res.rich) {
-        try {
-          await call('editEphemeralMessageText', { ...target, rich_message: { html: withButtons(res.rich, res.keyboard, group) } });
-          return;
-        } catch (e) { console.error('Telegram: правка личного сообщения —', e.message); }
-      }
-      if (res.html) {
-        await call('editEphemeralMessageText', { ...target, text: res.html, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
-          ...(res.keyboard && { reply_markup: markup(res.keyboard, group) }) }).catch(() => {});
-      } else if (res.keyboard) {
-        await call('editEphemeralMessageReplyMarkup', { ...target, reply_markup: markup(res.keyboard, group) }).catch(() => {});
-      }
-      return;
-    }
+    if (!msg) return;
     // оформленное сообщение правим целиком — его кнопки внутри текста; не приняли — обычным текстом
     if (msg.rich_message && res.rich) {
       try {

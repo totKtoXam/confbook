@@ -335,6 +335,7 @@ const botHandlers = {
     if ((m = data.match(/^rsvp:([\w-]{1,64}):([yn])$/))) return botRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^rsvps:([\w-]{1,64}):([yn])$/))) return botSeriesRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^my:([\w-]{1,61})$/))) return botMyAnswer(me, m[1]);
+    if ((m = data.match(/^gr:([\w-]{1,59}):([yn])$/))) return botGroupRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^cr:(\d+):([ar])$/))) return botDecide(me, Number(m[1]), m[2] === 'a');
     if ((m = data.match(/^mod:(\d+):(ok|block|keep)$/))) return botModerate(me, Number(m[1]), m[2]);
     if ((m = data.match(/^tb:(\w{1,32}):([yn])$/))) return textDraftDecide(me, m[1], m[2] === 'y');
@@ -871,10 +872,11 @@ function notifyGroup(kind, ev, by, reason, mention = [], was = null) {
     }),
   });
   const keyboard = [
+    // участники отвечают прямо здесь — каждый за себя
+    kind !== 'cancelled' && groupRsvpRow(ev),
     // позванным — сразу кнопка на созвон
     kind !== 'cancelled' && who && joinRow(ev),
     kind !== 'cancelled' && openRow(ev),
-    kind !== 'cancelled' && myRow(ev),
     who && bot.username && [{ text: 'Открыть бота', url: `https://t.me/${bot.username}` }],
   ].filter(Boolean);
   const sent = new Set();
@@ -1095,7 +1097,7 @@ async function sendTeamReminders() {
     if (!ev || ev.deleted) continue;
     bot.notify(r.chatId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev)}`, {
       threadId: Number(r.topicId) || undefined,
-      keyboard: [joinAnyRow(ev), openRow(ev), myRow(ev)].filter(Boolean),
+      keyboard: [groupRsvpRow(ev), joinAnyRow(ev), openRow(ev)].filter(Boolean),
       rich: evRich(ev, { head: `⏰ Встреча ${tgTime(ev.date, ev.start, 'r', `через ${r.leftMin} мин`)}`, people: true }),
     });
   }
@@ -1159,27 +1161,26 @@ async function botSeriesRsvp(me, seriesId, answer) {
   };
 }
 
-// «Мой ответ» под сообщением о встрече в группе: нажавший видит свою карточку эфемерным сообщением, остальные — нет.
-// Участник — с его ответом и кнопками «Приду» / «Не приду» (их нажатия правят эту же карточку), не участник — что его
-// нет в списке. Детали — как в календаре: скрытые от него («Занято») не показываем.
-const myRow = ev => (ev.participants.length && `my:${ev.id}`.length <= 64 ? [{ text: 'Мой ответ', data: `my:${ev.id}` }] : null);
+// «Приду» / «Не приду» под сообщением о встрече в группе: отвечает тот, кто нажал, — ответ сохраняется,
+// ему всплывашка, сообщение в группе не меняется (оно одно на всех). Не участнику — что его нет в списке.
+const groupRsvpRow = ev => (ev.participants.length && `gr:${ev.id}:y`.length <= 64
+  ? [{ text: 'Приду', data: `gr:${ev.id}:y`, style: 'success' }, { text: 'Не приду', data: `gr:${ev.id}:n`, style: 'danger' }] : null);
+async function botGroupRsvp(me, id, answer) {
+  const ev = await rsvp(me, id, answer);
+  if (ev) return { toast: answer === 'accepted' ? '✅ Отметили: вы придёте' : '❌ Отметили: вы не придёте' };
+  const cur = await db.getBooking(id);
+  if (!cur || cur.deleted) return { toast: 'Встречу отменили', alert: true };
+  return { toast: 'Вас нет среди участников этой встречи — позвать вас может её автор', alert: true };
+}
+// «Мой ответ» — кнопка прежних сообщений в группе: показываем ответ всплывашкой
 async function botMyAnswer(me, id) {
   const ev = await db.getBooking(id);
   if (!ev || ev.deleted) return { toast: 'Встречу отменили', alert: true };
-  const toast = 'Ответить можно в личке с ботом или в календаре';
   const p = ev.participants.find(x => Number(x.tg) === me.id);
-  if (!p) {
-    const full = canSee(me.id, ev);
-    return { ephemeral: { toast,
-      html: `Вас нет среди участников этой встречи.\n\n${eventLines(ev, full)}`,
-      rich: evRich(ev, { head: 'Вас нет среди участников', full, footer: 'Позвать вас может автор встречи · видно только вам' }),
-      keyboard: [openRow(ev)] } };
-  }
+  if (!p) return { toast: 'Вас нет среди участников этой встречи — позвать вас может её автор', alert: true };
   const status = MARK[p.status] ? p.status : 'pending';
-  const head = { pending: '❔ Вы ещё не ответили', accepted: '✅ Вы придёте', declined: '❌ Вы не придёте' }[status];
-  return { ephemeral: { toast, keyboard: rsvpKeyboard(ev, status),
-    html: `${head}\n\n${eventLines(ev)}`,
-    rich: status === 'pending' ? evRich(ev, { head, people: true, viewer: me.id, footer: 'Видно только вам' }) : rsvpRich(ev, me.id, status) } };
+  return { toast: { pending: '❔ Вы ещё не ответили', accepted: '✅ Вы придёте', declined: '❌ Вы не придёте' }[status] +
+    ' — ответить можно в личке с ботом или в календаре', alert: true };
 }
 
 // ============ Модерация ============
