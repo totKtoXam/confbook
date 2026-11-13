@@ -233,6 +233,8 @@ const LEFT_GROUP_TEXT = 'Вас нет в рабочей группе Telegram, 
 const PENDING_LEFT_TEXT = 'Вас нет в рабочей группе Telegram, поэтому заявка на доступ к Переговорке закрыта. Вступите в группу — заявка снова попадёт на проверку администратору.';
 const leftText = u => (u.blockedFrom === 'pending' && !gateOn() ? PENDING_LEFT_TEXT : LEFT_GROUP_TEXT);
 const blockedText = u => (u.byGroup ? leftText(u) : 'Доступ к Переговорке закрыт администратором.');
+// сообщение бота о закрытом доступе: обычное и оформленное
+const closedMsg = text => ['⛔ ' + text, { rich: RICH.head('⛔ Доступ закрыт') + RICH.p(text) }];
 const blockedBody = u => ({ error: u.byGroup ? leftText(u) : BLOCKED.error, blocked: true });
 const gateOn = () => settings.group_access === '1' && !!settings.group_chat_id && !!bot;
 const members = new Map(); // id -> { ok, exp }
@@ -332,6 +334,7 @@ const botHandlers = {
     let m;
     if ((m = data.match(/^rsvp:([\w-]{1,64}):([yn])$/))) return botRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^rsvps:([\w-]{1,64}):([yn])$/))) return botSeriesRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
+    if ((m = data.match(/^my:([\w-]{1,61})$/))) return botMyAnswer(me, m[1]);
     if ((m = data.match(/^cr:(\d+):([ar])$/))) return botDecide(me, Number(m[1]), m[2] === 'a');
     if ((m = data.match(/^mod:(\d+):(ok|block|keep)$/))) return botModerate(me, Number(m[1]), m[2]);
     if ((m = data.match(/^tb:(\w{1,32}):([yn])$/))) return textDraftDecide(me, m[1], m[2] === 'y');
@@ -386,7 +389,7 @@ const botHandlers = {
     const u = await db.getUser(msg.from.id);
     if (u?.status === 'blocked' && u.byGroup && sweepOn()) Object.assign(u, await touchUser(msg.from));
     if (u && u.status === 'blocked') {
-      await bot.notify(msg.chat.id, '⛔ ' + blockedText(u));
+      await bot.notify(msg.chat.id, ...closedMsg(blockedText(u)));
       return true;
     }
     const p = pendingBlock.get(msg.from.id);
@@ -394,14 +397,16 @@ const botHandlers = {
     const target = await db.getUser(p.userId);
     if (!target) { pendingBlock.delete(msg.from.id); return false; }
     if (!same(msg.text, blockWord(target))) {
-      await bot.notify(msg.chat.id,
-        `Не совпадает. Чтобы заблокировать, отправьте <code>${esc(blockWord(target))}</code> — или нажмите «Не блокировать».`);
+      const again = `Чтобы заблокировать, отправьте <code>${esc(blockWord(target))}</code> — или нажмите «Не блокировать».`;
+      await bot.notify(msg.chat.id, `Не совпадает. ${again}`, { rich: RICH.head('Не совпадает') + RICH.p(again) });
       return true;
     }
     pendingBlock.delete(msg.from.id);
     const n = await doBlock(target.id, msg.from.id);
-    await bot.notify(msg.chat.id,
-      `⛔ <b>${esc(target.name)}</b> заблокирован.` + (n ? ` Отменено броней: ${n}.` : ' Будущих броней у него не было.'));
+    const cancelled = n ? `Отменено броней: ${n}.` : 'Будущих броней у него не было.';
+    await bot.notify(msg.chat.id, `⛔ <b>${esc(target.name)}</b> заблокирован. ${cancelled}`, {
+      rich: RICH.head(`⛔ ${personRich(target.name, target.id)} заблокирован`) + RICH.p(cancelled),
+    });
     return true;
   },
 };
@@ -425,19 +430,27 @@ const NUDGE_BEFORE = 15, NUDGE_EVERY = 5 * 60000;
 const nudged = new Map(); // id брони:id пользователя -> когда напомнили
 setInterval(() => { const t = Date.now(); for (const [k, v] of nudged) if (t - v > NUDGE_EVERY) nudged.delete(k); }, 60000).unref();
 
-const textBookedKeyboard = ev => [[{ text: 'Отменить бронь', data: `tc:${ev.id}` }], openRow(ev)];
+const textBookedKeyboard = ev => [[{ text: 'Отменить бронь', data: `tc:${ev.id}`, style: 'danger' }], openRow(ev)];
+const bookedRich = ev => evRich(ev, { head: '✅ Забронировано' });
+const textFormatRich = () => '<pre>Бронь\n05.11.2025\n17:00-18:30\nТема — необязательно</pre>' +
+  RICH.list(['дата — числом или словом: сегодня, завтра, послезавтра;', 'тема — с новой строки, её можно не писать.']);
 
 async function textBooking(msg) {
   const p = parseBookingText(msg.text, localNow());
   if (!p) return false;
-  const reply = (html, keyboard) => bot.notify(msg.chat.id, html, {
-    keyboard, replyTo: msg.message_id, threadId: msg.is_topic_message ? msg.message_thread_id : undefined,
+  const reply = (html, keyboard, rich) => bot.notify(msg.chat.id, html, {
+    keyboard, rich, replyTo: msg.message_id, threadId: msg.is_topic_message ? msg.message_thread_id : undefined,
   });
   const r = await touchUser(msg.from);
   const me = await db.getUser(r.id);
-  if (me.status === 'blocked') { await reply('⛔ ' + blockedText(me)); return true; }
-  if (!(await hasAccess(me))) { await reply('⛔ ' + NOT_MEMBER_TEXT); return true; }
-  if (p.error) { await reply(`⚠️ ${esc(p.error)}\n\nФормат:\n${TEXT_FORMAT}`); return true; }
+  const closed = text => { const [html, o] = closedMsg(text); return reply(html, undefined, o.rich); };
+  if (me.status === 'blocked') { await closed(blockedText(me)); return true; }
+  if (!(await hasAccess(me))) { await closed(NOT_MEMBER_TEXT); return true; }
+  if (p.error) {
+    await reply(`⚠️ ${esc(p.error)}\n\nФормат:\n${TEXT_FORMAT}`, undefined,
+      RICH.head(`⚠️ ${esc(p.error)}`) + RICH.p('Целиком — так:') + textFormatRich());
+    return true;
+  }
   const ev = {
     id: crypto.randomUUID(), title: p.title || `Бронь — ${me.name}`, date: p.date, start: p.start, end: p.end,
     description: '', descriptionHtml: '', links: [], participants: [], author: me.person ? { id: me.person.id } : null,
@@ -446,12 +459,14 @@ async function textBooking(msg) {
   if (settings.text_confirm === '1') {
     const key = crypto.randomBytes(8).toString('hex');
     drafts.set(key, { userId: me.id, ev, chatId: msg.chat.id, exp: Date.now() + LOGIN_TTL });
-    await reply(`Забронировать?\n\n${eventLines({ ...ev, author: null, participants: [] })}`,
-      [[{ text: '✅ Забронировать', data: `tb:${key}:y` }, { text: 'Отмена', data: `tb:${key}:n` }]]);
+    const draft = { ...ev, author: null, participants: [] };
+    await reply(`Забронировать?\n\n${eventLines(draft)}`,
+      [[{ text: 'Забронировать', data: `tb:${key}:y`, style: 'success' }, { text: 'Отмена', data: `tb:${key}:n` }]],
+      evRich(draft, { head: 'Забронировать?' }));
     return true;
   }
   const res = await bookFromText(me, ev, msg.chat);
-  await reply(res.html, res.keyboard);
+  await reply(res.html, res.keyboard, res.rich);
   return true;
 }
 
@@ -459,10 +474,15 @@ async function bookFromText(me, ev, chat) {
   me.admin = isAdmin(me.id);
   const r = await db.saveBooking(ev, me.id);
   if (r.conflict) {
-    const c = r.conflict, who = c.author?.name || c.createdBy?.name;
+    const c = r.conflict, who = c.author?.name || c.createdBy?.name, seen = canSee(me.id, c);
+    const again = 'Выберите другое время и отправьте сообщение ещё раз.';
     return {
-      html: `⛔ Зал занят: ${canSee(me.id, c) ? `<b>${esc(c.title)}</b>, ` : ''}${fmtMin(c.start)}–${fmtMin(c.end)}` + (who ? ` (${esc(who)})` : '') +
-        '\n\nВыберите другое время и отправьте сообщение ещё раз.',
+      html: `⛔ Зал занят: ${seen ? `<b>${esc(c.title)}</b>, ` : ''}${fmtMin(c.start)}–${fmtMin(c.end)}` + (who ? ` (${esc(who)})` : '') +
+        `\n\n${again}`,
+      rich: RICH.head('⛔ Зал занят') + RICH.table([
+        ['Занято', `${tgTime(c.date, c.start, 't', fmtMin(c.start))}–${tgTime(c.date, c.end, 't', fmtMin(c.end))}` + (seen ? ` · ${esc(c.title)}` : '')],
+        who && ['Кем', esc(who)],
+      ]) + RICH.p(again),
       keyboard: [openRow(c)],
     };
   }
@@ -471,15 +491,16 @@ async function bookFromText(me, ev, chat) {
   notifySaved(r.event, r.notify, me);
   // в группу, где забронировали, бот уже ответил — второе сообщение туда не нужно
   if (!isGroupChat(chat)) notifyGroup('created', r.event, me);
-  return { ok: true, html: `✅ Забронировано\n\n${eventLines(r.event)}`, keyboard: textBookedKeyboard(r.event) };
+  return { ok: true, html: `✅ Забронировано\n\n${eventLines(r.event)}`, rich: bookedRich(r.event), keyboard: textBookedKeyboard(r.event) };
 }
 
+const notCreated = (html, toast) => ({ toast, html, rich: RICH.head('Бронь не создана') + RICH.p(html.replace(/^Бронь не создана[.:]\s*/, '')) });
 async function textDraftDecide(me, key, yes) {
   const d = drafts.get(key);
-  if (!d) return { toast: 'Черновик устарел — отправьте сообщение ещё раз', html: 'Бронь не создана: черновик устарел.' };
+  if (!d) return notCreated('Бронь не создана: черновик устарел.', 'Черновик устарел — отправьте сообщение ещё раз');
   if (d.userId !== me.id) return { toast: 'Подтвердить может только тот, кто бронирует', alert: true };
   drafts.delete(key);
-  if (!yes) return { toast: 'Бронь не создана', html: 'Бронь не создана.' };
+  if (!yes) return notCreated('Бронь не создана.', 'Бронь не создана');
   const res = await bookFromText(me, d.ev, { id: d.chatId });
   return { toast: res.ok ? 'Забронировано' : 'Зал занят', ...res };
 }
@@ -487,14 +508,23 @@ async function textDraftDecide(me, key, yes) {
 // «Отменить бронь» под ответом бота: сначала переспрашиваем, потом отменяем
 async function textCancel(me, id, step) {
   const ev = await db.getBooking(id);
-  if (!ev || ev.deleted) return { toast: 'Бронь уже отменена', keyboard: [] };
+  const gone = { toast: 'Бронь уже отменена', keyboard: [], rich: RICH.head('🚫 Бронь уже отменена') };
+  if (!ev || ev.deleted) return gone;
   if (!canEdit(me, ev)) return { toast: 'Отменить бронь могут автор, тот, кто бронировал, и администратор', alert: true };
-  if (step === 'n') return { keyboard: textBookedKeyboard(ev) };
-  if (step !== 'y') return { keyboard: [[{ text: 'Да, отменить', data: `tcy:${id}` }, { text: 'Нет', data: `tcn:${id}` }]] };
+  if (step === 'n') return { keyboard: textBookedKeyboard(ev), rich: bookedRich(ev) };
+  if (step !== 'y') {
+    return {
+      keyboard: [[{ text: 'Да, отменить', data: `tcy:${id}`, style: 'danger' }, { text: 'Нет', data: `tcn:${id}` }]],
+      rich: bookedRich(ev) + RICH.p('<b>Отменить бронь?</b>'),
+    };
+  }
   const r = await db.cancelBooking(id, me.id, 'отменено в Telegram');
-  if (!r) return { toast: 'Бронь уже отменена', keyboard: [] };
+  if (!r) return gone;
   afterCancel(r.event, r.notify, me, '');
-  return { toast: 'Бронь отменена', html: `🚫 Бронь отменена\n\n${eventLines(r.event)}\n\nОтменил: ${esc(me.name)}` };
+  return {
+    toast: 'Бронь отменена', html: `🚫 Бронь отменена\n\n${eventLines(r.event)}\n\nОтменил: ${esc(me.name)}`,
+    rich: evRich(r.event, { head: '🚫 Бронь отменена', strike: true, footer: `Отменил: ${esc(me.name)}` }),
+  };
 }
 
 // Вебхук: на https-адресе Telegram сам присылает обновления на <PUBLIC_URL>tg-hook с секретом в заголовке.
@@ -557,7 +587,9 @@ function confLink(ev) {
   }
   return null;
 }
-const joinRow = ev => { const c = confLink(ev); return c ? [{ text: `🎥 Подключиться: ${c.name}`, url: c.url }] : null; };
+const joinRow = ev => { const c = confLink(ev); return c ? [{ text: `Подключиться · ${c.name}`, url: c.url, style: 'primary' }] : null; };
+// в напоминаниях — и просто первая ссылка, если она не на известный сервис созвонов
+const joinAnyRow = ev => joinRow(ev) || (ev.links[0] ? [{ text: 'Подключиться', url: ev.links[0], style: 'primary' }] : null);
 
 // full = false — для тех, кому детали не видны (группа, не участники): только время, автор и участники
 function eventLines(ev, full = true) {
@@ -572,6 +604,89 @@ function eventLines(ev, full = true) {
   if (meta.length) lines.push(meta.join(' · '));
   if (full && ev.links[0]) lines.push(`<a href="${esc(ev.links[0])}">${esc(ev.links[0])}</a>`);
   return lines.join('\n');
+}
+
+// ============ Оформленные сообщения (Rich HTML) ============
+// Бот пишет оформленными сообщениями: заголовок, тема, детали таблицей, время — <tg-time> (Telegram показывает его
+// в часовом поясе читателя), участники и длинное описание — раскрывашкой, кнопки — внутри сообщения (их дописывает
+// telegram.js). Обычный html у каждого сообщения — запасной: его бот шлёт, если Telegram оформленное не принял.
+const RICH = {
+  head: s => `<h3>${s}</h3>`,
+  title: (s, strike = false) => `<p><b>${strike ? `<s>${esc(s)}</s>` : esc(s)}</b></p>`,
+  p: s => (s ? `<p>${s.replace(/\n/g, '<br/>')}</p>` : ''),
+  table: rows => {
+    const r = rows.filter(Boolean);
+    return r.length ? `<table bordered compact>${r.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>` : '';
+  },
+  quote: (s, cite) => `<blockquote>${s.replace(/\n/g, '<br/>')}${cite ? `<cite>${cite}</cite>` : ''}</blockquote>`,
+  list: items => (items.length ? `<ul>${items.map(i => `<li>${i}</li>`).join('')}</ul>` : ''),
+  footer: s => (s ? `<footer>${s}</footer>` : ''),
+};
+// Обычное сообщение — оформленным: первый абзац — заголовок, остальные — абзацы (для коротких служебных сообщений)
+const richOf = html => {
+  const [head, ...rest] = html.trim().split(/\n{2,}/);
+  return RICH.head(head.replace(/\n/g, ' ')) + rest.map(RICH.p).join('');
+};
+// unix-время начала минуты min дня date в часовом поясе залов
+function unixAt(date, min) {
+  const [y, m, d] = date.split('-').map(Number);
+  const wall = Date.UTC(y, m - 1, d) / 1000 + min * 60;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: db.ROOM_TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  }).formatToParts(new Date(wall * 1000)).map(x => [x.type, Number(x.value)]));
+  return wall - (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) / 1000 - wall);
+}
+// format: w — день недели, D — дата, t — время, r — «через 10 минут»; текст внутри — как показать без <tg-time>
+const tgTime = (date, min, format, text) => `<tg-time unix="${unixAt(date, min)}" format="${format}">${esc(text)}</tg-time>`;
+const whenRich = w => `${tgTime(w.date, w.start, 'wDt', `${fmtDay(w.date)} · ${fmtMin(w.start)}`)}–${tgTime(w.date, w.end, 't', fmtMin(w.end))}`;
+const slotStrike = w => `<s>${esc(slotText(w))}</s>`;
+// человек — упоминанием, если известен его Telegram
+const personRich = (name, tg) => (Number(tg) > 0 ? `<a href="tg://user?id=${Number(tg)}">${esc(name)}</a>` : esc(name));
+const MARK = { accepted: '✅', declined: '❌' };
+const PEOPLE_MAX = 40;
+
+// Строки таблицы о встрече. full = false — детали скрыты («Занято»): только время, зал, автор и число участников.
+// was — прежнее время (перенос), strike — встречи больше нет, people — участники будут списком ниже, без строки с числом
+function evRows(ev, { full = true, was = null, strike = false, people = false } = {}) {
+  const c = full && confLink(ev);
+  return [
+    was && ['Было', slotStrike(was)],
+    [was ? 'Стало' : 'Когда', strike ? slotStrike(ev) : whenRich(ev)],
+    ev.series && !strike && ['Повтор', `🔁 ${esc(ruleText(ev.series))} до ${esc(fmtDate(ev.series.until))}`],
+    ['Где', ev.room ? esc(ev.room.name) : '💻 Онлайн'],
+    ev.author && ['Автор', full ? personRich(ev.author.name || ev.author.email, ev.author.userId) : esc(ev.author.name || ev.author.email)],
+    full && ev.team && [ev.teams.length > 1 ? 'Команды' : 'Команда', esc(ev.team)],
+    !strike && (c ? ['Созвон', `<a href="${esc(c.url)}">${esc(c.name)}</a>`]
+      : full && ev.links[0] && ['Ссылка', `<a href="${esc(ev.links[0])}">${esc(ev.links[0].replace(/^https?:\/\//, '').slice(0, 40))}</a>`]),
+    !(people && full) && ev.participants.length && ['Участников', String(ev.participants.length)],
+  ];
+}
+// Участники с ответами — раскрывашкой; viewer — Telegram id читателя: он — «Вы»
+function peopleRich(ev, viewer, open = false) {
+  const ps = ev.participants;
+  if (!ps.length) return '';
+  const n = s => ps.filter(p => (MARK[p.status] ? p.status : 'pending') === s).length;
+  const counts = [['✅', n('accepted')], ['❌', n('declined')], ['❔', n('pending')]].filter(x => x[1]).map(x => x.join(' ')).join(' · ');
+  const items = ps.slice(0, PEOPLE_MAX).map(p => `${MARK[p.status] || '❔'} ` +
+    (viewer && Number(p.tg) === Number(viewer) ? 'Вы' : personRich(p.name || p.email, p.tg)) + (ev.author && p.id === ev.author.id ? ' — автор' : ''));
+  if (ps.length > PEOPLE_MAX) items.push(`и ещё ${ps.length - PEOPLE_MAX}`);
+  return `<details${open ? ' open' : ''}><summary>Участники · ${ps.length} — ${counts}</summary>${RICH.list(items)}</details>`;
+}
+// Описание: короткое — как есть, длинное — раскрывашкой с началом текста в заголовке
+const DESC_SHORT = 280;
+function descRich(ev) {
+  const text = (ev.description || '').trim();
+  if (!text) return '';
+  const body = ev.descriptionHtml || RichText.fromText(text);
+  if (text.length <= DESC_SHORT) return body;
+  return `<details><summary>📝 ${esc(text.replace(/\s+/g, ' ').slice(0, 70).trimEnd())}…</summary>${body}</details>`;
+}
+// Сообщение о встрече: заголовок, тема, таблица, [участники], [описание], абзацы, подпись
+function evRich(ev, { head, full = true, was = null, strike = false, people = false, viewer = 0, open = false, desc = false, rows = [], paras = [], footer = '' }) {
+  return RICH.head(head) + RICH.title(full ? ev.title : 'Занято', strike) +
+    RICH.table([...evRows(ev, { full, was, strike, people }), ...rows]) +
+    (people && full ? peopleRich(ev, viewer, open) : '') + (desc && full ? descRich(ev) : '') +
+    paras.filter(Boolean).join('') + RICH.footer(footer);
 }
 
 // Сообщение с описанием встречи после деталей: { html, rich }. rich — оформленное (sendRichMessage, Rich HTML),
@@ -592,15 +707,23 @@ function descMsg(ev, before, after = '') {
   };
 }
 
-// Кнопки ответа на приглашение; выбранный ответ отмечен, второй можно нажать, чтобы передумать.
+// Кнопки ответа на приглашение: пока не ответил — «Приду» и «Не приду», ответил — только передумать.
 // all — ответ сразу на все встречи серии (в приглашении на повторяющуюся встречу)
 function rsvpKeyboard(ev, status = 'pending', all = false) {
   const data = a => (all && ev.series ? `rsvps:${ev.series.id}:${a}` : `rsvp:${ev.id}:${a}`);
   if (data('y').length > 64) return [openRow(ev)];
-  return [[
-    { text: status === 'declined' ? 'Приду' : '✅ Приду', data: data('y') },
-    { text: status === 'accepted' ? 'Не приду' : '❌ Не приду', data: data('n') },
-  ], joinRow(ev), openRow(ev)];
+  const yes = { text: status === 'declined' ? 'Всё-таки приду' : 'Приду', data: data('y'), style: 'success' };
+  const no = { text: status === 'accepted' ? 'Всё-таки не приду' : 'Не приду', data: data('n'), style: 'danger' };
+  return [status === 'accepted' ? [no] : status === 'declined' ? [yes] : [yes, no], joinRow(ev), openRow(ev)];
+}
+// Приглашение после ответа — то же сообщение: ответ в заголовке, участники раскрыты.
+// n — сколько встреч серии отмечено (ответ сразу на все)
+function rsvpRich(ev, viewer, status, n = 0) {
+  const head = (status === 'accepted' ? '✅ Вы придёте' : '❌ Вы не придёте') + (n ? ' на повторяющуюся встречу' : ' на встречу');
+  return evRich(ev, {
+    head, people: true, viewer, open: true,
+    footer: (n ? `Ответ — на ${n} ${plural(n, 'встречу', 'встречи', 'встреч')} · ` : '') + 'ответ можно поменять до начала',
+  });
 }
 
 // ============ Уведомления людям ============
@@ -626,25 +749,32 @@ const informLater = (...a) => inform(...a).catch(e => console.error('Уведо�
 // Новым участникам — приглашение с кнопками ответа, тем, у кого встречу перенесли, — просьба ответить заново.
 // all — сохранили сразу несколько встреч серии: одно сообщение, ответ — на все. Ошибки отправки не мешают сохранению.
 // Описание встречи — в приглашении тем, кто включил это в своих настройках (в просьбе ответить после переноса — нет).
-function notifySaved(ev, list, by, all = false) {
+// was — прежнее время (перенос одной встречи): в сообщении о переносе оно зачёркнуто рядом с новым.
+function notifySaved(ev, list, by, all = false, was = null) {
   if (!list.length) return;
   (hasDesc(ev) ? db.showDescUsers(list.map(n => n.tgId)) : Promise.resolve(new Set()))
     .catch(e => { console.error('Описание в приглашениях:', e.message); return new Set(); })
-    .then(withDesc => sendSaved(ev, list, by, all, withDesc));
+    .then(withDesc => sendSaved(ev, list, by, all, withDesc, was));
 }
-function sendSaved(ev, list, by, all, withDesc) {
+function sendSaved(ev, list, by, all, withDesc, was) {
   const tail = by ? `\n\nОт: ${esc(by.name)}` : '';
   const many = all && ev.series;
   for (const n of list) {
+    const moved = n.kind === 'moved';
     const why = n.team ? `\n\nВы в команде «${esc(n.team)}» — она идёт на эту встречу` : tail;
-    const title = n.kind === 'moved' ? (many ? 'Повторяющуюся встречу перенесли — вы придёте?' : 'Встречу перенесли — вы придёте?')
+    const title = moved ? (many ? 'Повторяющуюся встречу перенесли — вы придёте?' : 'Встречу перенесли — вы придёте?')
       : n.author ? (many ? 'Вас указали автором повторяющейся встречи' : 'Вас указали автором встречи')
         : many ? 'Вас пригласили на повторяющуюся встречу' : 'Вас пригласили на встречу';
-    const m = descMsg(n.kind !== 'moved' && withDesc.has(Number(n.tgId)) ? ev : { ...ev, description: '' },
-      `${n.kind === 'moved' ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}`, why);
-    informLater([n.tgId], { kind: n.kind === 'moved' ? 'moved' : 'invited', title, event: snap(ev),
+    const desc = !moved && withDesc.has(Number(n.tgId));
+    const m = descMsg(desc ? ev : { ...ev, description: '' }, `${moved ? '🕑' : '📅'} ${title}\n\n${eventLines(ev)}`, why);
+    const rich = evRich(ev, {
+      head: `${moved ? '🕑' : '📅'} ${title}`, was: moved && !many ? was : null, people: true, viewer: n.tgId, desc,
+      footer: n.team ? `Вы в команде «${esc(n.team)}» — она идёт на эту встречу`
+        : by ? `${moved ? 'Перенёс' : n.author ? 'Указал' : 'Пригласил'}: ${personRich(by.name, by.id)}` : '',
+    });
+    informLater([n.tgId], { kind: moved ? 'moved' : 'invited', title, event: snap(ev),
       note: n.team ? `Вы в команде «${n.team}»` : by ? `От: ${by.name}` : '' },
-      m.html, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [joinRow(ev), openRow(ev)], rich: m.rich });
+      m.html, { keyboard: n.rsvp ? rsvpKeyboard(ev, 'pending', many) : [joinRow(ev), openRow(ev)], rich });
   }
 }
 
@@ -691,8 +821,9 @@ async function flushSave(id) {
   const status = new Map(ev.participants.filter(p => p.tg).map(p => [Number(p.tg), p.status]));
   list = list.filter(n => (n.kind === 'moved' ? status.get(n.tgId) === 'pending'
     : status.has(n.tgId) || (n.author && ev.author?.userId === n.tgId)));
-  notifySaved(ev, list, q.by, q.all);
-  if (kind) notifyGroup(kind, ev, q.by, '', [...q.mention.values()]);
+  const was = !q.all && w && (w.date !== ev.date || w.start !== ev.start || w.end !== ev.end) ? w : null;
+  notifySaved(ev, list, q.by, q.all, was);
+  if (kind) notifyGroup(kind, ev, q.by, '', [...q.mention.values()], was);
 }
 // Бронь отменили: накопленное о ней больше не отправляем
 function dropPending(id) {
@@ -707,7 +838,10 @@ function notifyCancelled(ev, ids, by, reason) {
   informLater(ids, {
     kind: 'cancelled', title: 'Встречу отменили', event: snap(ev),
     note: [reason && `Причина: ${reason}`, by && `Отменил: ${by.name}`].filter(Boolean).join(' · '),
-  }, html);
+  }, html, {
+    rich: evRich(ev, { head: '🚫 Встречу отменили', strike: true, rows: [reason && ['Причина', esc(reason)]],
+      footer: by ? `Отменил: ${personRich(by.name, by.id)}` : '' }),
+  });
 }
 
 // Упоминание в группе того, кто ещё не запускал бота: по @username, иначе ссылкой на Telegram id
@@ -719,7 +853,7 @@ const START_BOT = 'Чтобы отвечать «Приду / Не приду» 
 // У команд брони может быть своя группа: туда — о новой, перенесённой и отменённой встрече, и залов, и онлайн-созвонов
 // (вдобавок к общей группе);
 // в одну и ту же группу и тему одно сообщение уходит один раз
-function notifyGroup(kind, ev, by, reason, mention = []) {
+function notifyGroup(kind, ev, by, reason, mention = [], was = null) {
   if (!bot) return;
   const who = mention.map(mentionHtml).join(', ');
   const head = { created: '📅 Новая встреча', moved: '🕑 Встречу перенесли', cancelled: '🚫 Встречу отменили' }[kind];
@@ -727,11 +861,20 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
   const tail = (reason ? `\n\nПричина: ${esc(reason)}` : '') + (by ? `\n${kind === 'cancelled' ? 'Отменил' : 'Забронировал'}: ${esc(by.name)}` : '') +
     (who ? `\n\n👋 ${who} — вас позвали на эту встречу. ${START_BOT}` : '');
   // описание — только в сообщении о новой встрече в группу команды, если команда его показывает
-  const fullMsg = (detail = false, desc = false) => descMsg(desc ? ev : { ...ev, description: '' }, `${head}\n\n${eventLines(ev, detail)}`, tail);
+  const fullMsg = (detail = false, desc = false) => ({
+    ...descMsg(desc ? ev : { ...ev, description: '' }, `${head}\n\n${eventLines(ev, detail)}`, tail),
+    rich: evRich(ev, {
+      head, full: detail, was: kind === 'moved' ? was : null, strike: kind === 'cancelled', desc,
+      rows: [reason && ['Причина', esc(reason)]],
+      paras: [who && RICH.quote(`👋 ${who} — вас позвали на эту встречу. ${START_BOT}`)],
+      footer: by ? `${{ cancelled: 'Отменил', moved: 'Перенёс' }[kind] || 'Забронировал'}: ${esc(by.name)}` : '',
+    }),
+  });
   const keyboard = [
     // позванным — сразу кнопка на созвон
     kind !== 'cancelled' && who && joinRow(ev),
     kind !== 'cancelled' && openRow(ev),
+    kind !== 'cancelled' && myRow(ev),
     who && bot.username && [{ text: 'Открыть бота', url: `https://t.me/${bot.username}` }],
   ].filter(Boolean);
   const sent = new Set();
@@ -744,10 +887,12 @@ function notifyGroup(kind, ev, by, reason, mention = []) {
   // онлайн-созвон видят только его участники — в общую группу о нём не пишем, в группу команды — пишем: это встреча команды
   if (settings.group_chat_id && ev.room) {
     const full = settings.group_notify === '1' && kind !== 'invited';
-    if (full) post(settings.group_chat_id, settings.group_topic_id, fullMsg().html);
+    if (full) { const m = fullMsg(); post(settings.group_chat_id, settings.group_topic_id, m.html, m.rich); }
     else if (mention.length) {
       post(settings.group_chat_id, settings.group_topic_id,
-        `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev, false)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`);
+        `👋 ${who}, вас позвали на встречу\n\n${eventLines(ev, false)}` + (by ? `\nПозвал: ${esc(by.name)}` : '') + `\n\n${START_BOT}`,
+        RICH.head('👋 Вас позвали на встречу') + RICH.p(who) + RICH.table(evRows(ev, { full: false })) + RICH.quote(START_BOT) +
+        RICH.footer(by ? `Позвал: ${esc(by.name)}` : ''));
     }
   }
   if (kind === 'invited' || !ev.teams?.length) return;
@@ -768,11 +913,24 @@ function requestText(req, ev) {
   return `${move ? '🕑 Просят перенести бронь' : '🙏 Просят отменить бронь'}\n\n${eventLines(ev)}\n\nПросит: <b>${esc(req.byName)}</b>` +
     (move && req.date ? `\nПредлагает: ${slotText(req)}` : '') + `\nПричина: ${esc(req.reason)}`;
 }
+// То же оформленным: что просят, причина — цитатой за подписью просившего; done — итог после решения
+// (просьба перенести, которую оставили, — предложенное время зачёркнуто; отменённая бронь — зачёркнута)
+function requestRich(req, ev, done = '', { kept = false, cancelled = false } = {}) {
+  const move = req.kind === 'move';
+  const head = done ? (move ? '🕑 Просили перенести бронь' : '🙏 Просили отменить бронь')
+    : move ? '🕑 Просят перенести бронь' : '🙏 Просят отменить бронь';
+  return evRich(ev, {
+    head, strike: cancelled,
+    rows: [move && req.date && [kept ? 'Предлагали' : 'Предлагают', kept ? slotStrike(req) : `<b>${whenRich(req)}</b>`]],
+    paras: [RICH.quote(esc(req.reason), `— ${personRich(req.byName, req.by)}`), done && RICH.p(`<b>${done}</b>`)],
+  });
+}
 // «Отменить бронь» или «Перенести на …» (если предложили время), «Оставить» и «Открыть в календаре»
 function requestKeyboard(req, ev) {
   const yes = req.kind !== 'move' ? 'Отменить бронь'
     : req.date && `Перенести на ${req.date === ev.date ? '' : fmtDate(req.date) + ', '}${fmtMin(req.start)}`;
-  return [[yes && { text: yes, data: `cr:${req.id}:a` }, { text: 'Оставить', data: `cr:${req.id}:r` }].filter(Boolean), openRow(ev)]
+  return [[yes && { text: yes, data: `cr:${req.id}:a`, style: req.kind !== 'move' ? 'danger' : 'primary' },
+    { text: 'Оставить', data: `cr:${req.id}:r` }].filter(Boolean), openRow(ev)]
     .filter(Boolean);
 }
 
@@ -792,7 +950,11 @@ function movedOnRequest(done, events, by) {
       note: `Было: ${slotText(w)}${by ? ` · Решение: ${by.name}` : ''}`,
     }, `✅ Бронь перенесли по вашей просьбе\n\n${eventLines(ev, full)}\n\nБыло: ${slotText(w)}` +
       (by ? `\nРешение: ${esc(by.name)}` : '') + (free ? '\nПрежнее время теперь свободно.' : ''),
-    { keyboard: free && WEBAPP_URL ? [[{ text: 'Забронировать прежнее время', app: bookUrl(w) }]] : undefined });
+    {
+      keyboard: free && WEBAPP_URL ? [[{ text: 'Забронировать прежнее время', app: bookUrl(w), style: 'primary' }]] : undefined,
+      rich: evRich(ev, { head: '✅ Бронь перенесли по вашей просьбе', full, was: w, paras: [free && RICH.p('Прежнее время теперь свободно.')],
+        footer: by ? `Решение: ${personRich(by.name, by.id)}` : '' }),
+    });
   }
 }
 // тем, кто просил перенести, хватает сообщения о просьбе — обычное «перенесли» им не шлём
@@ -825,7 +987,11 @@ async function notifyFreed() {
       note: 'Вы просили сообщить. Время пока свободно — успейте забронировать',
     }, `🟢 Зал освободился\n\n<b>${esc(w.room.name)}</b>\n${fmtDay(w.date)} · ${fmtMin(w.start)}–${fmtMin(w.end)}\n\n` +
       'Вы просили сообщить. Время пока свободно — успейте забронировать.',
-    { keyboard: WEBAPP_URL ? [[{ text: 'Забронировать', app: bookUrl(w) }]] : undefined });
+    {
+      keyboard: WEBAPP_URL ? [[{ text: 'Забронировать', app: bookUrl(w), style: 'primary' }]] : undefined,
+      rich: RICH.head('🟢 Зал освободился') + RICH.title(w.room.name) + RICH.table([['Когда', whenRich(w)]]) +
+        RICH.p('Вы просили сообщить. Время пока свободно — успейте забронировать.'),
+    });
   }
 }
 const freedLater = () => notifyFreed().catch(e => console.error('Ожидания:', e.message));
@@ -862,13 +1028,19 @@ async function decideRequest(me, id, approve) {
   } else if (approve) {
     afterCancel(r.event, r.notify, me, `по просьбе ${req.byName}: ${req.reason}`);
     informLater([req.by], { kind: 'request-done', title: 'Бронь отменили по вашей просьбе', event: snap(r.event, full), note: `Решение: ${me.name}` },
-      `✅ Бронь отменили по вашей просьбе\n\n${eventLines(r.event, full)}\n\nРешение: ${esc(me.name)}`);
+      `✅ Бронь отменили по вашей просьбе\n\n${eventLines(r.event, full)}\n\nРешение: ${esc(me.name)}`,
+      { rich: evRich(r.event, { head: '✅ Бронь отменили по вашей просьбе', full, strike: true, footer: `Решение: ${personRich(me.name, me.id)}` }) });
   } else {
     broadcastEvent(r.event);
     const head = move ? 'Бронь оставили на прежнем времени' : 'Бронь оставили';
     informLater([req.by], {
       kind: 'request-done', title: head, event: snap(r.event, full), note: `Ваша просьба: ${req.reason} · Решение: ${me.name}`,
-    }, `${head}\n\n${eventLines(r.event, full)}\n\nВаша просьба: ${esc(req.reason)}\nРешение: ${esc(me.name)}`);
+    }, `${head}\n\n${eventLines(r.event, full)}\n\nВаша просьба: ${esc(req.reason)}\nРешение: ${esc(me.name)}`, {
+      rich: evRich(r.event, {
+        head, full, rows: [move && req.date && ['Предлагали', slotStrike(req)]],
+        paras: [RICH.quote(esc(req.reason), '— ваша просьба')], footer: `Решение: ${personRich(me.name, me.id)}`,
+      }),
+    });
   }
   return { req, event: r.event };
 }
@@ -879,11 +1051,16 @@ async function botDecide(me, id, approve) {
   // занято или время прошло — сообщение с кнопками остаётся, можно оставить бронь или перенести её в приложении
   if (r.error && !r.stale) return { toast: r.error, alert: true };
   const text = requestText(r.req, r.event);
-  if (r.error) return { toast: r.error, html: text + '\n\nПо просьбе уже решили.', keyboard: [openRow(r.event)].filter(Boolean) };
+  if (r.error) {
+    return { toast: r.error, html: text + '\n\nПо просьбе уже решили.', rich: requestRich(r.req, r.event, 'По просьбе уже решили'),
+      keyboard: [openRow(r.event)].filter(Boolean) };
+  }
   const move = r.req.kind === 'move';
+  const done = approve ? (move ? '✅ Вы перенесли бронь' : '✅ Вы отменили бронь') : move ? 'Вы оставили бронь на прежнем времени' : 'Вы оставили бронь';
   return {
     toast: approve ? (move ? 'Бронь перенесена' : 'Бронь отменена') : 'Бронь оставлена',
     html: text + (approve ? (move ? '\n\n✅ Вы перенесли бронь.' : '\n\n✅ Вы отменили бронь.') : '\n\nВы оставили бронь.'),
+    rich: requestRich(r.req, r.event, done, { kept: !approve, cancelled: approve && !move }),
     keyboard: approve && !move ? undefined : [openRow(r.event)].filter(Boolean),
   };
 }
@@ -896,8 +1073,15 @@ async function sendReminders() {
   for (const r of due) {
     if (!events.has(r.bookingId)) events.set(r.bookingId, await db.getBooking(r.bookingId));
     const ev = events.get(r.bookingId), full = canSee(r.userId, ev);
+    const me = ev.participants.find(p => Number(p.tg) === Number(r.userId));
+    const pending = me && (me.status || 'pending') === 'pending';
     bot.notify(r.userId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev, full)}`, {
-      keyboard: [full && (joinRow(ev) || (ev.links[0] && [{ text: 'Подключиться', url: ev.links[0] }])), openRow(ev)],
+      keyboard: pending ? rsvpKeyboard(ev) : [full && joinAnyRow(ev), openRow(ev)],
+      rich: evRich(ev, {
+        head: `⏰ Встреча ${tgTime(ev.date, ev.start, 'r', `через ${r.leftMin} мин`)}`, full,
+        rows: [me && ['Ваш ответ', { accepted: '✅ Приду', declined: '❌ Не приду' }[me.status] || '❔ Ещё не ответили']],
+        footer: `Напоминаю за ${r.leftMin} мин — поменять можно в меню профиля`,
+      }),
     });
   }
 }
@@ -911,7 +1095,8 @@ async function sendTeamReminders() {
     if (!ev || ev.deleted) continue;
     bot.notify(r.chatId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev)}`, {
       threadId: Number(r.topicId) || undefined,
-      keyboard: [joinRow(ev) || (ev.links[0] && [{ text: 'Подключиться', url: ev.links[0] }]), openRow(ev)].filter(Boolean),
+      keyboard: [joinAnyRow(ev), openRow(ev), myRow(ev)].filter(Boolean),
+      rich: evRich(ev, { head: `⏰ Встреча ${tgTime(ev.date, ev.start, 'r', `через ${r.leftMin} мин`)}`, people: true }),
     });
   }
 }
@@ -929,29 +1114,72 @@ async function rsvp(me, bookingId, answer) {
   broadcastEvent(ev);
   if (answer === 'declined') {
     informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на встречу`, event: snap(ev) },
-      `❌ <b>${esc(me.name)}</b> не придёт на встречу\n\n${eventLines(ev)}`, { keyboard: [openRow(ev)] });
+      `❌ <b>${esc(me.name)}</b> не придёт на встречу\n\n${eventLines(ev)}`, {
+        keyboard: [openRow(ev)],
+        rich: evRich(ev, { head: `❌ ${personRich(me.name, me.id)} не придёт`, rows: [['Ответы', answersText(ev)]] }),
+      });
   }
   return ev;
 }
+// «✅ 3 · ❌ 1 · ❔ 2»
+const answersText = ev => [['✅', 'accepted'], ['❌', 'declined'], ['❔', 'pending']]
+  .map(([m, s]) => [m, ev.participants.filter(p => (MARK[p.status] ? p.status : 'pending') === s).length])
+  .filter(x => x[1]).map(x => x.join(' ')).join(' · ') || '—';
+// оформленное сообщение, у которого кнопок больше нет: встреча недоступна
+const goneRich = text => RICH.head('Встреча недоступна') + RICH.p(text);
 
 async function botRsvp(me, bookingId, answer) {
   const ev = await rsvp(me, bookingId, answer);
-  if (!ev) return { toast: 'Вы больше не участник этой встречи или её отменили', alert: true, keyboard: [] };
-  return { toast: answer === 'accepted' ? 'Отметили: придёте' : 'Отметили: не придёте', keyboard: rsvpKeyboard(ev, answer) };
+  const gone = 'Вы больше не участник этой встречи или её отменили';
+  if (!ev) return { toast: gone, alert: true, keyboard: [], rich: goneRich(gone) };
+  return {
+    toast: answer === 'accepted' ? 'Отметили: придёте' : 'Отметили: не придёте',
+    keyboard: rsvpKeyboard(ev, answer), rich: rsvpRich(ev, me.id, answer),
+  };
 }
 
 // Ответ на приглашение на повторяющуюся встречу — сразу на все её встречи, которые ещё впереди
 async function botSeriesRsvp(me, seriesId, answer) {
   const { events: evs, changed } = await db.setSeriesRsvp(seriesId, me.id, answer);
-  if (!evs.length) return { toast: 'Вы больше не участник этих встреч или их отменили', alert: true, keyboard: [] };
+  const gone = 'Вы больше не участник этих встреч или их отменили';
+  if (!evs.length) return { toast: gone, alert: true, keyboard: [], rich: goneRich(gone) };
   const ev = evs[0], n = `${evs.length} ${plural(evs.length, 'встреча', 'встречи', 'встреч')}`;
   if (changed) evs.forEach(e => broadcastEvent(e));
   if (changed && answer === 'declined') {
     const k = `${changed} ${plural(changed, 'встреча', 'встречи', 'встреч')}`;
     informLater(ownersOf(ev).filter(id => id !== me.id), { kind: 'declined', title: `${me.name} не придёт на повторяющуюся встречу`, event: snap(ev), note: k },
-      `❌ <b>${esc(me.name)}</b> не придёт на повторяющуюся встречу (${k})\n\n${eventLines(ev)}`, { keyboard: [openRow(ev)] });
+      `❌ <b>${esc(me.name)}</b> не придёт на повторяющуюся встречу (${k})\n\n${eventLines(ev)}`, {
+        keyboard: [openRow(ev)],
+        rich: evRich(ev, { head: `❌ ${personRich(me.name, me.id)} не придёт на повторяющуюся встречу`, rows: [['Пропустит', k]] }),
+      });
   }
-  return { toast: `${answer === 'accepted' ? 'Отметили: придёте' : 'Отметили: не придёте'} — ${n}`, keyboard: rsvpKeyboard(ev, answer, true) };
+  return {
+    toast: `${answer === 'accepted' ? 'Отметили: придёте' : 'Отметили: не придёте'} — ${n}`,
+    keyboard: rsvpKeyboard(ev, answer, true), rich: rsvpRich(ev, me.id, answer, evs.length),
+  };
+}
+
+// «Мой ответ» под сообщением о встрече в группе: нажавший видит свою карточку эфемерным сообщением, остальные — нет.
+// Участник — с его ответом и кнопками «Приду» / «Не приду» (их нажатия правят эту же карточку), не участник — что его
+// нет в списке. Детали — как в календаре: скрытые от него («Занято») не показываем.
+const myRow = ev => (ev.participants.length && `my:${ev.id}`.length <= 64 ? [{ text: 'Мой ответ', data: `my:${ev.id}` }] : null);
+async function botMyAnswer(me, id) {
+  const ev = await db.getBooking(id);
+  if (!ev || ev.deleted) return { toast: 'Встречу отменили', alert: true };
+  const toast = 'Ответить можно в личке с ботом или в календаре';
+  const p = ev.participants.find(x => Number(x.tg) === me.id);
+  if (!p) {
+    const full = canSee(me.id, ev);
+    return { ephemeral: { toast,
+      html: `Вас нет среди участников этой встречи.\n\n${eventLines(ev, full)}`,
+      rich: evRich(ev, { head: 'Вас нет среди участников', full, footer: 'Позвать вас может автор встречи · видно только вам' }),
+      keyboard: [openRow(ev)] } };
+  }
+  const status = MARK[p.status] ? p.status : 'pending';
+  const head = { pending: '❔ Вы ещё не ответили', accepted: '✅ Вы придёте', declined: '❌ Вы не придёте' }[status];
+  return { ephemeral: { toast, keyboard: rsvpKeyboard(ev, status),
+    html: `${head}\n\n${eventLines(ev)}`,
+    rich: status === 'pending' ? evRich(ev, { head, people: true, viewer: me.id, footer: 'Видно только вам' }) : rsvpRich(ev, me.id, status) } };
 }
 
 // ============ Модерация ============
@@ -959,16 +1187,24 @@ function moderationText(u) {
   return `👤 Новый пользователь\n\n<b>${esc(u.name)}</b>` + (u.username ? ` · @${esc(u.username)}` : '') +
     `\nid: <code>${u.id}</code>\n\nДоступ у него уже есть. Подтвердите или заблокируйте — при блокировке все его будущие брони отменятся.`;
 }
+// то же оформленным; done — итог (подтвердили, заблокировали) вместо вопроса
+function moderationRich(u, done = '') {
+  return RICH.head('👤 Новый пользователь') + RICH.table([
+    ['Имя', personRich(u.name, u.id)],
+    ['Telegram', (u.username ? `@${esc(u.username)} · ` : '') + `<code>${u.id}</code>`],
+  ]) + (done ? RICH.p(`<b>${done}</b>`)
+    : RICH.p('Доступ у него уже есть. Подтвердите или заблокируйте — при блокировке все его будущие брони отменятся.'));
+}
 const adminRow = () => (WEBAPP_URL ? [{ text: 'Все пользователи', app: `${WEBAPP_URL}?admin=users` }] : null);
 const moderationKeyboard = u => [[
-  { text: '✅ Подтвердить', data: `mod:${u.id}:ok` },
-  { text: '⛔ Заблокировать', data: `mod:${u.id}:block` },
+  { text: 'Подтвердить', data: `mod:${u.id}:ok`, style: 'success' },
+  { text: 'Заблокировать', data: `mod:${u.id}:block`, style: 'danger' },
 ], adminRow()];
 
 async function moderate(userId) {
   if (!bot) return;
   const u = await db.getUser(userId);
-  for (const id of allAdmins()) bot.notify(id, moderationText(u), { keyboard: moderationKeyboard(u) });
+  for (const id of allAdmins()) bot.notify(id, moderationText(u), { keyboard: moderationKeyboard(u), rich: moderationRich(u) });
 }
 
 async function botModerate(me, userId, action) {
@@ -976,21 +1212,24 @@ async function botModerate(me, userId, action) {
   const u = await db.getUser(userId);
   if (!u) return { toast: 'Пользователь не найден', alert: true };
   const text = moderationText(u);
+  const decided = x => ({ html: text + statusLine(x), rich: moderationRich(x, statusLine(x).trim().replace(/\.$/, '')) });
   if (action === 'keep') {
     pendingBlock.delete(me.id);
-    return u.status === 'pending' ? { html: text, keyboard: moderationKeyboard(u) } : { html: text + statusLine(u) };
+    return u.status === 'pending' ? { html: text, rich: moderationRich(u), keyboard: moderationKeyboard(u) } : { ...decided(u), keyboard: [adminRow()] };
   }
-  if (u.status !== 'pending' && action === 'ok') return { toast: 'Уже решено', html: text + statusLine(u), keyboard: [adminRow()] };
+  if (u.status !== 'pending' && action === 'ok') return { toast: 'Уже решено', ...decided(u), keyboard: [adminRow()] };
   if (action === 'ok') {
     await db.setUserStatus(u.id, 'approved', me.id);
     broadcast({ type: 'users' });
-    return { toast: 'Подтверждён', html: text + '\n\n✅ Подтверждён.', keyboard: [adminRow()] };
+    return { toast: 'Подтверждён', html: text + '\n\n✅ Подтверждён.', rich: moderationRich(u, `✅ Подтвердил: ${esc(me.name)}`), keyboard: [adminRow()] };
   }
-  if (u.status === 'blocked') return { toast: 'Уже заблокирован', html: text + statusLine(u), keyboard: [adminRow()] };
+  if (u.status === 'blocked') return { toast: 'Уже заблокирован', ...decided(u), keyboard: [adminRow()] };
   if (realAdmin(u.id)) return { toast: 'Администратора заблокировать нельзя', alert: true };
   pendingBlock.set(me.id, { userId: u.id, exp: Date.now() + LOGIN_TTL });
+  const ask = `Чтобы заблокировать, отправьте сюда <code>${esc(blockWord(u))}</code>.`;
   return {
-    html: text + `\n\nЧтобы заблокировать, отправьте сюда <code>${esc(blockWord(u))}</code>.`,
+    html: text + `\n\n${ask}`,
+    rich: moderationRich(u) + RICH.quote(ask),
     keyboard: [[{ text: 'Не блокировать', data: `mod:${u.id}:keep` }]],
   };
 }
@@ -1091,7 +1330,8 @@ async function runSweep(manual, by) {
         const n = await doBlock(u.id, null, { byGroup: true, reason: LEFT_GROUP, text });
         res.cancelled += n;
         res.blocked.push(u.status === 'pending' ? `${u.name} (ждал(а) проверки)` : u.name);
-        bot.notify(u.id, '⛔ ' + text + (n ? `\nВаши будущие брони отменены: ${n}.` : ''));
+        const more = n ? `\nВаши будущие брони отменены: ${n}.` : '';
+        bot.notify(u.id, '⛔ ' + text + more, { rich: closedMsg(text + more)[1].rich });
       }
       for (const m of marks) {
         await db.setInGroup(m.id, m.ok);
@@ -1113,7 +1353,12 @@ async function runSweep(manual, by) {
       res.unblocked.length && `Вернулись в группу, доступ открыт: ${esc(res.unblocked.join(', '))}`,
       res.error && `⚠️ ${esc(res.error)}`,
     ].filter(Boolean).join('\n\n');
-    for (const id of allAdmins()) bot.notify(id, html, { keyboard: [adminRow()] });
+    const rich = RICH.head('🚪 Проверка рабочей группы') +
+      (res.blocked.length ? '<h4>Заблокированы — нет в группе</h4>' + RICH.list(res.blocked.map(esc)) +
+        (res.cancelled ? RICH.p(`<i>Отменено их будущих броней: ${res.cancelled}</i>`) : '') : '') +
+      (res.unblocked.length ? '<h4>Вернулись в группу — доступ открыт</h4>' + RICH.list(res.unblocked.map(esc)) : '') +
+      (res.error ? `<aside>⚠️ ${esc(res.error)}</aside>` : '');
+    for (const id of allAdmins()) bot.notify(id, html, { keyboard: [adminRow()], rich });
   }
   return res;
 }
@@ -1187,7 +1432,11 @@ async function runTeamSweep(t, manual, by) {
   if (t.ownerId && by !== t.ownerId && (res.people.removed.length || newError)) {
     bot.notify(t.ownerId, [`👥 <b>Состав команды «${esc(t.name)}» по её группе</b>`,
       res.people.removed.length && `Убраны из команды — нет в группе: ${esc(res.people.removed.join(', '))}`,
-      res.error && `⚠️ ${esc(res.error)}`].filter(Boolean).join('\n\n'));
+      res.error && `⚠️ ${esc(res.error)}`].filter(Boolean).join('\n\n'), {
+      rich: RICH.head(`👥 Состав команды «${esc(t.name)}»`) + RICH.p('<i>Сверил с её группой в Telegram.</i>') +
+        (res.people.removed.length ? '<h4>Убраны из команды — нет в группе</h4>' + RICH.list(res.people.removed.map(esc)) : '') +
+        (res.error ? `<aside>⚠️ ${esc(res.error)}</aside>` : ''),
+    });
   }
   return res;
 }
@@ -1336,7 +1585,8 @@ async function teamBookingsChanged(teamId, changes) {
     const many = n > 1 && ev.series;
     const title = many ? 'Вас убрали из повторяющейся встречи' : 'Вас убрали из встречи';
     informLater([...users], { kind: 'removed', title, event: snap(ev), note: `Вы больше не в команде «${name}»` },
-      `➖ ${title}\n\n${eventLines(ev)}\n\nВы больше не в команде «${esc(name)}»${many ? ' — убрали из всех её следующих встреч' : ''}`);
+      `➖ ${title}\n\n${eventLines(ev)}\n\nВы больше не в команде «${esc(name)}»${many ? ' — убрали из всех её следующих встреч' : ''}`,
+      { rich: evRich(ev, { head: `➖ ${title}`, footer: `Вы больше не в команде «${esc(name)}»${many ? ' — убрали из всех её следующих встреч' : ''}` }) });
   }
 }
 setInterval(() => syncTeamBookings(), 60000).unref();
@@ -1468,7 +1718,12 @@ async function handleAdmin(req, res, url, user) {
         : { kind: 'role', title: 'Вы больше не администратор', note: `Права снял: ${user.name}` },
       on ? `🛡 ${esc(user.name)} назначил вас администратором Переговорки: модерация пользователей, настройки бота и группы, любые брони.`
         : `Вы больше не администратор Переговорки. Права снял: ${esc(user.name)}.`,
-      { keyboard: on ? [adminRow()] : undefined, force: true });
+      { keyboard: on ? [adminRow()] : undefined, force: true,
+        rich: on
+          ? RICH.head('🛡 Вы теперь администратор') + RICH.p(`Назначил ${personRich(user.name, user.id)}. Что стало доступно:`) +
+            RICH.list(['модерация пользователей;', 'настройки бота и группы;', 'любые брони.']) +
+            RICH.p('<i>Всё это — в меню «Администрирование». Режим администратора можно выключить в профиле.</i>')
+          : RICH.head('Вы больше не администратор') + RICH.footer(`Права снял: ${personRich(user.name, user.id)}`) });
       broadcast({ type: 'users' });
       broadcast({ type: 'role', id: target.id });
     } else if (action === 'block') {
@@ -1598,7 +1853,9 @@ async function handleAdmin(req, res, url, user) {
     if (!settings.group_chat_id) return send(res, 400, { error: 'Сначала сохраните id группы' });
     try {
       await bot.send(settings.group_chat_id, `✅ Переговорка: уведомления о встречах будут приходить сюда.\nПроверил: ${esc(user.name)}`,
-        { threadId: Number(settings.group_topic_id) || undefined });
+        { threadId: Number(settings.group_topic_id) || undefined,
+          rich: RICH.head('✅ Группа подключена') + RICH.p('Сюда будут приходить новые встречи, переносы и отмены — без тем и участников.') +
+            RICH.footer(`Проверил(а) ${personRich(user.name, user.id)}`) });
     } catch (e) {
       return send(res, 400, { error: `Telegram не принял сообщение: ${e.message.replace(/^sendMessage: /, '')}. Бот добавлен в группу?` });
     }
@@ -1736,16 +1993,18 @@ async function handleApi(req, res, url) {
     // своя группа (и тема) команды для уведомлений о её бронях; пустой chatId — без своей группы.
     // Новую группу проверяем сообщением: не дошло — не сохраняем
     // проверочное сообщение в группу команды: при смене группы и по кнопке «Проверить группу»
-    const chatTest = async (chatId, topicId, text) => {
+    const chatTest = async (chatId, topicId, text, rich) => {
       if (!bot) return 'Бот не подключён';
-      try { await bot.send(chatId, text, { threadId: Number(topicId) || undefined }); return null; }
+      try { await bot.send(chatId, text, { threadId: Number(topicId) || undefined, rich }); return null; }
       catch (e) { return `Telegram не принял сообщение: ${e.message.replace(/^sendMessage: /, '')}. Бот добавлен в группу?`; }
     };
     if (sub === 'chat' && !personId && req.method === 'POST') {
       if (!teamManager(user.id, team)) return send(res, 403, { error: 'Проверить группу могут владелец и администратор' });
       if (!team.chat) return send(res, 400, { error: 'У команды нет своей группы' });
       const err = await chatTest(team.chat.id, team.chat.topic,
-        `✅ Переговорка: проверка связи. Сюда приходят новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nПроверил: ${esc(user.name)}`);
+        `✅ Переговорка: проверка связи. Сюда приходят новые, перенесённые и отменённые брони команды «${esc(team.name)}».\nПроверил: ${esc(user.name)}`,
+        RICH.head('✅ Проверка связи') + RICH.p(`Сюда приходят новые, перенесённые и отменённые брони команды «${esc(team.name)}» и напоминания о её встречах.`) +
+          RICH.footer(`Проверил(а) ${personRich(user.name, user.id)}`));
       return err ? send(res, 400, { error: err }) : send(res, 200, { ok: true });
     }
     // журнал команды: кого бот добавил и убрал по её группе — владельцу и администратору
@@ -1771,7 +2030,9 @@ async function handleApi(req, res, url) {
       if (topicId && !/^\d{1,12}$/.test(topicId)) return send(res, 400, { error: 'id темы — положительное число' });
       if (chatId && (chatId !== team.chat?.id || topicId !== team.chat?.topic)) {
         const err = await chatTest(chatId, topicId,
-          `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}» и напоминания о её встречах.\nНастроил: ${esc(user.name)}`);
+          `✅ Переговорка: сюда будут приходить новые, перенесённые и отменённые брони команды «${esc(team.name)}» и напоминания о её встречах.\nНастроил: ${esc(user.name)}`,
+          RICH.head('✅ Группа подключена') + RICH.p(`Сюда будут приходить новые встречи команды «${esc(team.name)}», переносы, отмены и напоминания о её встречах.`) +
+            RICH.footer(`Подключил(а) ${personRich(user.name, user.id)}`));
         if (err) return send(res, 400, { error: err });
       }
       const sync = typeof b.sync === 'boolean' ? b.sync : !!team.chat?.sync;
@@ -2122,7 +2383,12 @@ async function handleApi(req, res, url) {
     for (const p of sent) {
       informLater([p.tg], { kind: 'nudge', title, event: snap(ev), note: `Напомнил: ${user.name}` },
         `⏰ ${title}\n\n${eventLines(ev)}\n\nНапомнил: ${esc(user.name)}`,
-        { force: true, keyboard: p.status === 'pending' ? rsvpKeyboard(ev) : [joinRow(ev), openRow(ev)] });
+        { force: true, keyboard: p.status === 'pending' ? rsvpKeyboard(ev) : [joinAnyRow(ev), openRow(ev)],
+          rich: evRich(ev, {
+            head: going ? '⏰ Вас ждут на встрече'
+              : `⏰ Встреча ${tgTime(ev.date, ev.start, 'r', `через ${ev.start - now.min} ${plural(ev.start - now.min, 'минуту', 'минуты', 'минут')}`)}`,
+            people: true, viewer: p.tg, desc: true, footer: `Напомнил(а) ${personRich(user.name, user.id)}`,
+          }) });
     }
     return send(res, 200, { sent: sent.map(({ id, name }) => ({ id, name })), skipped });
   }
@@ -2165,7 +2431,7 @@ async function handleApi(req, res, url) {
     const req2 = { ...r.request, byName: user.name };
     const sent = await inform(ownersOf(fresh).filter(to => to !== user.id),
       { kind: 'request', title: move ? 'Просят перенести бронь' : 'Просят отменить бронь', event: snap(fresh), note: `${user.name}: ${reason}` },
-      requestText(req2, fresh), { keyboard: requestKeyboard(req2, fresh) });
+      requestText(req2, fresh), { keyboard: requestKeyboard(req2, fresh), rich: requestRich(req2, fresh) });
     return send(res, 201, { event: viewFor(user.id, fresh), delivered: sent.length > 0 });
   }
 

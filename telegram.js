@@ -45,8 +45,10 @@ async function checkToken(token) {
 // Бот Переговорки.
 // Вход: сайт выдаёт одноразовый код, человек открывает t.me/<бот>?start=login_<код> и подтверждает кнопкой.
 //   onConfirm(code, from) → { name } | { denied: текст } | null (код устарел).
-// Кнопки в уведомлениях: onAction(data, from) → { toast, alert, html, keyboard } — ответ всплывашкой
-//   и новый текст или новые кнопки сообщения.
+// Кнопки в уведомлениях: onAction(data, from) → { toast, alert, html, rich, keyboard } — ответ всплывашкой
+//   и новый текст или новые кнопки сообщения. Оформленное сообщение (Rich HTML) правится только целиком — rich вместе
+//   с keyboard; без rich правится лишь обычное. { ephemeral: { html, rich, keyboard, toast } } — ответ в группе,
+//   который видит только нажавший (эфемерное сообщение); не удалось — toast всплывашкой.
 // Текст в личке и в группах: onText(message) → true, если сообщение обработано (подтверждение блокировки, бронь).
 // Вход и выход участников группы (приходят, только если бот — администратор группы): onMember(chat_member).
 // Любое сообщение в группе, не только текст: onGroupMessage(message) — кто пишет, тот в группе.
@@ -55,6 +57,7 @@ async function checkToken(token) {
 // без него бот опрашивает Telegram (long polling). forcePolling — снять чужой вебхук и опрашивать.
 // Клавиатуры описываются строками кнопок: { text, data } | { text, app: url, start? } | { text, url }.
 const UPDATES = ['message', 'callback_query', 'chat_member'];
+const LOGIN_STALE = 'Ссылка для входа устарела. Нажмите «Войти через Telegram» на сайте ещё раз.';
 
 function createBot(token, { isPending, onConfirm, onAction, onText, onMember, onGroupMessage, webAppUrl = '', appName = '', webhook = null, forcePolling = false }) {
   let username = '', id = 0, stopped = false;
@@ -65,12 +68,29 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
   // web_app-кнопки работают только в личке; в группе — ссылка t.me/<бот>[/<appName>]?startapp=<start>: она открывает
   // Mini App прямо в Telegram (у бота в @BotFather должен быть включён Mini App), без start — обычная ссылка
   const appLink = start => `https://t.me/${username}${appName ? '/' + appName : ''}?startapp=${start}`;
+  // кнопка — одна из: { data } (callback), { app } (Mini App), { url }; style — цвет: success | danger | primary
+  const kind = (b, group) => (b.data ? { callback_data: b.data }
+    : b.app ? (webAppUrl && !group ? { web_app: b.app } : { url: group && b.start && username ? appLink(b.start) : b.app })
+      : { url: b.url });
+  const rowsOf = rows => (rows || []).filter(Boolean).map(row => row.filter(Boolean)).filter(row => row.length);
   const markup = (rows, group = false) => rows && {
-    inline_keyboard: rows.filter(Boolean).map(row => row.filter(Boolean).map(b =>
-      b.data ? { text: b.text, callback_data: b.data }
-        : b.app ? (webAppUrl && !group ? { text: b.text, web_app: { url: b.app } }
-          : { text: b.text, url: group && b.start && username ? appLink(b.start) : b.app })
-          : { text: b.text, url: b.url })).filter(row => row.length),
+    inline_keyboard: rowsOf(rows).map(row => row.map(b => {
+      const k = kind(b, group);
+      return { text: b.text, ...(k.web_app ? { web_app: { url: k.web_app } } : k), ...(b.style && { style: b.style }) };
+    })),
+  };
+  // те же кнопки внутри оформленного сообщения: строка — <tg-button-row>, перед подписью <footer>, если она есть
+  const attr = s => esc(s).replace(/"/g, '&quot;');
+  const richButtons = (rows, group) => rowsOf(rows).map(row => `<tg-button-row>${row.map(b => {
+    const k = kind(b, group);
+    const [type, a] = k.callback_data ? ['callback_data', `data="${attr(k.callback_data)}"`]
+      : k.web_app ? ['web_app', `url="${attr(k.web_app)}"`] : ['url', `url="${attr(k.url)}"`];
+    return `<tg-button type="${type}" ${a}${b.style ? ` style="${b.style}"` : ''}>${esc(b.text)}</tg-button>`;
+  }).join('')}</tg-button-row>`).join('');
+  const withButtons = (rich, rows, group) => {
+    const btn = richButtons(rows, group);
+    const i = rich.lastIndexOf('<footer>');
+    return i >= 0 && /<\/footer>\s*$/.test(rich) ? rich.slice(0, i) + btn + rich.slice(i) : rich + btn;
   };
 
   async function onMessage(m) {
@@ -78,13 +98,26 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
     if (typeof m.text !== 'string') return;
     if (m.chat.type !== 'private') {
       // в группе бот только подсказывает id чата и темы — их вписывают в настройки Переговорки
+      // Команда эфемерная (is_ephemeral в setMyCommands): её и ответ видит только тот, кто её ввёл.
+      // Пришла обычной (старый клиент) — ответ всё равно пробуем показать только ему (это может бот-администратор
+      // группы), не вышло — отвечаем всем, как раньше
       if (/^\/chatid(@\w+)?$/.test(m.text.trim())) {
         const topic = m.is_topic_message && m.message_thread_id;
-        await call('sendMessage', {
-          chat_id: m.chat.id, parse_mode: 'HTML',
-          ...(topic && { message_thread_id: topic }),
-          text: `id группы: <code>${m.chat.id}</code>` + (topic ? `\nid темы: <code>${topic}</code>` : ''),
-        });
+        const html = `id группы: <code>${m.chat.id}</code>` + (topic ? `\nid темы: <code>${topic}</code>` : '');
+        const opts = {
+          threadId: topic || undefined,
+          rich: `<h3>Чат для Переговорки</h3><table bordered compact><tr><th>id группы</th><td><code>${m.chat.id}</code></td></tr>` +
+            (topic ? `<tr><th>id темы</th><td><code>${topic}</code></td></tr>` : '') +
+            '</table><footer>Впишите их в настройки Переговорки · видно только вам</footer>',
+        };
+        if (m.from) {
+          try {
+            await send(m.chat.id, html, { ...opts, ephemeral: { receiver_user_id: m.from.id },
+              ...(m.ephemeral_message_id && { replyEphemeral: m.ephemeral_message_id }) });
+            return;
+          } catch (e) { if (m.ephemeral_message_id) { console.error('Telegram: ответ на /chatid —', e.message); return; } }
+        }
+        await send(m.chat.id, html, { ...opts, rich: opts.rich.replace(' · видно только вам', '') });
         return;
       }
       if (onText) await onText(m);
@@ -93,45 +126,78 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
     const code = (m.text.match(/^\/start\s+login_([\w-]{16,64})$/) || [])[1];
     if (!code) {
       if (onText && await onText(m)) return;
-      const kb = webAppUrl ? [[{ text: 'Открыть Переговорку', app: webAppUrl }]] : null;
-      await call('sendMessage', {
-        chat_id: m.chat.id,
-        text: kb
-          ? 'Это бот Переговорки — бронирования конференц-зала.\nОткройте календарь кнопкой ниже. Сюда же придут приглашения на встречи.'
-          : 'Это бот Переговорки — бронирования конференц-зала.\nЧтобы войти, откройте сайт и нажмите «Войти через Telegram».',
-        ...(kb && { reply_markup: markup(kb) }),
+      const kb = webAppUrl ? [[{ text: 'Открыть Переговорку', app: webAppUrl, style: 'primary' }]] : null;
+      const text = kb ? 'Откройте календарь кнопкой ниже. Сюда же придут приглашения на встречи.'
+        : 'Чтобы войти, откройте сайт и нажмите «Войти через Telegram».';
+      await send(m.chat.id, `Это бот Переговорки — бронирования конференц-зала.\n${text}`, {
+        keyboard: kb, rich: `<h3>Переговорка</h3><p>Бронирования конференц-зала. ${text}</p>`,
       });
       return;
     }
     if (!isPending(code)) {
-      await call('sendMessage', { chat_id: m.chat.id, text: 'Ссылка для входа устарела. Нажмите «Войти через Telegram» на сайте ещё раз.' });
+      await send(m.chat.id, LOGIN_STALE, { rich: `<h3>Вход в Переговорку</h3><p>${LOGIN_STALE}</p>` });
       return;
     }
-    await call('sendMessage', {
-      chat_id: m.chat.id,
-      text: 'Вход в Переговорку.\nПодтвердите, если это вы только что нажали «Войти через Telegram» в браузере.',
-      reply_markup: markup([[{ text: 'Подтвердить вход', data: 'login:' + code }, { text: 'Отмена', data: 'cancel' }]]),
+    const ask = 'Подтвердите, если это вы только что нажали «Войти через Telegram» в браузере.';
+    await send(m.chat.id, `Вход в Переговорку.\n${ask}`, {
+      rich: `<h3>Вход в Переговорку</h3><p>${ask}</p>`,
+      keyboard: [[{ text: 'Подтвердить вход', data: 'login:' + code, style: 'success' }, { text: 'Отмена', data: 'cancel' }]],
     });
   }
 
   async function onCallback(q) {
     const msg = q.message, data = q.data || '';
     let res;
-    if (data === 'cancel') res = { html: 'Вход отменён.' };
+    const login = html => ({ html, rich: `<h3>Вход в Переговорку</h3><p>${html}</p>` });
+    if (data === 'cancel') res = login('Вход отменён.');
     else if (data.startsWith('login:')) {
       const r = await onConfirm(data.slice(6), q.from);
-      res = {
-        html: !r ? 'Ссылка для входа устарела. Нажмите «Войти через Telegram» на сайте ещё раз.'
-          : r.denied ? r.denied
-            : `✅ Вы вошли как <b>${esc(r.name)}</b>. Можно вернуться в браузер.`,
-      };
+      res = login(!r ? LOGIN_STALE : r.denied ? r.denied : `✅ Вы вошли как <b>${esc(r.name)}</b>. Можно вернуться в браузер.`);
     } else res = (onAction && await onAction(data, q.from)) || { toast: 'Кнопка больше не работает' };
 
+    const group = msg && msg.chat.type !== 'private';
+    // личный ответ в группе: эфемерное сообщение видит только нажавший; не вышло — всплывашка с res.ephemeral.toast
+    if (res.ephemeral && msg) {
+      const e = res.ephemeral;
+      try {
+        await send(msg.chat.id, e.html, { rich: e.rich, keyboard: e.keyboard, ephemeral: { callback_query_id: q.id },
+          threadId: (msg.is_topic_message && msg.message_thread_id) || undefined });
+      } catch (err) {
+        console.error('Telegram: личный ответ в группе —', err.message);
+        res = { toast: e.toast, alert: true };
+      }
+    }
     await call('answerCallbackQuery', {
       callback_query_id: q.id, ...(res.toast && { text: res.toast, show_alert: !!res.alert }),
     }).catch(() => {});
-    if (!msg) return;
-    const group = msg.chat.type !== 'private';
+    if (!msg || res.ephemeral) return;
+    // кнопка на эфемерном сообщении — его правят отдельными методами, оформленным, если есть rich
+    if (msg.ephemeral_message_id) {
+      const target = { chat_id: msg.chat.id, receiver_user_id: q.from.id, ephemeral_message_id: msg.ephemeral_message_id };
+      if (res.rich) {
+        try {
+          await call('editEphemeralMessageText', { ...target, rich_message: { html: withButtons(res.rich, res.keyboard, group) } });
+          return;
+        } catch (e) { console.error('Telegram: правка личного сообщения —', e.message); }
+      }
+      if (res.html) {
+        await call('editEphemeralMessageText', { ...target, text: res.html, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
+          ...(res.keyboard && { reply_markup: markup(res.keyboard, group) }) }).catch(() => {});
+      } else if (res.keyboard) {
+        await call('editEphemeralMessageReplyMarkup', { ...target, reply_markup: markup(res.keyboard, group) }).catch(() => {});
+      }
+      return;
+    }
+    // оформленное сообщение правим целиком — его кнопки внутри текста; не приняли — обычным текстом
+    if (msg.rich_message && res.rich) {
+      try {
+        await call('editMessageText', {
+          chat_id: msg.chat.id, message_id: msg.message_id, rich_message: { html: withButtons(res.rich, res.keyboard, group) },
+        });
+        return;
+      } catch (e) { console.error('Telegram: правка оформленного сообщения —', e.message); }
+      if (!res.html) return;
+    }
     if (res.html) {
       await call('editMessageText', {
         chat_id: msg.chat.id, message_id: msg.message_id, text: res.html, parse_mode: 'HTML',
@@ -173,21 +239,28 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
 
   // Сообщение в личку или группу (replyTo — ответом на сообщение); ошибки Telegram пробрасываются.
   // rich — то же оформленным сообщением (Rich HTML, sendRichMessage); не приняли — уходит обычное html
-  async function send(chatId, html, { keyboard, threadId, replyTo, rich } = {}) {
+  // Кнопки оформленного сообщения — внутри него, у обычного — под ним.
+  // ephemeral — EphemeralMessageParameters: сообщение в группе видят только один человек и бот;
+  // replyEphemeral — ответ на эфемерное сообщение (команду), его ephemeral_message_id
+  async function send(chatId, html, { keyboard, threadId, replyTo, replyEphemeral, rich, ephemeral } = {}) {
     const group = !(Number(chatId) > 0);
     const common = {
       chat_id: chatId,
       ...(threadId && { message_thread_id: threadId }),
       ...(replyTo && { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }),
-      ...(keyboard && { reply_markup: markup(keyboard, group) }),
+      ...(replyEphemeral && { reply_parameters: { ephemeral_message_id: replyEphemeral } }),
+      ...(ephemeral && { ephemeral_message_parameters: ephemeral }),
     };
     if (rich) {
-      try { return await call('sendRichMessage', { ...common, rich_message: { html: rich } }); } catch (e) {
+      try { return await call('sendRichMessage', { ...common, rich_message: { html: withButtons(rich, keyboard, group) } }); } catch (e) {
         if (e.code === 403) throw e; // бота заблокировали — обычное тоже не дойдёт
         console.error('Telegram: оформленное сообщение не принято —', e.message);
       }
     }
-    return call('sendMessage', { ...common, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+    return call('sendMessage', {
+      ...common, ...(keyboard && { reply_markup: markup(keyboard, group) }),
+      text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
+    });
   }
 
   return {
@@ -203,6 +276,11 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
         }
       }
       // кнопка слева от поля ввода открывает Mini App; без адреса — обычное меню команд
+      // в группах — эфемерная /chatid: команду и ответ видит только тот, кто её ввёл
+      await call('setMyCommands', {
+        scope: { type: 'all_group_chats' },
+        commands: [{ command: 'chatid', description: 'id группы и темы для Переговорки — видно только вам', is_ephemeral: true }],
+      }).catch(e => console.error('Telegram: команды для групп —', e.message));
       await call('setChatMenuButton', {
         menu_button: webAppUrl ? { type: 'web_app', text: 'Календарь', web_app: { url: webAppUrl } } : { type: 'default' },
       }).catch(e => console.error('Telegram: кнопка меню —', e.message));
