@@ -871,19 +871,21 @@ function notifyGroup(kind, ev, by, reason, mention = [], was = null) {
       footer: by ? `${{ cancelled: 'Отменил', moved: 'Перенёс' }[kind] || 'Забронировал'}: ${esc(by.name)}` : '',
     }),
   });
-  const keyboard = [
-    // участники отвечают прямо здесь — каждый за себя
-    kind !== 'cancelled' && groupRsvpRow(ev),
+  // team — группа команды: встреча её, участники — её состав, поэтому там отвечают прямо из сообщения.
+  // В общей группе детали скрыты («Занято») — кнопок ответа нет, участники отвечают в личном приглашении
+  const keyboardFor = team => [
+    team && kind !== 'cancelled' && groupRsvpRow(ev),
     // позванным — сразу кнопка на созвон
     kind !== 'cancelled' && who && joinRow(ev),
     kind !== 'cancelled' && openRow(ev),
     who && bot.username && [{ text: 'Открыть бота', url: `https://t.me/${bot.username}` }],
   ].filter(Boolean);
   const sent = new Set();
-  const post = (chatId, topicId, html, rich) => {
+  const post = (chatId, topicId, html, rich, team = false) => {
     const key = `${String(chatId).toLowerCase()}|${Number(topicId) || ''}`;
     if (sent.has(key)) return;
     sent.add(key);
+    const keyboard = keyboardFor(team);
     bot.notify(chatId, html, { threadId: Number(topicId) || undefined, keyboard: keyboard.length ? keyboard : undefined, rich });
   };
   // онлайн-созвон видят только его участники — в общую группу о нём не пишем, в группу команды — пишем: это встреча команды
@@ -902,7 +904,7 @@ function notifyGroup(kind, ev, by, reason, mention = [], was = null) {
     .then(list => {
       for (const t of list) {
         const m = fullMsg(true, kind === 'created' && t.desc);
-        post(t.chatId, t.topicId, m.html, m.rich);
+        post(t.chatId, t.topicId, m.html, m.rich, true);
       }
     })
     .catch(e => console.error('Группы команд:', e.message));
@@ -1161,7 +1163,7 @@ async function botSeriesRsvp(me, seriesId, answer) {
   };
 }
 
-// «Приду» / «Не приду» под сообщением о встрече в группе: отвечает тот, кто нажал, — ответ сохраняется,
+// «Приду» / «Не приду» под сообщением о встрече в группе команды: отвечает тот, кто нажал, — ответ сохраняется,
 // ему всплывашка, сообщение в группе не меняется (оно одно на всех). Не участнику — что его нет в списке.
 const groupRsvpRow = ev => (ev.participants.length && `gr:${ev.id}:y`.length <= 64
   ? [{ text: 'Приду', data: `gr:${ev.id}:y`, style: 'success' }, { text: 'Не приду', data: `gr:${ev.id}:n`, style: 'danger' }] : null);
