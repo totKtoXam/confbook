@@ -481,7 +481,7 @@ async function bookFromText(me, ev, chat) {
       html: `⛔ Зал занят: ${seen ? `<b>${esc(c.title)}</b>, ` : ''}${fmtMin(c.start)}–${fmtMin(c.end)}` + (who ? ` (${esc(who)})` : '') +
         `\n\n${again}`,
       rich: RICH.head('⛔ Зал занят') + RICH.table([
-        ['Занято', `${tgTime(c.date, c.start, 't', fmtMin(c.start))}–${tgTime(c.date, c.end, 't', fmtMin(c.end))}` + (seen ? ` · ${esc(c.title)}` : '')],
+        ['Занято', `${tgTime(c.date, c.start, fmtMin(c.start))}–${tgTime(c.date, c.end, fmtMin(c.end))}` + (seen ? ` · ${esc(c.title)}` : '')],
         who && ['Кем', esc(who)],
       ]) + RICH.p(again),
       keyboard: [openRow(c)],
@@ -637,9 +637,11 @@ function unixAt(date, min) {
   }).formatToParts(new Date(wall * 1000)).map(x => [x.type, Number(x.value)]));
   return wall - (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) / 1000 - wall);
 }
-// format: w — день недели, D — дата, t — время, r — «через 10 минут»; текст внутри — как показать без <tg-time>
-const tgTime = (date, min, format, text) => `<tg-time unix="${unixAt(date, min)}" format="${format}">${esc(text)}</tg-time>`;
-const whenRich = w => `${tgTime(w.date, w.start, 'wDt', `${fmtDay(w.date)} · ${fmtMin(w.start)}`)}–${tgTime(w.date, w.end, 't', fmtMin(w.end))}`;
+// Время — нашим текстом по-русски («ср, 18 ноября · 11:30»), без format: с ним Telegram пишет дату сам, на языке
+// приложения («Wednesday November 18 11:30 AM»), а «через 5 минут» после начала встречи становится «1 hour ago».
+// Тег оставляем: по нажатию Telegram покажет это время в часовом поясе читателя
+const tgTime = (date, min, text) => `<tg-time unix="${unixAt(date, min)}">${esc(text)}</tg-time>`;
+const whenRich = w => `${tgTime(w.date, w.start, `${fmtDay(w.date)} · ${fmtMin(w.start)}`)}–${tgTime(w.date, w.end, fmtMin(w.end))}`;
 const slotStrike = w => `<s>${esc(slotText(w))}</s>`;
 // человек — упоминанием, если известен его Telegram
 const personRich = (name, tg) => (Number(tg) > 0 ? `<a href="tg://user?id=${Number(tg)}">${esc(name)}</a>` : esc(name));
@@ -1082,7 +1084,7 @@ async function sendReminders() {
     bot.notify(r.userId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev, full)}`, {
       keyboard: pending ? rsvpKeyboard(ev) : [full && joinAnyRow(ev), openRow(ev)],
       rich: evRich(ev, {
-        head: `⏰ Встреча ${tgTime(ev.date, ev.start, 'r', `через ${r.leftMin} мин`)}`, full,
+        head: `⏰ Встреча ${tgTime(ev.date, ev.start, `через ${r.leftMin} мин`)}`, full,
         rows: [me && ['Ваш ответ', { accepted: '✅ Приду', declined: '❌ Не приду' }[me.status] || '❔ Ещё не ответили']],
         footer: `Напоминаю за ${r.leftMin} мин — поменять можно в меню профиля`,
       }),
@@ -1100,7 +1102,7 @@ async function sendTeamReminders() {
     bot.notify(r.chatId, `⏰ Через ${r.leftMin} мин начнётся встреча\n\n${eventLines(ev)}`, {
       threadId: Number(r.topicId) || undefined,
       keyboard: [groupRsvpRow(ev), joinAnyRow(ev), openRow(ev)].filter(Boolean),
-      rich: evRich(ev, { head: `⏰ Встреча ${tgTime(ev.date, ev.start, 'r', `через ${r.leftMin} мин`)}`, people: true }),
+      rich: evRich(ev, { head: `⏰ Встреча ${tgTime(ev.date, ev.start, `через ${r.leftMin} мин`)}`, people: true }),
     });
   }
 }
@@ -2389,7 +2391,7 @@ async function handleApi(req, res, url) {
         { force: true, keyboard: p.status === 'pending' ? rsvpKeyboard(ev) : [joinAnyRow(ev), openRow(ev)],
           rich: evRich(ev, {
             head: going ? '⏰ Вас ждут на встрече'
-              : `⏰ Встреча ${tgTime(ev.date, ev.start, 'r', `через ${ev.start - now.min} ${plural(ev.start - now.min, 'минуту', 'минуты', 'минут')}`)}`,
+              : `⏰ Встреча ${tgTime(ev.date, ev.start, `через ${ev.start - now.min} ${plural(ev.start - now.min, 'минуту', 'минуты', 'минут')}`)}`,
             people: true, viewer: p.tg, desc: true, footer: `Напомнил(а) ${personRich(user.name, user.id)}`,
           }) });
     }
