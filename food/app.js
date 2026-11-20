@@ -338,6 +338,27 @@
     };
     S.parseErr = '';
   }
+  // подтверждение: в Telegram — его окно, в браузере — системное
+  const confirmBox = text => new Promise(res => (inTg && tg.showConfirm ? tg.showConfirm(text, res) : res(window.confirm(text))));
+  // очистить меню недели: прошедшие дни остаются (по ним история заказов)
+  async function clearWeek(btn) {
+    const now = S.data.now.date, days = (S.menuDays || []).filter(d => d.date >= now);
+    if (!days.length) return;
+    const past = S.menuDays.length > days.length;
+    const today = days.some(d => d.date === now);
+    const text = `Убрать меню на ${weekLabel(S.menuWeek)}${past ? ' — с сегодняшнего дня' : ''} (${days.length} дн.)?` +
+      (today ? ' Меню на сегодня тоже уберётся — сотрудники получат сообщение, заказать будет нельзя.' : '');
+    if (!(await confirmBox(text))) return;
+    await busy(btn, async () => {
+      const r = await api('DELETE', `api/menu?from=${S.menuWeek}&to=${addDays(S.menuWeek, 6)}`);
+      haptic('success');
+      snack(r.removed ? `Меню убрано: ${r.removed} дн.` : 'Убирать нечего');
+      S.menuDay = null;
+      await load();
+      await loadMenuWeek();
+      render();
+    });
+  }
   function editPublished() {
     if (!S.menuDays) return;
     openEditor(S.menuDays.map(d => ({ day: weekday(d.date), label: WEEKDAYS[weekday(d.date) - 1], items: d.items })), 'опубликованное меню', S.menuWeek);
@@ -355,7 +376,8 @@
       <div class="small muted" style="margin-top:8px">Колонки: День · Категория · Наименование блюда · Вариант. Таблица должна быть открыта по ссылке на чтение — иначе скачайте её файлом. Файл можно прислать и прямо в бот.</div>
       ${S.parseErr ? `<div class="err-text">${esc(S.parseErr)}</div>` : ''}</section>`;
     if (S.editor) return html + editorView();
-    html += `<section class="card"><h2>Опубликовано<span class="spacer"></span>${S.menuDays && S.menuDays.length ? btnIcon('edit-published', 'edit', 'Изменить меню этой недели') : ''}</h2>
+    const canClear = S.menuDays && S.menuDays.some(d => d.date >= S.data.now.date);
+    html += `<section class="card"><h2>Опубликовано<span class="spacer"></span>${canClear ? btnIcon('clear-week', 'delete', 'Очистить меню недели') : ''}${S.menuDays && S.menuDays.length ? btnIcon('edit-published', 'edit', 'Изменить меню этой недели') : ''}</h2>
       <div class="week-nav">${btnIcon('mweek-prev', 'left', 'Предыдущая неделя')}<b>${esc(weekLabel(S.menuWeek))}</b>${btnIcon('mweek-next', 'right', 'Следующая неделя')}</div>`;
     if (!S.menuDays) html += '<div class="fb-center" style="min-height:80px"><span class="spinner"></span></div>';
     else if (!S.menuDays.length) html += '<div class="empty">На эту неделю меню не загружено.</div>';
@@ -521,6 +543,8 @@
     return `<section class="card"><h2>${icon('time', 16)} Приём заказов</h2>
       <div class="row"><label for="sOpen">Открывается<span class="hint">в рабочие дни, когда есть меню</span></label>${timeSelect('sOpen', c.open)}</div>
       <div class="row"><label for="sClose">Закрывается<span class="hint">в это время ответственным уходит сводка</span></label>${timeSelect('sClose', c.close)}</div>
+      <div class="row"><label for="sOpenNotify">Сообщать об открытии<span class="hint">когда открывается приём — меню дня и форма заказа тем, кто не отключил уведомления</span></label>
+        <input type="checkbox" class="switch" id="sOpenNotify" ${c.openNotify !== false ? 'checked' : ''}></div>
       <div class="row"><label for="sNudgeOn">Напоминать сотрудникам<span class="hint">тем, кто ещё не заказал и не отказался</span></label>
         <input type="checkbox" class="switch" id="sNudgeOn" ${c.nudge ? 'checked' : ''}>${timeSelect('sNudge', c.nudge || '11:00', !c.nudge)}</div>
       </section>
@@ -544,6 +568,7 @@
     const v = id => document.getElementById(id);
     const body = {
       open: v('sOpen').dataset.value, close: v('sClose').dataset.value, nudge: v('sNudgeOn').checked ? v('sNudge').dataset.value : '',
+      openNotify: v('sOpenNotify').checked,
       menuDay: Number(v('sMenuDay').dataset.value), menuTime: v('sMenuTime').dataset.value,
     };
     if (S.settings.canAssign) body.responsible = S.respSel || [];
@@ -754,6 +779,7 @@
         S.menuWeek = addDays(S.menuWeek, act === 'mweek-prev' ? -7 : 7); S.menuDays = null; render();
         await busy(null, loadMenuWeek); render(); break;
       case 'edit-published': editPublished(); render(); break;
+      case 'clear-week': await clearWeek(b); break;
       case 'mday': S.menuDay = a[0]; haptic(); render(); break;
       case 'parse-url': {
         const url = document.getElementById('sheetUrl').value.trim();

@@ -4,7 +4,8 @@
 // День: ответственный загружает меню на неделю (Google-таблица по ссылке или файл), сотрудники с утра до срока
 // выбирают сегодняшний ужин в Mini App или прямо в сообщении бота, в срок ответственному уходит сводка с файлом xlsx.
 // Настройки (администратор и ответственный): когда напомнить о загрузке меню, с какого и до какого времени принимать
-// заказы, когда напомнить тем, кто ещё не заказал; ответственного назначает администратор.
+// заказы (и сообщать ли об открытии приёма), когда напомнить тем, кто ещё не заказал; ответственных назначает администратор.
+// Об изменениях меню (новое, обновлено, убрано) бот пишет одним сообщением после паузы — см. flushMenuChanges.
 'use strict';
 
 const crypto = require('node:crypto');
@@ -53,8 +54,10 @@ const WD_SHORT = ['', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const DEFAULTS = {
   food_open: '08:00', food_close: '12:00', food_nudge: '11:00',
   food_menu_day: '5', food_menu_time: '15:00', food_responsible: '', food_sheet_url: '',
+  food_open_notify: '1', // сообщать об открытии приёма заказов
 };
-const SENT = ['food_sent_summary', 'food_sent_nudge', 'food_sent_menu'];
+const SENT = ['food_sent_summary', 'food_sent_nudge', 'food_sent_menu', 'food_sent_open'];
+const OPEN_GRACE = 30; // минут после открытия приёма, в которые ещё сообщаем об открытии (сервер перезапустили позже — нет)
 
 // ============ Заказ ============
 const mainChoices = items => Object.fromEntries(items.map(i => [i.category, i.options[0]]));
@@ -311,41 +314,101 @@ function createFood(ctx) {
       : orderCard(day, { view: 'form', choices: mainChoices(day.items), head });
   }
 
-  async function sendNudges(date) {
+  // Форма заказа тем, кто ещё ничего не ответил и не отключил уведомления: при открытии приёма и напоминание
+  async function sendNudges(date, head = '🍽 Закажите ужин') {
     const day = await dayInfo(date);
-    if (!day.items) return;
+    if (!day.items) return 0;
+    let ok = 0;
     for (const u of await fdb.silentUsers(date, { notifyOnly: true })) {
       if (!(await ctx.canUse(u.id))) continue;
-      const m = orderCard(day, { view: 'form', choices: mainChoices(day.items), head: '🍽 Закажите ужин' });
-      if (bot) await bot.notify(u.id, m.html, { rich: m.rich, keyboard: m.keyboard });
+      const m = orderCard(day, { view: 'form', choices: mainChoices(day.items), head });
+      if (bot && await bot.notify(u.id, m.html, { rich: m.rich, keyboard: m.keyboard })) ok++;
     }
+    return ok;
   }
 
-  // Опубликовано меню на новые дни (раньше на них меню не было) — сообщение всем, кто пользуется Foodbook.
-  // Правка уже опубликованных дней не рассылается. Среди дней сегодняшний и приём открыт — сразу форма заказа.
-  async function announceMenu(dates, byId) {
+  // ============ Рассылка об изменении меню ============
+  // Публикация, правка и очистка меню не рассылаются сразу: изменения копятся MENU_SETTLE мс (каждое новое — заново),
+  // потом одно сообщение по итогу. Так «очистил неделю и загрузил заново» или несколько правок подряд — одно сообщение,
+  // а вернули как было — ни одного. pending: день → меню до первого изменения (null — меню не было).
+  const MENU_SETTLE = Number(process.env.FOOD_MENU_SETTLE_MS) || 90 * 1000;
+  const pending = new Map(), editors = new Set();
+  let settleTimer = null;
+  function queueMenuChange(before, dates, byId) {
+    const today = localNow().date;
+    for (const d of dates) if (d >= today && !pending.has(d)) pending.set(d, before.get(d) || null);
+    if (!pending.size) return;
+    editors.add(byId);
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => flushMenuChanges().catch(e => console.error('Foodbook: рассылка меню —', e.message)), MENU_SETTLE);
+    settleTimer.unref();
+  }
+
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const dishes = items => new Set(items.flatMap(i => i.options));
+  // что поменялось в дне: добавленные и убранные блюда; заменили почти всё — просто новое основное меню
+  function dayDiff(before, after) {
+    const b = dishes(before), a = dishes(after);
+    const added = [...a].filter(x => !b.has(x)), removed = [...b].filter(x => !a.has(x));
+    if (!added.length && !removed.length) return 'основное: ' + after.map(i => i.options[0]).join(' · ');
+    if (added.length + removed.length > Math.max(4, a.size)) return after.map(i => i.options[0]).join(' · ');
+    return [added.length && '＋ ' + added.join(', '), removed.length && '− ' + removed.join(', ')].filter(Boolean).join(' · ');
+  }
+
+  // Итог по накопленным дням: новое (меню не было), изменено, убрано. Убранное меню на будущие дни не рассылаем —
+  // заказывают только на сегодня; убрали сегодняшнее — пишем. Сегодня и приём открыт — кнопка заказа; кто уже
+  // заказал на сегодня, а меню поменялось, — просьба проверить заказ.
+  async function flushMenuChanges() {
+    clearTimeout(settleTimer); settleTimer = null;
+    const before = new Map(pending), by = new Set(editors);
+    pending.clear(); editors.clear();
     const now = localNow();
-    const days = (await fdb.listMenus(dates[0], dates[dates.length - 1])).filter(d => dates.includes(d.date) && d.date >= now.date);
+    const dates = [...before.keys()].filter(d => d >= now.date).sort();
+    if (!dates.length) return 0;
+    const after = new Map((await fdb.listMenus(dates[0], dates[dates.length - 1])).map(d => [d.date, d.items]));
+    const days = [];
+    for (const date of dates) {
+      const b = before.get(date), a = after.get(date) || null;
+      if (!b && !a) continue;
+      if (b && a && same(a, b)) continue;
+      if (!a && date !== now.date) continue;
+      days.push({ date, kind: !b ? 'new' : !a ? 'removed' : 'changed', items: a, text: !b ? null : !a ? 'меню убрано' : dayDiff(b, a) });
+    }
     if (!days.length) return 0;
+
     const short = d => `${WD_SHORT[weekday(d)]}, ${new Date(d + 'T00:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })}`;
-    const span = days.length === 1 ? fmtDay(days[0].date)
-      : `${short(days[0].date)} — ${short(days[days.length - 1].date)}`;
+    const span = days.length === 1 ? fmtDay(days[0].date) : `${short(days[0].date)} — ${short(days[days.length - 1].date)}`;
     const mains = d => d.items.map(i => i.options[0]).join(' · ');
     const alts = d => d.items.reduce((n, i) => n + i.options.length - 1, 0);
-    const rows = days.map(d => `<tr><th>${esc(short(d.date))}</th><td>${esc(mains(d))}${alts(d) ? ` <i>· замен: ${alts(d)}</i>` : ''}</td></tr>`).join('');
+    const line = d => d.kind === 'new' ? mains(d) : d.text;
+    const allNew = days.every(d => d.kind === 'new'), allGone = days.every(d => d.kind === 'removed');
+    const [emoji, title] = allNew ? ['📋', 'Новое меню'] : allGone ? ['🗑', 'Меню убрано'] : ['✏️', 'Меню обновлено'];
+    const rows = days.map(d => `<tr><th>${esc(short(d.date))}</th><td>${esc(line(d))}` +
+      `${d.kind === 'new' && alts(d) ? ` <i>· замен: ${alts(d)}</i>` : ''}${d.kind === 'new' && !allNew ? ' <i>· новое</i>' : ''}</td></tr>`).join('');
     const today = await dayInfo(now.date);
-    const withToday = days.some(d => d.date === now.date) && today.state === 'open';
+    const todayOpen = today.state === 'open';
+    const todayShown = days.find(d => d.date === now.date && d.items);
+    const withToday = !!todayShown && todayOpen;
+    // сегодняшнее меню появилось после открытия приёма — отдельное «приём открыт» уже не нужно
+    if (todayShown && todayShown.kind === 'new' && sent.food_sent_open !== now.date) await mark('food_sent_open', now.date);
+    const ordered = withToday && todayShown.kind === 'changed'
+      ? new Set((await fdb.listOrders(now.date)).filter(o => !o.skip).map(o => o.userId)) : new Set();
     const when = `Заказ — в день ужина, с ${cfg.food_open} до ${cfg.food_close}.`;
-    const rich = `<h3>📋 Новое меню</h3><p>${esc(span)}</p><table bordered compact>${rows}</table>` +
-      `<footer>${esc(when)}${withToday ? ' На сегодня можно заказать уже сейчас' : ''}</footer>`;
-    const html = `📋 <b>Новое меню · ${esc(span)}</b>\n` + days.map(d => `<b>${esc(short(d.date))}</b>: ${esc(mains(d))}`).join('\n') + `\n\n${esc(when)}`;
-    const keyboard = [[
-      withToday && { text: 'Заказать на сегодня', data: `fo:${now.date}`, style: 'success' },
-      appUrl && { text: 'Всё меню', app: appLink() },
-    ]];
+    const html0 = `${emoji} <b>${esc(title)} · ${esc(span)}</b>\n` +
+      days.map(d => `<b>${esc(short(d.date))}</b>: ${esc(line(d))}`).join('\n');
     let ok = 0;
     for (const u of await fdb.notifyUsers()) {
-      if (u.id === byId || !(await ctx.canUse(u.id))) continue;
+      if (by.has(u.id) || !(await ctx.canUse(u.id))) continue;
+      const mine = ordered.has(u.id);
+      const tail = mine ? 'Меню на сегодня изменилось, а вы уже заказали — проверьте заказ.'
+        : withToday ? 'На сегодня можно заказать уже сейчас.' : '';
+      const rich = `<h3>${emoji} ${esc(title)}</h3><p>${esc(span)}</p><table bordered compact>${rows}</table>` +
+        `<footer>${esc(allGone ? (tail || 'Заказать на этот день не получится.') : `${when}${tail ? ' ' + tail : ''}`)}</footer>`;
+      const html = html0 + `\n\n${esc(allGone ? 'Заказать на этот день не получится.' : when)}${tail ? '\n' + esc(tail) : ''}`;
+      const keyboard = [[
+        withToday && { text: mine ? 'Проверить заказ' : 'Заказать на сегодня', data: `fo:${now.date}`, style: mine ? 'primary' : 'success' },
+        appUrl && { text: 'Всё меню', app: appLink() },
+      ]];
       if (bot && await bot.notify(u.id, html, { rich, keyboard })) ok++;
     }
     return ok;
@@ -369,6 +432,17 @@ function createFood(ctx) {
       const now = localNow();
       const items = await fdb.getMenu(now.date);
       const open = toMin(cfg.food_open), close = toMin(cfg.food_close), nudge = toMin(cfg.food_nudge);
+      // меню на сегодня только что поменяли — сначала уйдёт сообщение об этом (flushMenuChanges), в нём и кнопка заказа
+      if (items && !pending.has(now.date)) {
+        if (now.min >= open && now.min < close && sent.food_sent_open !== now.date) {
+          await mark('food_sent_open', now.date);
+          if (cfg.food_open_notify !== '0' && now.min < open + OPEN_GRACE) {
+            await sendNudges(now.date, '🍽 Приём заказов открыт');
+            // напоминание попало на ту же минуту — только что написали, второй раз не пишем
+            if (nudge != null && now.min >= nudge) await mark('food_sent_nudge', now.date);
+          }
+        }
+      }
       if (items) {
         if (nudge != null && now.min >= nudge && now.min >= open && now.min < close && sent.food_sent_nudge !== now.date) {
           await mark('food_sent_nudge', now.date);
@@ -539,7 +613,7 @@ function createFood(ctx) {
     return {
       open: cfg.food_open, close: cfg.food_close, nudge: cfg.food_nudge,
       menuDay: Number(cfg.food_menu_day), menuTime: cfg.food_menu_time, sheetUrl: isManager(u) ? cfg.food_sheet_url : '',
-      responsible: respIds(),
+      responsible: respIds(), openNotify: cfg.food_open_notify !== '0',
     };
   }
 
@@ -659,12 +733,24 @@ function createFood(ctx) {
         days.push({ date: d.date, items });
       }
       const dates = days.map(d => d.date).sort();
-      const had = new Set((await fdb.listMenus(dates[0], dates[dates.length - 1])).map(d => d.date));
+      const had = new Map((await fdb.listMenus(dates[0], dates[dates.length - 1])).map(d => [d.date, d.items]));
       await fdb.saveMenus(days, u.id);
       await fdb.dropDraft(u.id);
-      const fresh = days.filter(d => d.items && !had.has(d.date)).map(d => d.date).sort();
-      if (fresh.length) announceMenu(fresh, u.id).catch(e => console.error('Foodbook: рассылка меню —', e.message));
+      queueMenuChange(had, dates, u.id);
       return send(res, 200, { ok: true, saved: days.length });
+    }
+
+    // очистить меню недели: убираются дни с сегодняшнего (прошедшие — история заказов, их не трогаем)
+    if (p === '/menu' && method === 'DELETE') {
+      const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+      if (!validDate(from) || !validDate(to) || to < from || to > addDays(from, 13)) throw bad('Некорректные даты');
+      const today = localNow().date;
+      const had = new Map((await fdb.listMenus(from > today ? from : today, to)).map(d => [d.date, d.items]));
+      if (!had.size) return send(res, 200, { ok: true, removed: 0 });
+      const dates = [...had.keys()];
+      await fdb.saveMenus(dates.map(date => ({ date, items: null })), u.id);
+      queueMenuChange(had, dates, u.id);
+      return send(res, 200, { ok: true, removed: dates.length });
     }
 
     if (p === '/settings' && method === 'GET') {
@@ -686,6 +772,7 @@ function createFood(ctx) {
         if (!(Number(b.menuDay) >= 1 && Number(b.menuDay) <= 7)) throw bad('День напоминания — с понедельника по воскресенье');
         next.food_menu_day = String(Number(b.menuDay));
       }
+      if (b.openNotify !== undefined) next.food_open_notify = b.openNotify ? '1' : '0';
       // ответственные — массив id (одно число или null — как раньше)
       if (b.responsible !== undefined) {
         if (!ctx.isAdmin(u.id)) throw bad('Ответственных назначает администратор');
@@ -775,9 +862,9 @@ function createFood(ctx) {
         .then(name => console.log(`Foodbook: бот @${name} подключён`))
         .catch(e => console.error('Foodbook: бот не запустился —', e.message));
     },
-    stop() { if (timer) clearInterval(timer); if (bot) bot.stop(); },
+    stop() { if (timer) clearInterval(timer); clearTimeout(settleTimer); if (bot) bot.stop(); },
     // для проверок
-    _test: { tick, sendSummary, summaryData, summaryMessage, summaryXlsx, cfg: () => cfg, localNow, announceMenu, orderCard, dayInfo, onAction: handlers.onAction },
+    _test: { tick, sendSummary, summaryData, summaryMessage, summaryXlsx, cfg: () => cfg, localNow, flushMenuChanges, orderCard, dayInfo, onAction: handlers.onAction },
   };
 }
 
