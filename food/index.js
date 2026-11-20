@@ -140,8 +140,11 @@ function createFood(ctx) {
   const { token, appUrl } = ctx;
   let cfg = { ...DEFAULTS }, sent = {}, bot = null, ticking = false, timer = null;
 
-  const isManager = u => !!u && (ctx.isAdmin(u.id) || String(u.id) === cfg.food_responsible);
-  const recipients = () => (cfg.food_responsible ? [Number(cfg.food_responsible)] : ctx.allAdmins());
+  // ответственных может быть несколько: food_responsible — id через запятую (раньше был один id — читается так же)
+  const respIds = () => String(cfg.food_responsible || '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0);
+  const isManager = u => !!u && (ctx.isAdmin(u.id) || respIds().includes(Number(u.id)));
+  const recipients = () => { const r = respIds(); return r.length ? r : ctx.allAdmins(); };
+  const respNames = async () => (await Promise.all(respIds().map(id => core.getUser(id)))).filter(Boolean).map(r => r.name);
   const appLink = (q = '') => (appUrl ? appUrl + q : '');
 
   async function loadCfg() {
@@ -536,7 +539,7 @@ function createFood(ctx) {
     return {
       open: cfg.food_open, close: cfg.food_close, nudge: cfg.food_nudge,
       menuDay: Number(cfg.food_menu_day), menuTime: cfg.food_menu_time, sheetUrl: isManager(u) ? cfg.food_sheet_url : '',
-      responsible: cfg.food_responsible ? Number(cfg.food_responsible) : null,
+      responsible: respIds(),
     };
   }
 
@@ -551,8 +554,7 @@ function createFood(ctx) {
       const mon = mondayOf(now.date);
       const week = await fdb.listMenus(mon, addDays(mon, 13));
       const fu = await fdb.getFoodUser(u.id);
-      let responsibleName = '';
-      if (cfg.food_responsible) responsibleName = (await core.getUser(Number(cfg.food_responsible)))?.name || '';
+      const responsibleName = (await respNames()).join(', ');
       return send(res, 200, {
         me: { id: u.id, name: u.name, fullName: !!u.fullName, admin: ctx.isAdmin(u.id), manager: isManager(u), notify: fu ? fu.notify : true },
         cfg: { ...publicCfg(u), responsibleName }, now, today: day, order, week,
@@ -599,8 +601,8 @@ function createFood(ctx) {
       if (!validDate(date)) throw bad('Некорректная дата');
       const s = await summaryData(date);
       // сводка уходит сама в момент закрытия приёма — кому и ушла ли уже (отметка — только за последний день)
-      const resp = cfg.food_responsible ? await core.getUser(Number(cfg.food_responsible)) : null;
-      const auto = { at: cfg.food_close, to: resp ? resp.name : '', sent: sent.food_sent_summary === date };
+      const names = await respNames();
+      const auto = { at: cfg.food_close, to: names.join(', '), toCount: names.length, sent: sent.food_sent_summary === date };
       return send(res, 200, { ...s, day: await dayInfo(date), auto });
     }
 
@@ -684,29 +686,37 @@ function createFood(ctx) {
         if (!(Number(b.menuDay) >= 1 && Number(b.menuDay) <= 7)) throw bad('День напоминания — с понедельника по воскресенье');
         next.food_menu_day = String(Number(b.menuDay));
       }
+      // ответственные — массив id (одно число или null — как раньше)
       if (b.responsible !== undefined) {
-        if (!ctx.isAdmin(u.id)) throw bad('Ответственного назначает администратор');
-        if (b.responsible === null || b.responsible === '') next.food_responsible = '';
-        else {
-          const r = await core.getUser(Number(b.responsible));
+        if (!ctx.isAdmin(u.id)) throw bad('Ответственных назначает администратор');
+        const raw = Array.isArray(b.responsible) ? b.responsible : b.responsible === null || b.responsible === '' ? [] : [b.responsible];
+        const ids = [...new Set(raw.map(Number))];
+        if (ids.length > 20) throw bad('Ответственных — не больше 20');
+        for (const id of ids) {
+          const r = Number.isInteger(id) && id > 0 ? await core.getUser(id) : null;
           if (!r || r.status !== 'approved') throw bad('Ответственным можно назначить только подтверждённого пользователя');
-          next.food_responsible = String(r.id);
         }
+        next.food_responsible = ids.join(',');
       }
       const merged = { ...cfg, ...next };
       const open = toMin(merged.food_open), close = toMin(merged.food_close), nudge = toMin(merged.food_nudge);
       if (open >= close) throw bad('Приём должен закрываться позже, чем открывается');
       if (nudge != null && (nudge < open || nudge >= close)) throw bad('Напоминание сотрудникам — в часы приёма заказов');
       if (Object.keys(next).length) await core.setSettings(next, u.id);
-      // новый ответственный — сообщение ему
-      if (next.food_responsible && next.food_responsible !== cfg.food_responsible) {
+      // новым ответственным — сообщение
+      const before = respIds();
+      Object.assign(cfg, next);
+      // кому не дошло (бот не подключён или человек не запускал ни бота Foodbook, ни Переговорки) — сообщаем администратору
+      const notReached = [];
+      for (const id of respIds().filter(id => !before.includes(id))) {
         const text = 'Вас назначили ответственным за ужин: вы загружаете меню и получаете сводку заказов.';
-        deliver(Number(next.food_responsible), `🍽 ${esc(text)}`, {
+        const ok = await deliver(id, `🍽 ${esc(text)}`, {
           rich: `<h3>🍽 Вы — ответственный за ужин</h3><p>${esc(text)}</p>`,
           keyboard: [[appUrl && { text: 'Меню и настройки', app: appLink('?tab=menu') }]],
-        }).catch(() => {});
+        }).catch(() => false);
+        if (!ok) notReached.push((await core.getUser(id))?.name || String(id));
       }
-      Object.assign(cfg, next);
+      if (notReached.length) return send(res, 200, { cfg: publicCfg(u), notReached, bot: bot ? bot.username : '' });
       return send(res, 200, { cfg: publicCfg(u) });
     }
 

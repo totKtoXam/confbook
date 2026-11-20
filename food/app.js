@@ -27,6 +27,7 @@
     left: '<path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>',
     right: '<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>',
     check: '<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>',
+    search: '<path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
     cancel: '<path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12 17 15.59z"/>',
     edit: '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
     info: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>',
@@ -204,6 +205,13 @@
       const open = t.state === 'open';
       const saved = savedChoices();
       const shown = open ? S.sel : saved;
+      // «Комплекс» — основное блюдо в каждой категории одним нажатием; «Свой выбор» — раскрывает категории для замен
+      if (open && t.items.some(i => i.options.length > 1 || t.items.length > 1)) {
+        const cx = same(S.sel, mainSel(t.items));
+        html += `<div class="cx" role="radiogroup" aria-label="Состав ужина">
+          <button class="cx-b ${cx ? 'on' : ''}" type="button" role="radio" aria-checked="${cx}" data-act="cx-on" title="Основное блюдо в каждой категории">${icon('restaurant', 18)}Комплекс</button>
+          <button class="cx-b ${cx ? '' : 'on'}" type="button" role="radio" aria-checked="${!cx}" data-act="cx-own" title="Выбрать замены или убрать ненужное">${icon('tune', 18)}Свой выбор</button></div>`;
+      }
       for (const it of t.items) {
         const cat = it.category, main = it.options[0];
         // приём закрыт и заказа нет — просто меню дня (основное блюдо), без отметок
@@ -282,7 +290,7 @@
     let html = nav + `<div class="stat"><div><b>${s.orders.length}</b><span>заказали</span></div><div><b>${s.skipped.length}</b><span>не будут</span></div><div><b>${s.silent.length}</b><span>не ответили</span></div></div>`;
     // сводка уходит сама в момент закрытия приёма — показываем кому и когда
     const a = s.auto || {}, isToday = S.ordersDate === S.data.now.date;
-    const who = a.to ? `ответственному — ${esc(a.to)}` : 'администраторам';
+    const who = a.to ? `${a.toCount > 1 ? 'ответственным' : 'ответственному'} — ${esc(a.to)}` : 'администраторам';
     const note = isToday && (s.day.state === 'open' || s.day.state === 'soon') ? `В ${esc(a.at)} приём закроется, и сводка с файлом сама уйдёт в бот ${who}`
       : a.sent ? `Сводка с файлом ушла в бот ${who}` : st;
     html += `<section class="card"><h2>Итого <span class="spacer"></span>
@@ -325,7 +333,7 @@
   // меню из таблицы → редактор: «День N» → понедельник + N − 1
   function openEditor(days, source, monday) {
     S.editor = {
-      monday: monday || suggestWeek(), source,
+      monday: monday || suggestWeek(), source, cur: 0, open: new Set(),
       days: days.map(d => ({ offset: d.day - 1, label: d.label, on: true, items: d.items.map(i => ({ category: i.category, options: [...i.options] })) })),
     };
     S.parseErr = '';
@@ -367,24 +375,41 @@
     let html = `<section class="card"><h2>${icon('edit', 16)} Проверка перед публикацией<span class="spacer"></span>${btnIcon('ed-cancel', 'close', 'Отменить загрузку')}</h2>
       <div class="small muted" style="margin-bottom:10px">Источник: ${esc(e.source)}. Звёздочка — основное блюдо (оно отмечено у сотрудников заранее). Неверно разделённые варианты исправьте прямо здесь.</div>
       <div class="week-nav">${btnIcon('eweek-prev', 'left', 'На неделю раньше')}<b>Неделя ${esc(weekLabel(e.monday))}</b>${btnIcon('eweek-next', 'right', 'На неделю позже')}</div>`;
-    e.days.forEach((d, di) => {
+    // дни — вкладками, на экране один день; категории свёрнуты в строку «название · основное · сколько вариантов»
+    const di = Math.min(e.cur || 0, e.days.length - 1);
+    html += `<div class="dchips" role="tablist">${e.days.map((d, i) => {
       const date = addDays(e.monday, d.offset);
-      html += `<div class="ed-day ${d.on ? '' : 'ed-off'}"><div class="ed-head">
-        <input type="checkbox" class="switch" data-ed-on="${di}" ${d.on ? 'checked' : ''} title="Публиковать этот день" aria-label="Публиковать этот день">
-        <b>${esc(d.label)} → ${esc(dayShort(date))}</b>${d.on && published.has(date) ? '<span class="was">заменит опубликованное</span>' : ''}</div>`;
-      if (d.on) {
-        d.items.forEach((it, ii) => {
-          html += `<div class="ed-cat"><div class="ed-cat-head"><input class="field" data-ed-cat="${di}:${ii}" value="${esc(it.category)}" aria-label="Категория">
-            ${btnIcon(`ed-addopt:${di}:${ii}`, 'add', 'Добавить вариант', 'sm')}${btnIcon(`ed-delcat:${di}:${ii}`, 'delete', 'Убрать категорию', 'sm')}</div>` +
-            it.options.map((op, oi) => `<div class="ed-opt">
-              ${btnIcon(`ed-main:${di}:${ii}:${oi}`, oi === 0 ? 'star' : 'star_border', oi === 0 ? 'Основное блюдо' : 'Сделать основным', 'sm' + (oi === 0 ? ' is-main' : ''))}
-              <input class="field" data-ed-opt="${di}:${ii}:${oi}" value="${esc(op)}" aria-label="Блюдо">
-              ${btnIcon(`ed-delopt:${di}:${ii}:${oi}`, 'close', 'Убрать вариант', 'sm')}</div>`).join('') + '</div>';
-        });
-        html += `<button class="btn-text" type="button" data-act="ed-addcat:${di}">${icon('add', 18)}Категория</button>`;
-      }
-      html += '</div>';
-    });
+      return `<button class="dchip ${i === di ? 'on' : ''} ${d.on ? '' : 'off'}" type="button" role="tab" aria-selected="${i === di}"
+        data-act="ed-day:${i}" title="${esc(d.label)} → ${esc(dayLong(date))}${d.on ? '' : ' — не публикуется'}"><span>${WD2[weekday(date) - 1]}</span><b>${Number(date.slice(8))}</b></button>`;
+    }).join('')}</div>`;
+    const d = e.days[di], date = addDays(e.monday, d.offset);
+    const dishes = d.items.reduce((n, it) => n + it.options.filter(o => o.trim()).length, 0);
+    const allOpen = d.items.length && d.items.every((_, ii) => e.open.has(`${di}:${ii}`));
+    html += `<div class="ed-day ${d.on ? '' : 'ed-off'}"><div class="ed-head">
+      <input type="checkbox" class="switch" data-ed-on="${di}" ${d.on ? 'checked' : ''} title="Публиковать этот день" aria-label="Публиковать этот день">
+      <div class="ed-head-t"><b>${esc(dayLong(date))}</b><span>${esc(d.label)} · ${d.items.length} кат. · ${dishes} блюд${d.on && published.has(date) ? ' · <em>заменит опубликованное</em>' : ''}</span></div>
+      ${d.on && d.items.length ? btnIcon(`ed-all:${di}`, 'expand', allOpen ? 'Свернуть все категории' : 'Развернуть все категории', 'sm' + (allOpen ? ' flip' : '')) : ''}</div>`;
+    if (d.on) {
+      d.items.forEach((it, ii) => {
+        const key = `${di}:${ii}`, open = e.open.has(key), n = it.options.filter(o => o.trim()).length;
+        if (!open) {
+          html += `<button class="ed-row" type="button" data-act="ed-open:${di}:${ii}" aria-expanded="false" title="Изменить «${esc(it.category || 'Без названия')}»">
+            <span class="ed-row-t"><b>${esc(it.category || 'Без названия')}</b><span>${icon('star', 14)}${esc(it.options[0] || '—')}</span></span>
+            <span class="ed-row-n">${n}</span>${icon('expand', 20)}</button>`;
+          return;
+        }
+        html += `<div class="ed-cat"><div class="ed-cat-head">
+          ${btnIcon(`ed-open:${di}:${ii}`, 'expand', 'Свернуть', 'sm flip')}
+          <input class="field" data-ed-cat="${di}:${ii}" value="${esc(it.category)}" aria-label="Категория">
+          ${btnIcon(`ed-addopt:${di}:${ii}`, 'add', 'Добавить вариант', 'sm')}${btnIcon(`ed-delcat:${di}:${ii}`, 'delete', 'Убрать категорию', 'sm')}</div>` +
+          it.options.map((op, oi) => `<div class="ed-opt">
+            ${btnIcon(`ed-main:${di}:${ii}:${oi}`, oi === 0 ? 'star' : 'star_border', oi === 0 ? 'Основное блюдо' : 'Сделать основным', 'sm' + (oi === 0 ? ' is-main' : ''))}
+            <input class="field" data-ed-opt="${di}:${ii}:${oi}" value="${esc(op)}" aria-label="Блюдо">
+            ${btnIcon(`ed-delopt:${di}:${ii}:${oi}`, 'close', 'Убрать вариант', 'sm')}</div>`).join('') + '</div>';
+      });
+      html += `<button class="btn-text" type="button" data-act="ed-addcat:${di}">${icon('add', 18)}Категория</button>`;
+    } else html += '<div class="small muted">Этот день не публикуется — включите переключатель, чтобы проверить блюда.</div>';
+    html += '</div>';
     return html + '</section>';
   }
   function editorBar() {
@@ -429,52 +454,181 @@
 
   // ============ Настройки ============
   // время — списком через 15 минут в 24-часовом формате: системное поле времени показывает AM/PM по языку браузера
+  // как в Переговорке: кнопка-«чип» со значением, по нажатию — список (openMenu) с прокруткой к выбранному
+  const TIMES = [];
+  for (let m = 0; m < 1440; m += 15) TIMES.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  const MENU_DAYS = WEEKDAYS.map((w, i) => ({ value: String(i + 1), label: 'в ' + (w === 'среда' ? 'среду' : w === 'пятница' ? 'пятницу' : w === 'суббота' ? 'субботу' : w) }));
   function timeSelect(id, value, disabled = false) {
-    const all = [];
-    for (let m = 0; m < 1440; m += 15) all.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
-    if (value && !all.includes(value)) all.push(value), all.sort();
-    return `<select class="field time" id="${id}" ${disabled ? 'disabled' : ''}>${all.map(t => `<option ${t === value ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    return `<button type="button" class="f-chip f-time" id="${id}" data-menu="time" data-value="${esc(value)}" aria-haspopup="listbox"
+      ${disabled ? 'disabled' : ''}>${esc(value)}</button>`;
+  }
+  function daySelect(id, value) {
+    const cur = MENU_DAYS.find(d => d.value === String(value)) || MENU_DAYS[4];
+    return `<button type="button" class="f-chip f-sel" id="${id}" data-menu="day" data-value="${cur.value}" aria-haspopup="listbox">
+      <span>${esc(cur.label)}</span>${icon('expand', 18)}</button>`;
+  }
+  let menuEl = null;
+  function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } }
+  function openMenu(anchor, items, onPick) {
+    closeMenu();
+    const sel = anchor.dataset.value;
+    const el = menuEl = document.createElement('div');
+    el.className = 'menu fb-menu' + (anchor.dataset.menu === 'time' ? ' menu-time' : '');
+    el.setAttribute('role', 'listbox');
+    el.innerHTML = items.map((it, i) => `<button type="button" class="menu-item${it.value === sel ? ' sel' : ''}" data-i="${i}" role="option"
+      aria-selected="${it.value === sel}"><span>${esc(it.label)}</span>${it.value === sel ? icon('check', 18) : ''}</button>`).join('');
+    document.body.append(el);
+    const r = anchor.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+    el.style.minWidth = Math.max(r.width, 120) + 'px';
+    const w = el.offsetWidth, h = el.offsetHeight;
+    let top = r.bottom + 4;
+    if (top + h > vh - 8) top = r.top - h - 4 >= 8 ? r.top - h - 4 : Math.max(8, vh - h - 8);
+    el.style.left = Math.min(Math.max(8, r.left), vw - w - 8) + 'px';
+    el.style.top = top + 'px';
+    const cur = el.querySelector('.sel') || el.firstElementChild;
+    if (cur) { el.scrollTop = cur.offsetTop - el.clientHeight / 2 + cur.offsetHeight / 2; cur.focus({ preventScroll: true }); }
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-i]');
+      if (!b) return;
+      closeMenu();
+      haptic();
+      onPick(items[+b.dataset.i]);
+      anchor.focus();
+    });
+    el.addEventListener('keydown', e => {
+      const all = [...el.children], i = all.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); (all[i + (e.key === 'ArrowDown' ? 1 : -1)] || all[i]).focus(); }
+      else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(); anchor.focus(); }
+    });
+  }
+  document.addEventListener('pointerdown', e => { if (menuEl && !menuEl.contains(e.target) && !e.target.closest('[data-menu]')) closeMenu(); });
+  addEventListener('resize', closeMenu);
+  addEventListener('scroll', e => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); }, true);
+  function pickFromMenu(b) {
+    if (menuEl) { closeMenu(); return; }
+    if (b.dataset.menu === 'time') {
+      openMenu(b, TIMES.map(t => ({ value: t, label: t })), it => { b.dataset.value = it.value; b.textContent = it.label; });
+    } else {
+      openMenu(b, MENU_DAYS, it => { b.dataset.value = it.value; b.querySelector('span').textContent = it.label; });
+    }
   }
   function settingsView() {
     const s = S.settings;
     if (!s) return '<div class="fb-center"><span class="spinner"></span></div>';
     const c = s.cfg;
-    const resp = s.people.find(p => p.id === c.responsible);
+    if (!S.respSel) S.respSel = [...(c.responsible || [])];
+    const names = S.respSel.map(id => s.people.find(p => p.id === id)).filter(Boolean).map(p => p.name);
     return `<section class="card"><h2>${icon('time', 16)} Приём заказов</h2>
       <div class="row"><label for="sOpen">Открывается<span class="hint">в рабочие дни, когда есть меню</span></label>${timeSelect('sOpen', c.open)}</div>
-      <div class="row"><label for="sClose">Закрывается<span class="hint">в это время ответственному уходит сводка</span></label>${timeSelect('sClose', c.close)}</div>
+      <div class="row"><label for="sClose">Закрывается<span class="hint">в это время ответственным уходит сводка</span></label>${timeSelect('sClose', c.close)}</div>
       <div class="row"><label for="sNudgeOn">Напоминать сотрудникам<span class="hint">тем, кто ещё не заказал и не отказался</span></label>
         <input type="checkbox" class="switch" id="sNudgeOn" ${c.nudge ? 'checked' : ''}>${timeSelect('sNudge', c.nudge || '11:00', !c.nudge)}</div>
       </section>
       <section class="card"><h2>${icon('menu_book', 16)} Загрузка меню</h2>
       <div class="row"><label for="sMenuDay">Напомнить ответственному<span class="hint">если меню на следующую неделю ещё нет; дальше — каждый день, пока не загрузят</span></label></div>
-      <div class="row"><select class="field wide" id="sMenuDay">${WEEKDAYS.map((w, i) => `<option value="${i + 1}" ${c.menuDay === i + 1 ? 'selected' : ''}>в ${w === 'среда' ? 'среду' : w === 'пятница' ? 'пятницу' : w === 'суббота' ? 'субботу' : w}</option>`).join('')}</select>
-        ${timeSelect('sMenuTime', c.menuTime)}</div>
+      <div class="row">${daySelect('sMenuDay', c.menuDay)}<span class="muted">в</span>${timeSelect('sMenuTime', c.menuTime)}</div>
       </section>
-      <section class="card"><h2>${icon('receipt', 16)} Ответственный за ужин</h2>
-      ${s.canAssign ? `<div class="row"><select class="field wide" id="sResp"><option value="">Не назначен — сводку получают администраторы</option>${s.people.map(p =>
-        `<option value="${p.id}" ${p.id === c.responsible ? 'selected' : ''}>${esc(p.name)}${p.username ? ' · @' + esc(p.username) : ''}</option>`).join('')}</select></div>
-        <div class="small muted">Загружает меню, получает сводку и меняет эти настройки. Назначает администратор.</div>`
-        : `<div class="row">${esc(resp ? resp.name : 'Не назначен — сводку получают администраторы')}</div>`}
+      <section class="card"><h2>${icon('receipt', 16)} Ответственные за ужин</h2>
+      ${s.canAssign ? `<div class="rp" id="rp">
+          <div class="rp-chips" id="rpChips">${rpChips()}</div>
+          <label class="rp-box">${icon('search', 20)}<input id="rpQ" type="text" role="combobox" aria-expanded="false" aria-controls="rpList"
+            aria-autocomplete="list" autocomplete="off" placeholder="Добавить: имя или @username" aria-label="Найти сотрудника"></label>
+          <ul class="sugg rp-list" id="rpList" role="listbox" aria-multiselectable="true" hidden></ul>
+        </div>
+        <div class="small muted" style="margin-top:8px">Загружают меню, получают сводку и меняют эти настройки. Назначает администратор.</div>`
+        : `<div class="row">${esc(names.length ? names.join(', ') : 'Не назначены — сводку получают администраторы')}</div>`}
       </section>
       <button class="btn-filled" type="button" data-act="save-settings" style="width:100%;height:46px;background:var(--food);color:#fff">${icon('check')}Сохранить</button>`;
   }
   async function saveSettings(btn) {
     const v = id => document.getElementById(id);
     const body = {
-      open: v('sOpen').value, close: v('sClose').value, nudge: v('sNudgeOn').checked ? v('sNudge').value : '',
-      menuDay: Number(v('sMenuDay').value), menuTime: v('sMenuTime').value,
+      open: v('sOpen').dataset.value, close: v('sClose').dataset.value, nudge: v('sNudgeOn').checked ? v('sNudge').dataset.value : '',
+      menuDay: Number(v('sMenuDay').dataset.value), menuTime: v('sMenuTime').dataset.value,
     };
-    if (S.settings.canAssign) body.responsible = v('sResp').value ? Number(v('sResp').value) : null;
+    if (S.settings.canAssign) body.responsible = S.respSel || [];
     await busy(btn, async () => {
       const r = await api('PUT', 'api/settings', body);
       S.settings.cfg = r.cfg;
+      S.respSel = null;
       haptic('success');
-      snack('Настройки сохранены');
+      if (r.notReached && r.notReached.length) {
+        snack(`Сохранено, но ${r.notReached.join(', ')} не получил${r.notReached.length > 1 ? 'и' : ''} сообщение: ` +
+          (r.bot ? `пусть откроет @${r.bot} и нажмёт «Запустить»` : 'бот Foodbook не подключён'), true);
+      } else snack('Настройки сохранены');
       await load();
       render();
     });
   }
+
+  // ============ Выбор ответственных ============
+  // Поле поиска с выпадающим списком: несколько человек, выбранные — метками над полем; меняет только сам блок,
+  // без перерисовки экрана (фокус и введённый текст не теряются). Сохраняется кнопкой «Сохранить».
+  const norm = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
+  const rp = { open: false, active: 0, list: [] };
+  function rpChips() {
+    const ppl = S.settings.people;
+    const sel = (S.respSel || []).map(id => ppl.find(p => p.id === id)).filter(Boolean);
+    if (!sel.length) return '<span class="small muted">Не назначены — сводку получают администраторы</span>';
+    return sel.map(p => `<span class="pchip rp-chip"><span class="pchip-n">${esc(p.name)}</span>
+      <button type="button" data-rp-del="${p.id}" title="Убрать ${esc(p.name)}" aria-label="Убрать ${esc(p.name)}">${icon('close', 16)}</button></span>`).join('');
+  }
+  function rpRender() {
+    const q = document.getElementById('rpQ'), ul = document.getElementById('rpList'), chips = document.getElementById('rpChips');
+    if (!q || !ul) return;
+    chips.innerHTML = rpChips();
+    q.setAttribute('aria-expanded', String(rp.open));
+    ul.hidden = !rp.open;
+    if (!rp.open) return;
+    const t = norm(q.value.trim()).replace(/^@/, '');
+    rp.list = S.settings.people.filter(p => !t || norm(p.name).includes(t) || norm(p.username).includes(t));
+    rp.active = Math.max(0, Math.min(rp.active, rp.list.length - 1));
+    ul.innerHTML = rp.list.length ? rp.list.map((p, i) => {
+      const on = S.respSel.includes(p.id);
+      return `<li role="option" id="rpo${i}" data-rp-id="${p.id}" aria-selected="${on}" class="${i === rp.active ? 'active' : ''}${on ? ' on' : ''}">
+        <div><div class="rp-n">${esc(p.name)}</div>${p.username ? `<div class="rp-u">@${esc(p.username)}</div>` : ''}</div>
+        ${on ? icon('check', 20) : ''}</li>`;
+    }).join('') : '<li class="rp-empty" aria-disabled="true">Никого не нашли</li>';
+    if (rp.list.length) q.setAttribute('aria-activedescendant', 'rpo' + rp.active); else q.removeAttribute('aria-activedescendant');
+    const a = ul.querySelector('li.active');
+    if (a) a.scrollIntoView({ block: 'nearest' });
+  }
+  function rpToggle(id) {
+    const i = S.respSel.indexOf(id);
+    if (i >= 0) S.respSel.splice(i, 1); else S.respSel.push(id);
+    haptic();
+    rpRender();
+  }
+  root.addEventListener('focusin', ev => { if (ev.target.id === 'rpQ') { rp.open = true; rpRender(); } });
+  root.addEventListener('input', ev => { if (ev.target.id === 'rpQ') { rp.open = true; rp.active = 0; rpRender(); } });
+  root.addEventListener('keydown', ev => {
+    if (ev.target.id !== 'rpQ') return;
+    const k = ev.key;
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      ev.preventDefault();
+      if (!rp.open) { rp.open = true; rpRender(); return; }
+      rp.active = (rp.active + (k === 'ArrowDown' ? 1 : -1) + rp.list.length) % Math.max(rp.list.length, 1);
+      rpRender();
+    } else if (k === 'Enter') {
+      ev.preventDefault();
+      if (rp.open && rp.list[rp.active]) { rpToggle(rp.list[rp.active].id); ev.target.select(); }
+    } else if (k === 'Escape') {
+      if (rp.open) { ev.preventDefault(); rp.open = false; rpRender(); }
+    } else if (k === 'Backspace' && !ev.target.value && S.respSel.length) {
+      S.respSel.pop(); rpRender();
+    }
+  });
+  // нажатие в списке не забирает фокус у поля — список остаётся открытым для выбора нескольких
+  root.addEventListener('mousedown', ev => { if (ev.target.closest('#rpList')) ev.preventDefault(); });
+  root.addEventListener('click', ev => {
+    const li = ev.target.closest('[data-rp-id]');
+    if (li) { rpToggle(Number(li.dataset.rpId)); return; }
+    const del = ev.target.closest('[data-rp-del]');
+    if (del) { rpToggle(Number(del.dataset.rpDel)); return; }
+  });
+  document.addEventListener('pointerdown', ev => {
+    if (rp.open && !ev.target.closest('#rp')) { rp.open = false; rpRender(); }
+  });
 
   // ============ Отрисовка ============
   // ============ ФИО ============
@@ -519,6 +673,7 @@
 
   function render() {
     if (!S.data) return;
+    closeMenu();
     if (!S.data.me.fullName) { root.innerHTML = nameView(); return; }
     const tab = manager() ? S.tab : 'order';
     let body = '', bar = '';
@@ -542,7 +697,7 @@
     try {
       if (t === 'orders') await loadOrders();
       if (t === 'menu' && !S.menuDays) await loadMenuWeek();
-      if (t === 'settings') S.settings = await api('GET', 'api/settings');
+      if (t === 'settings') { S.settings = await api('GET', 'api/settings'); S.respSel = null; }
     } catch (e) { snack(e.message, true); }
     render();
   }
@@ -565,6 +720,8 @@
       render();
       return;
     }
+    const mb = ev.target.closest('[data-menu]');
+    if (mb && !mb.disabled) { pickFromMenu(mb); return; }
     const tabBtn = ev.target.closest('[data-tab]');
     if (tabBtn) { haptic(); switchTab(tabBtn.dataset.tab); return; }
     const b = ev.target.closest('[data-act]');
@@ -606,9 +763,24 @@
       case 'pick-file': document.getElementById('menuFile').click(); break;
       case 'ed-cancel': S.editor = null; render(); break;
       case 'eweek-prev': case 'eweek-next': ed.monday = addDays(ed.monday, act === 'eweek-prev' ? -7 : 7); render(); break;
+      case 'cx-on': S.sel = mainSel(today().items); S.expanded.clear(); haptic(); render(); break;
+      case 'cx-own': for (const i of today().items) if (i.options.length > 1 || today().items.length) S.expanded.add(i.category); haptic(); render(); break;
+      case 'ed-day': ed.cur = n[0]; haptic(); render(); break;
+      case 'ed-open': { const k = `${n[0]}:${n[1]}`; if (ed.open.has(k)) ed.open.delete(k); else ed.open.add(k); haptic(); render(); break; }
+      case 'ed-all': {
+        const keys = ed.days[n[0]].items.map((_, i) => `${n[0]}:${i}`);
+        const all = keys.every(k => ed.open.has(k));
+        keys.forEach(k => (all ? ed.open.delete(k) : ed.open.add(k)));
+        render(); break;
+      }
       case 'ed-addopt': ed.days[n[0]].items[n[1]].options.push(''); render(); focusLast(`[data-ed-opt^="${n[0]}:${n[1]}:"]`); break;
-      case 'ed-delcat': ed.days[n[0]].items.splice(n[1], 1); render(); break;
-      case 'ed-addcat': ed.days[n[0]].items.push({ category: '', options: [''] }); render(); focusLast(`[data-ed-cat^="${n[0]}:"]`); break;
+      case 'ed-delcat': {
+        // индексы категорий сдвигаются — раскрытые после удалённой сдвигаем тоже
+        ed.days[n[0]].items.splice(n[1], 1);
+        ed.open = new Set([...ed.open].flatMap(k => { const [d, i] = k.split(':').map(Number); return d !== n[0] || i < n[1] ? [k] : i > n[1] ? [`${d}:${i - 1}`] : []; }));
+        render(); break;
+      }
+      case 'ed-addcat': ed.days[n[0]].items.push({ category: '', options: [''] }); ed.open.add(`${n[0]}:${ed.days[n[0]].items.length - 1}`); render(); focusLast(`[data-ed-cat^="${n[0]}:"]`); break;
       case 'ed-main': { const o = ed.days[n[0]].items[n[1]].options; o.unshift(...o.splice(n[2], 1)); haptic(); render(); break; }
       case 'ed-delopt': { const it = ed.days[n[0]].items[n[1]]; it.options.splice(n[2], 1); if (!it.options.length) ed.days[n[0]].items.splice(n[1], 1); render(); break; }
       case 'ed-publish': await publish(b); break;
@@ -714,14 +886,15 @@
     // ушли из приложения и вернулись — свежие данные (заказ мог измениться кнопкой в боте)
     document.addEventListener('visibilitychange', async () => {
       if (document.hidden || S.editor) return;
-      try { await load(); render(); } catch { /* офлайн */ }
+      // в настройках не перерисовываем — несохранённые изменения и открытый список не сбрасываются
+      try { await load(); if (S.tab !== 'settings') render(); } catch { /* офлайн */ }
     });
     // отсчёт до закрытия приёма; время вышло или приём открылся — свежее состояние с сервера
     setInterval(async () => {
       if (!S.data || document.hidden || S.editor) return;
       const t = S.data.today;
       const due = (t.state === 'open' && nowMin() >= toMin(t.close)) || (t.state === 'soon' && nowMin() >= toMin(t.open));
-      if (due) { try { await load(); render(); } catch { /* офлайн */ } return; }
+      if (due) { try { await load(); if (S.tab !== 'settings') render(); } catch { /* офлайн */ } return; }
       for (const el of root.querySelectorAll('.dl')) el.textContent = leftText(toMin(t.close) - nowMin());
     }, 20000);
   }

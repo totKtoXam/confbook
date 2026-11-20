@@ -170,3 +170,60 @@ details.wk-day .dm { padding: 0 0 4px; }
 .fio-card .field { text-align: center; font-size: 16px; }
 .fio-card .field[aria-invalid="true"] { border-color: var(--err); }
 .fio-err { color: var(--err); font-size: 13px; }
+
+/* выбор ответственных: метки + поиск с выпадающим списком */
+.rp { position: relative; }
+.rp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; min-height: 28px; align-items: center; }
+.rp-chip { padding-left: 10px; }
+.rp-box { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); color: var(--text3); cursor: text; }
+.rp-box:focus-within { border-color: var(--food); box-shadow: 0 0 0 1px var(--food); }
+.rp-box input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 16px; }
+.rp-box input::placeholder { color: var(--text3); }
+.rp-list { max-height: min(320px, 50vh); z-index: 8; }
+.rp-list li { padding: 8px 10px; }
+.rp-list li.on { color: var(--on-food-cont); }
+.rp-list li.on > .ic:last-child { color: var(--food); margin-left: auto; }
+.rp-list li[aria-disabled] { cursor: default; color: var(--text3); }
+.rp-list li[aria-disabled]:hover { background: none; }
+.rp-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-u { font-size: 12px; color: var(--text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* выбор времени и дня — «чипы» со списком, как в Переговорке */
+.f-chip.f-time, .f-chip.f-sel { color: var(--text); flex: none; border: 1px solid var(--line); }
+.f-chip.f-time { width: 84px; }
+.f-chip.f-sel { display: inline-flex; align-items: center; gap: 6px; min-width: 150px; justify-content: space-between; }
+.f-chip.f-sel .ic { color: var(--text3); }
+.f-chip:focus-visible { border-color: var(--food); }
+.f-chip:disabled { opacity: .45; cursor: default; }
+.fb-menu { z-index: 50; }
+.fb-menu .menu-item { color: var(--text); }
+.fb-menu .menu-item.sel { background: var(--food-cont); color: var(--on-food-cont); }
+.fb-menu .menu-item .ic { color: var(--food); }
+.fb-menu .menu-item:focus-visible { outline: 2px solid var(--food); outline-offset: -2px; }
+.fb-menu.menu-time { width: 120px; }
+.icon-btn.flip .ic { transform: rotate(180deg); }
+
+/* экран заказа: «Комплекс» / «Свой выбор» */
+.cx { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line-soft); }
+.cx-b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; border-radius: 10px; font-weight: 700; color: var(--text2); }
+.cx-b:hover { background: var(--hover); }
+.cx-b.on { background: var(--food); color: #fff; }
+
+/* проверка меню: дни вкладками, категории свёрнуты в строки */
+.dchip.off { opacity: .45; text-decoration: line-through; }
+.dchip.on.off { opacity: .7; }
+.ed-day { border-top: 0; padding-top: 0; margin-top: 0; }
+.ed-head-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ed-head-t span { font-size: 12px; color: var(--text3); }
+.ed-head-t em { font-style: normal; color: var(--err); font-weight: 600; }
+.ed-off .ed-head { opacity: 1; }
+.ed-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; margin: 6px 0; border-radius: 12px; background: var(--field); color: var(--text); }
+.ed-row:hover { background: var(--field-hover); }
+.ed-row-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ed-row-t > span { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-row-t > span .ic { color: var(--food); flex: none; }
+.ed-row-n { min-width: 24px; height: 22px; padding: 0 7px; border-radius: 11px; background: var(--food-cont); color: var(--on-food-cont); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.ed-row > .ic { color: var(--text3); }
+.ed-cat { background: var(--field); border-radius: 12px; padding: 8px; margin: 6px 0; }
+.ed-cat .field { background: var(--surface); }
+.ed-opt { margin-left: 4px; }
