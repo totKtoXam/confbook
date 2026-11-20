@@ -38,6 +38,14 @@
     refresh: '<path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
   };
   const icon = (n, s = 20) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true">${ICONS[n]}</svg>`;
+  // Логотип: тарелка с галочкой, вилка и нож (как аватар бота — assets/bot-avatar/foodbook-avatar.svg).
+  const logo = (s, style = '') => `<svg class="fb-logo" viewBox="0 0 40 40" width="${s}" height="${s}"${style ? ` style="${style}"` : ''} aria-hidden="true">`
+    + '<rect class="fb-logo-bg" x="2" y="2" width="36" height="36" rx="11"/><g transform="scale(.0625)"><g fill="#fff" opacity=".6">'
+    + '<rect x="140" y="160" width="12" height="90" rx="6"/><rect x="164" y="160" width="12" height="90" rx="6"/><rect x="188" y="160" width="12" height="90" rx="6"/>'
+    + '<rect x="140" y="228" width="60" height="44" rx="20"/><rect x="159" y="250" width="22" height="230" rx="11"/>'
+    + '<path d="M500 160C468 178 458 240 458 304H500Z"/><rect x="474" y="290" width="22" height="190" rx="11"/></g>'
+    + '<circle cx="320" cy="320" r="118" fill="#fff"/><circle class="fb-logo-bg" cx="320" cy="320" r="76"/>'
+    + '<path d="M290 322l20 20 38-40" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/></g></svg>';
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const btnIcon = (act, name, title, extra = '') => `<button class="icon-btn ${extra}" type="button" data-act="${act}" title="${esc(title)}" aria-label="${esc(title)}">${icon(name)}</button>`;
 
@@ -149,7 +157,7 @@
     const d = S.data;
     const notifyTitle = d.me.notify ? 'Напоминать о заказе — включено' : 'Напоминать о заказе — выключено';
     return `<header class="fb-top">
-      <div class="fb-logo">${icon('restaurant', 22)}</div>
+      ${logo(36)}
       <div class="fb-title" title="${esc(d.me.name)}"><b>Foodbook</b><span>${esc(dayLong(d.now.date))}</span></div>
       ${btnIcon('theme', THEMES[themePref][1], THEMES[themePref][2] + ' — нажмите, чтобы сменить')}
       ${btnIcon('notify', d.me.notify ? 'bell' : 'bell_off', notifyTitle, d.me.notify ? 'on' : '')}
@@ -481,7 +489,7 @@
   function nameView() {
     const cur = S.data.me.name || '';
     return `<div class="fb-center"><form class="fio-card" data-fio novalidate>
-      <div class="fb-logo" style="margin:0 auto;width:56px;height:56px">${icon('restaurant', 30)}</div>
+      ${logo(56, 'margin:0 auto')}
       <h2>Укажите ФИО</h2>
       <p>Полностью: фамилия, имя и отчество, если есть. Так вас увидят в сводке ужина и в Переговорке.</p>
       <input class="field wide" id="fio" autocomplete="name" maxlength="80" placeholder="Иванов Иван Иванович" aria-label="ФИО"
@@ -521,7 +529,7 @@
     root.innerHTML = header() + body + bar;
   }
   function message(title, text, link) {
-    root.innerHTML = `<div class="fb-center"><div><div class="fb-logo" style="margin:0 auto 12px;width:56px;height:56px">${icon('restaurant', 30)}</div>
+    root.innerHTML = `<div class="fb-center"><div>${logo(56, 'margin:0 auto 12px')}
       <h2 style="margin:0 0 6px">${esc(title)}</h2><p style="max-width:340px;margin:0 auto 14px">${esc(text)}</p>${link || ''}</div></div>`;
   }
 

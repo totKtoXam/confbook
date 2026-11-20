@@ -689,7 +689,9 @@ Mini App открывается только по https. Когда задан `
 
 Подключение бота:
 
-1. В @BotFather — `/newbot`, имя «Foodbook», аватар — `/setuserpic`.
+1. В @BotFather — `/newbot`, имя «Foodbook», аватар — `/setuserpic` с картинкой
+   [assets/bot-avatar/foodbook-avatar.png](assets/bot-avatar/foodbook-avatar.png) (640×640, исходник — SVG рядом).
+   Тот же значок «тарелка с галочкой, вилка и нож» — логотип Foodbook в приложении и favicon.
 2. Токен — в `.env` сервера: `FOOD_BOT_TOKEN=…`, перезапустить сервис.
 3. При https `PUBLIC_URL` сервер сам ставит боту вебхук `…/food-hook` и кнопку меню «Ужин», открывающую `…/food/`
    (или `FOOD_PUBLIC_URL`, если он задан). Настраивать Mini App в @BotFather не нужно.
