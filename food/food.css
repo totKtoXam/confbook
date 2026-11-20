@@ -1,0 +1,163 @@
+/* Foodbook: токены, кнопки, переключатель и snackbar — из ../styles.css (Переговорка), здесь — только своё */
+:root { --food: #e8590c; --food-cont: #fff0e6; --on-food-cont: #7a2e05; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --food: #ff922b; --food-cont: #3d230f; --on-food-cont: #ffd8a8; } }
+:root[data-theme="dark"] { --food: #ff922b; --food-cont: #3d230f; --on-food-cont: #ffd8a8; }
+
+body { overflow: auto; background: var(--bg); }
+.fb { max-width: 720px; margin: 0 auto; padding: 0 16px calc(96px + env(safe-area-inset-bottom)); min-height: 100vh; }
+.fb-center { min-height: 60vh; display: grid; place-items: center; text-align: center; color: var(--text2); }
+
+/* шапка */
+.fb-top { position: sticky; top: 0; z-index: 5; background: var(--bg); display: flex; align-items: center; gap: 8px; padding: 12px 0 8px; }
+.fb-logo { width: 36px; height: 36px; border-radius: 11px; background: var(--food); color: #fff; display: grid; place-items: center; flex: none; }
+.fb-title { flex: 1; min-width: 0; }
+.fb-title b { display: block; font-size: 17px; font-weight: 800; }
+.fb-title span { display: block; font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn.on { color: var(--food); background: var(--food-cont); }
+.fb-tabs { display: flex; gap: 4px; padding: 0 0 12px; position: sticky; top: 56px; z-index: 4; background: var(--bg); }
+.fb-tab { flex: 1; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--text2); font-weight: 600; font-size: 13px; }
+.fb-tab:hover { background: var(--hover); }
+.fb-tab.on { background: var(--food-cont); color: var(--on-food-cont); }
+@media (max-width: 420px) { .fb-tab span { display: none; } }
+
+/* карточки */
+.card { background: var(--surface); border: 1px solid var(--line-soft); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+.card h2 { font-size: 13px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 10px; display: flex; align-items: center; gap: 6px; }
+.card h2 .spacer { flex: 1; }
+.muted { color: var(--text3); }
+.small { font-size: 12px; }
+.banner { border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; display: flex; gap: 10px; align-items: flex-start; font-weight: 600; }
+.banner.open { background: var(--food-cont); color: var(--on-food-cont); }
+.banner.closed, .banner.nomenu, .banner.soon { background: var(--field); color: var(--text2); }
+.banner.ok { background: color-mix(in srgb, var(--ok) 14%, var(--surface)); color: var(--text); }
+.banner .ic { margin-top: 1px; flex: none; }
+.banner .sub { font-size: 13px; font-weight: 500; opacity: .85; margin-top: 2px; }
+.banner .dl { white-space: nowrap; }
+
+/* категория на экране заказа: свёрнута до выбранного блюда, раскрывается заменами */
+.card.cat { padding: 0; overflow: hidden; margin-bottom: 8px; }
+.cat-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 14px; text-align: left; min-height: 60px; }
+.cat-head:not(:disabled):hover { background: var(--hover); }
+.cat-head:disabled { cursor: default; }
+.cat-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cat-name { font-size: 11px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .05em; }
+.cat-pick { font-size: 15px; font-weight: 700; line-height: 1.3; }
+.cat-pick.none { color: var(--text3); font-weight: 500; }
+.cat-tag { flex: none; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--field); color: var(--text3); }
+.cat-tag.alt { background: var(--food-cont); color: var(--on-food-cont); }
+.cat-tag.none { background: none; padding: 0; }
+.cat-more { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--text3); white-space: nowrap; }
+.cat-more .ic { transition: transform .15s; }
+.cat.exp .cat-more .ic { transform: rotate(180deg); }
+.cat-opts { padding: 0 8px 8px; border-top: 1px solid var(--line-soft); padding-top: 6px; }
+@media (max-width: 380px) { .cat-more { font-size: 0; gap: 0; } }
+
+/* выбор блюда */
+.opt { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; text-align: left; font-size: 15px; }
+.opt + .opt { margin-top: 2px; }
+.opt:hover { background: var(--hover); }
+.opt .mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--outline); flex: none; display: grid; place-items: center; }
+.opt.on { background: var(--food-cont); color: var(--on-food-cont); font-weight: 700; }
+.opt.on .mark { border-color: var(--food); background: var(--food); color: #fff; }
+.opt .tag { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--text3); background: none; padding: 0; }
+.opt.on .tag { color: inherit; opacity: .75; }
+.opt.none { color: var(--text3); font-size: 14px; }
+.opt:disabled { cursor: default; }
+.opt:disabled:hover { background: none; }
+.opt.on:disabled:hover { background: var(--food-cont); }
+
+/* нижняя панель */
+.fb-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); border-top: 1px solid var(--line-soft); padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+.fb-bar-in { max-width: 720px; margin: 0 auto; display: flex; gap: 8px; align-items: center; }
+.fb-bar .btn-filled { flex: 1; height: 46px; font-size: 15px; background: var(--food); color: #fff; }
+.fb-bar .btn-filled:disabled { background: var(--field); color: var(--text2); opacity: 1; }
+.btn-tonal { height: 46px; padding: 0 14px; border-radius: 10px; background: var(--field); color: var(--text); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.btn-tonal:hover { background: var(--field-hover); }
+/* всплывашка — над нижней панелью */
+body:has(.fb-bar) .snackbar { bottom: calc(80px + env(safe-area-inset-bottom)); left: 50%; translate: -50% 0; }
+
+/* неделя */
+.fb-sub { font-size: 13px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .04em; margin: 20px 2px 8px; display: flex; align-items: center; gap: 6px; }
+.card.wk { padding: 4px 14px; }
+details.wk-day { border-top: 1px solid var(--line-soft); }
+details.wk-day:first-child { border-top: 0; }
+details.wk-day summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 12px 0; }
+details.wk-day summary::-webkit-details-marker { display: none; }
+details.wk-day summary b { flex: none; width: 92px; }
+details.wk-day summary span { flex: 1; min-width: 0; font-size: 13px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+details.wk-day summary .ic { flex: none; color: var(--text3); transition: transform .15s; }
+details.wk-day[open] summary .ic { transform: rotate(180deg); }
+details.wk-day[open] { padding-bottom: 10px; }
+.wk-day { padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.wk-day:first-of-type { border-top: 0; padding-top: 0; }
+div.wk-day > b { display: block; margin-bottom: 4px; }
+.wk-line { font-size: 13px; color: var(--text2); line-height: 1.5; }
+
+/* таблицы сводки */
+.tot { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tot th { text-align: left; font-weight: 600; color: var(--text3); font-size: 12px; padding: 10px 0 4px; }
+.tot td { padding: 4px 0; border-top: 1px solid var(--line-soft); }
+.tot td.n { text-align: right; font-weight: 800; width: 48px; }
+.stat { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.stat div { flex: 1; min-width: 92px; background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px; padding: 10px 12px; }
+.stat b { display: block; font-size: 22px; font-weight: 800; }
+.stat span { font-size: 12px; color: var(--text3); }
+.person { padding: 8px 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
+.person:first-of-type { border-top: 0; }
+.person > b { display: block; }
+.person span { color: var(--text2); font-size: 13px; }
+.datebar { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
+.datebar b { flex: 1; text-align: center; }
+
+/* поля */
+.row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.row + .row { border-top: 1px solid var(--line-soft); }
+.row label { flex: 1; }
+.row .hint { display: block; font-size: 12px; color: var(--text3); font-weight: 400; }
+.field { height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); padding: 0 10px; font: inherit; color: inherit; min-width: 0; }
+.field:focus { outline: 2px solid var(--food); outline-offset: -1px; }
+.field.time { width: 92px; flex: none; }
+.field.wide { flex: 1; width: 100%; }
+select.field { padding-right: 6px; }
+
+/* редактор меню */
+.ed-day { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.ed-day:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
+.ed-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ed-head b { flex: 1; }
+.ed-head .was { font-size: 12px; color: var(--err); font-weight: 600; }
+.ed-cat { margin: 8px 0 12px; }
+.ed-cat-head { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.ed-cat-head .field { flex: 1; font-weight: 700; height: 36px; }
+.ed-opt { display: flex; align-items: center; gap: 4px; margin: 4px 0 4px 12px; }
+.ed-opt .field { flex: 1; height: 36px; }
+.ed-opt .icon-btn.sm.is-main { color: var(--food); }
+.ed-off { opacity: .45; }
+.week-nav { display: flex; align-items: center; gap: 4px; }
+.week-nav b { flex: 1; text-align: center; font-size: 15px; }
+.load-row { display: flex; gap: 6px; align-items: center; }
+.empty { color: var(--text3); padding: 6px 0; }
+.err-text { color: var(--err); font-size: 13px; margin-top: 8px; }
+.person .pl-main { color: var(--text3); }
+.person .pl-alt { color: var(--food); font-weight: 700; }
+
+/* меню дня: категория подписью, основное блюдо строкой, замены плашками */
+.dm-row { display: grid; grid-template-columns: 116px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.dm-row:first-child { border-top: 0; }
+.dm-cat { font-size: 12px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .04em; padding-top: 2px; }
+.dm-main { font-size: 15px; font-weight: 700; line-height: 1.35; }
+.dm-alts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.dm-alts span { font-size: 12.5px; line-height: 1.3; color: var(--text2); background: var(--field); border-radius: 999px; padding: 3px 9px; }
+@media (max-width: 480px) { .dm-row { grid-template-columns: 1fr; gap: 3px; } .dm-cat { font-size: 11px; padding-top: 0; } }
+details.wk-day .dm { padding: 0 0 4px; }
+/* дни недели в опубликованном меню */
+.dchips { display: flex; gap: 6px; margin: 4px 0 12px; overflow-x: auto; scrollbar-width: none; }
+.dchip { flex: 1; min-width: 48px; height: 52px; border-radius: 12px; background: var(--field); color: var(--text2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.dchip span { font-size: 11px; font-weight: 600; text-transform: uppercase; }
+.dchip b { font-size: 17px; font-weight: 800; color: var(--text); }
+.dchip:hover { background: var(--field-hover); }
+.dchip.on { background: var(--food); color: #fff; }
+.dchip.on b { color: #fff; }
+.dm-day { font-size: 13px; font-weight: 700; color: var(--text3); margin-bottom: 2px; }
+.sum-note { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text2); background: var(--field); border-radius: 10px; padding: 8px 10px; margin: 0 0 6px; }
+.sum-note .ic { flex: none; margin-top: 1px; color: var(--food); }

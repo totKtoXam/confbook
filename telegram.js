@@ -58,7 +58,10 @@ async function checkToken(token) {
 const UPDATES = ['message', 'callback_query', 'chat_member'];
 const LOGIN_STALE = 'Ссылка для входа устарела. Нажмите «Войти через Telegram» на сайте ещё раз.';
 
-function createBot(token, { isPending, onConfirm, onAction, onText, onMember, onGroupMessage, webAppUrl = '', appName = '', webhook = null, forcePolling = false }) {
+// Второй бот того же сервера (Foodbook) работает только в личке: onPrivate(message) получает все личные сообщения
+// (текст, файлы), группы он не слушает; menuButton — подпись кнопки меню, groupCommands: false — без /chatid в группах.
+function createBot(token, { isPending, onConfirm, onAction, onText, onMember, onGroupMessage, onPrivate, webAppUrl = '', appName = '', webhook = null,
+  forcePolling = false, menuButton = 'Календарь', groupCommands = true, updates = UPDATES }) {
   let username = '', id = 0, stopped = false;
   const ctrl = new AbortController();
   const call = (method, params) => api(token, method, params,
@@ -93,6 +96,7 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
   };
 
   async function onMessage(m) {
+    if (onPrivate) { if (m.chat.type === 'private') await onPrivate(m); return; }
     if (m.chat.type !== 'private' && onGroupMessage) await onGroupMessage(m);
     if (typeof m.text !== 'string') return;
     if (m.chat.type !== 'private') {
@@ -194,8 +198,8 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
     let offset = 0;
     while (!stopped) {
       try {
-        const updates = await call('getUpdates', { offset, timeout: 50, allowed_updates: UPDATES });
-        for (const u of updates) {
+        const list = await call('getUpdates', { offset, timeout: 50, allowed_updates: updates });
+        for (const u of list) {
           offset = u.update_id + 1;
           if (stopped) break;
           await dispatch(u);
@@ -248,15 +252,17 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
       }
       // кнопка слева от поля ввода открывает Mini App; без адреса — обычное меню команд
       // в группах — эфемерная /chatid: команду и ответ видит только тот, кто её ввёл
-      await call('setMyCommands', {
-        scope: { type: 'all_group_chats' },
-        commands: [{ command: 'chatid', description: 'id группы и темы для Переговорки — видно только вам', is_ephemeral: true }],
-      }).catch(e => console.error('Telegram: команды для групп —', e.message));
+      if (groupCommands) {
+        await call('setMyCommands', {
+          scope: { type: 'all_group_chats' },
+          commands: [{ command: 'chatid', description: 'id группы и темы для Переговорки — видно только вам', is_ephemeral: true }],
+        }).catch(e => console.error('Telegram: команды для групп —', e.message));
+      }
       await call('setChatMenuButton', {
-        menu_button: webAppUrl ? { type: 'web_app', text: 'Календарь', web_app: { url: webAppUrl } } : { type: 'default' },
+        menu_button: webAppUrl ? { type: 'web_app', text: menuButton, web_app: { url: webAppUrl } } : { type: 'default' },
       }).catch(e => console.error('Telegram: кнопка меню —', e.message));
       if (webhook) {
-        await call('setWebhook', { url: webhook.url, secret_token: webhook.secret, allowed_updates: UPDATES });
+        await call('setWebhook', { url: webhook.url, secret_token: webhook.secret, allowed_updates: updates });
         return username;
       }
       // Чужой вебхук не снимаем: скорее всего, это боевой сервер, и опрос с этим токеном отнял бы у него сообщения.
@@ -274,6 +280,27 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
     // обновление, пришедшее на вебхук (сервер уже проверил секрет)
     handleUpdate: u => { if (!stopped) dispatch(u); },
     send,
+    // Файл, присланный боту (документ): содержимое Buffer; больше maxBytes — ошибка
+    async downloadFile(fileId, maxBytes = 5 * 1024 * 1024) {
+      const f = await api(token, 'getFile', { file_id: fileId }, AbortSignal.timeout(15000));
+      if (f.file_size > maxBytes) throw new Error('Файл слишком большой');
+      const r = await fetch(`https://api.telegram.org/file/bot${token}/${f.file_path}`, { signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error(`Файл не скачался (${r.status})`);
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > maxBytes) throw new Error('Файл слишком большой');
+      return buf;
+    },
+    // Файл в чат (например, сводка xlsx); caption — обычный HTML
+    async sendDocument(chatId, filename, buffer, { caption, type = 'application/octet-stream' } = {}) {
+      const form = new FormData();
+      form.append('chat_id', String(chatId));
+      form.append('document', new Blob([buffer], { type }), filename);
+      if (caption) { form.append('caption', caption); form.append('parse_mode', 'HTML'); }
+      const r = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(30000) });
+      const data = await r.json();
+      if (!data.ok) throw Object.assign(new Error(`sendDocument: ${data.description}`), { code: data.error_code });
+      return data.result;
+    },
     // Короткий запрос к Bot API (например, getChatMember); ошибки пробрасываются
     request: (method, params) => api(token, method, params, AbortSignal.timeout(10000)),
     // То же, но без ошибок: бот может писать только тем, кто его запускал, остальные молча пропускаются

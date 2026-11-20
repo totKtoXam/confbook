@@ -1,0 +1,744 @@
+// Foodbook — заказ ужина в офис. Слой того же сервера, что Переговорка: свои маршруты (/food/…), свои таблицы и
+// свой бот (FOOD_BOT_TOKEN, только в личке), а пользователи, доступ по рабочей группе и администраторы — Переговорки.
+//
+// День: ответственный загружает меню на неделю (Google-таблица по ссылке или файл), сотрудники с утра до срока
+// выбирают сегодняшний ужин в Mini App или прямо в сообщении бота, в срок ответственному уходит сводка с файлом xlsx.
+// Настройки (администратор и ответственный): когда напомнить о загрузке меню, с какого и до какого времени принимать
+// заказы, когда напомнить тем, кто ещё не заказал; ответственного назначает администратор.
+'use strict';
+
+const crypto = require('node:crypto');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const ExcelJS = require('exceljs');
+const core = require('../db');
+const fdb = require('./db');
+const menu = require('./menu');
+const { createBot, esc } = require('../telegram');
+
+const HOOK_PATH = '/food-hook';
+const MAX_BODY = 8 * 1024 * 1024; // файл меню в base64
+const MAX_FILE = 5 * 1024 * 1024;
+const STATIC = {
+  '/food/': ['index.html', 'text/html; charset=utf-8'],
+  '/food/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/food/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/food/food.css': ['food.css', 'text/css; charset=utf-8'],
+};
+
+// ============ Время (часовой пояс офиса — как у залов) ============
+function localNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: core.ROOM_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  const date = `${p.year}-${p.month}-${p.day}`;
+  return { date, min: Number(p.hour) * 60 + Number(p.minute), wd: weekday(date) };
+}
+const addDays = (ymd, n) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const weekday = ymd => new Date(ymd + 'T00:00:00Z').getUTCDay() || 7;
+const mondayOf = ymd => addDays(ymd, 1 - weekday(ymd));
+const validDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z'));
+const toMin = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '')); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
+const fmtMin = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function fmtDay(ymd) {
+  const s = new Date(ymd + 'T00:00:00Z').toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  return s[0].toUpperCase() + s.slice(1);
+}
+const WD_SHORT = ['', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+
+// ============ Настройки ============
+// В таблице settings Переговорки, ключи food_*. Отметки food_sent_* — что уже отправлено сегодня (переживают перезапуск).
+const DEFAULTS = {
+  food_open: '08:00', food_close: '12:00', food_nudge: '11:00',
+  food_menu_day: '5', food_menu_time: '15:00', food_responsible: '', food_sheet_url: '',
+};
+const SENT = ['food_sent_summary', 'food_sent_nudge', 'food_sent_menu'];
+
+// ============ Заказ ============
+const mainChoices = items => Object.fromEntries(items.map(i => [i.category, i.options[0]]));
+// Выбор из приложения → { категория: блюдо | null }; блюдо — только из меню; хотя бы одно блюдо
+function cleanChoices(items, choices) {
+  if (!choices || typeof choices !== 'object') return null;
+  const out = {};
+  for (const i of items) {
+    const v = choices[i.category];
+    if (v == null || v === '') out[i.category] = null;
+    else if (i.options.includes(v)) out[i.category] = v;
+    else return null;
+  }
+  return Object.values(out).some(Boolean) ? out : null;
+}
+const orderText = (items, choices) => items.map(i => choices && choices[i.category]).filter(Boolean).join(' · ');
+
+// ============ Сводка ============
+function tally(items, orders) {
+  return items.map(i => {
+    const n = new Map(i.options.map(o => [o, 0]));
+    for (const o of orders) { const v = o.choices[i.category]; if (v) n.set(v, (n.get(v) || 0) + 1); }
+    return { category: i.category, dishes: [...n].filter(([, c]) => c > 0).map(([name, count]) => ({ name, count })) };
+  });
+}
+
+async function summaryData(date) {
+  const items = await fdb.getMenu(date);
+  const all = await fdb.listOrders(date);
+  const orders = all.filter(o => !o.skip), skipped = all.filter(o => o.skip);
+  const silent = await fdb.silentUsers(date);
+  return { date, items: items || [], orders, skipped, silent, totals: tally(items || [], orders) };
+}
+
+function summaryMessage(s) {
+  const head = `🍽 Ужин · ${fmtDay(s.date)}`;
+  const counts = `Заказали <b>${s.orders.length}</b>` + (s.skipped.length ? ` · не будут ${s.skipped.length}` : '') +
+    (s.silent.length ? ` · не ответили ${s.silent.length}` : '');
+  const totalRows = s.totals.filter(t => t.dishes.length);
+  const table = totalRows.length ? `<table bordered compact>${totalRows.map(t =>
+    `<tr><th>${esc(t.category)}</th><td>${t.dishes.map(d => `${esc(d.name)} — <b>${d.count}</b>`).join('<br/>')}</td></tr>`).join('')}</table>` : '';
+  const people = s.orders.map(o => `<b>${esc(o.name)}</b> — ${esc(orderText(s.items, o.choices))}`);
+  const list = items => `<ul>${items.map(x => `<li>${x}</li>`).join('')}</ul>`;
+  const rich = `<h3>${esc(head)}</h3><p>${counts}</p>${table || '<p>Заказов нет.</p>'}` +
+    (people.length ? `<details><summary>По сотрудникам · ${people.length}</summary>${list(people)}</details>` : '') +
+    (s.skipped.length ? `<details><summary>Не будут ужинать · ${s.skipped.length}</summary>${list(s.skipped.map(o => esc(o.name)))}</details>` : '') +
+    (s.silent.length ? `<details><summary>Не ответили · ${s.silent.length}</summary>${list(s.silent.map(u => esc(u.name)))}</details>` : '') +
+    (s.orders.length ? '<footer>Файл для поставщика — следующим сообщением</footer>' : '');
+  const html = `<b>${esc(head)}</b>\n${counts}\n\n` +
+    (totalRows.length ? totalRows.map(t => `<b>${esc(t.category)}</b>\n${t.dishes.map(d => `${esc(d.name)} — ${d.count}`).join('\n')}`).join('\n\n') : 'Заказов нет.') +
+    (people.length ? `\n\n<b>По сотрудникам</b>\n${people.join('\n')}` : '') +
+    (s.skipped.length ? `\n\n<b>Не будут ужинать:</b> ${s.skipped.map(o => esc(o.name)).join(', ')}` : '') +
+    (s.silent.length ? `\n\n<b>Не ответили:</b> ${s.silent.map(u => esc(u.name)).join(', ')}` : '');
+  return { html: html.slice(0, 4000), rich };
+}
+
+// Файл для поставщика: «Заказы» — сотрудник и блюдо по каждой категории (как «Лист1» в таблице меню), «Итого» — порции
+async function summaryXlsx(s) {
+  const wb = new ExcelJS.Workbook();
+  const bold = row => { row.font = { bold: true }; };
+  const ws = wb.addWorksheet('Заказы');
+  bold(ws.addRow(['Сотрудник', ...s.items.map(i => i.category)]));
+  for (const o of s.orders) ws.addRow([o.name, ...s.items.map(i => o.choices[i.category] || '')]);
+  ws.columns.forEach((c, i) => { c.width = i ? 26 : 32; });
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+  const ts = wb.addWorksheet('Итого');
+  bold(ts.addRow(['Категория', 'Блюдо', 'Порций']));
+  for (const t of s.totals) for (const d of t.dishes) ts.addRow([t.category, d.name, d.count]);
+  ts.addRow([]);
+  bold(ts.addRow(['Всего заказов', '', s.orders.length]));
+  ts.columns = [{ width: 18 }, { width: 40 }, { width: 10 }];
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+function createFood(ctx) {
+  // ctx от сервера Переговорки:
+  //   token — токен бота Foodbook; appUrl — https-адрес Mini App (…/food/) или ''; webhookOn, forcePolling
+  //   guard(req, initToken) → { user } | { status, body } — вход и доступ, как в Переговорке
+  //   access(from) → { user } | { denied } — то же для сообщений в боте; canUse(userId) → bool — для рассылок
+  //   isAdmin(id), allAdmins(), mainBot() — бот Переговорки (запасной путь, если Foodbook не запускали)
+  const { token, appUrl } = ctx;
+  let cfg = { ...DEFAULTS }, sent = {}, bot = null, ticking = false, timer = null;
+
+  const isManager = u => !!u && (ctx.isAdmin(u.id) || String(u.id) === cfg.food_responsible);
+  const recipients = () => (cfg.food_responsible ? [Number(cfg.food_responsible)] : ctx.allAdmins());
+  const appLink = (q = '') => (appUrl ? appUrl + q : '');
+
+  async function loadCfg() {
+    const s = await core.getSettings();
+    for (const k of Object.keys(DEFAULTS)) if (s[k] != null) cfg[k] = s[k];
+    for (const k of SENT) sent[k] = s[k] || '';
+  }
+  async function mark(key, date) {
+    sent[key] = date;
+    await core.setSettings({ [key]: date }, null);
+  }
+
+  // Состояние дня: nomenu — меню нет; soon — приём ещё не открылся; open — идёт; closed — закрыт; later — будущий день
+  async function dayInfo(date) {
+    const items = await fdb.getMenu(date);
+    const now = localNow();
+    const open = toMin(cfg.food_open), close = toMin(cfg.food_close);
+    let state;
+    if (!items) state = 'nomenu';
+    else if (date < now.date) state = 'closed';
+    else if (date > now.date) state = 'later';
+    else state = now.min < open ? 'soon' : now.min < close ? 'open' : 'closed';
+    return { date, items, state, open: cfg.food_open, close: cfg.food_close };
+  }
+
+  // ============ Доставка сообщений ============
+  // Сначала ботом Foodbook; не запускал его — ботом Переговорки с подсказкой открыть Foodbook
+  async function deliver(userId, html, opts = {}, file = null) {
+    if (bot) {
+      try {
+        await bot.send(userId, html, opts);
+        if (file) await bot.sendDocument(userId, file.name, file.buffer, { type: file.type });
+        return true;
+      } catch (e) { if (e.code !== 403 && e.code !== 400) console.error('Foodbook: сообщение —', e.message); }
+    }
+    const main = ctx.mainBot();
+    if (!main) return false;
+    // кнопки Mini App Foodbook из чужого бота не откроются (подпись другого бота) — вместо них ссылка на Foodbook
+    const name = bot && bot.username;
+    const hint = name ? `Чтобы такие сообщения приходили в Foodbook, откройте @${name} и нажмите «Запустить».` : '';
+    try {
+      await main.send(userId, html + (hint ? `\n\n${esc(hint)}` : ''), {
+        rich: opts.rich && opts.rich + (hint ? `<p>${esc(hint)}</p>` : ''),
+        keyboard: name ? [[{ text: 'Открыть Foodbook', url: `https://t.me/${name}` }]] : null,
+      });
+      if (file) await main.sendDocument(userId, file.name, file.buffer, { type: file.type });
+      return true;
+    } catch (e) {
+      if (e.code !== 403 && e.code !== 400) console.error('Foodbook: сообщение через Переговорку —', e.message);
+      return false;
+    }
+  }
+
+  async function sendSummary(date, to) {
+    const s = await summaryData(date);
+    const msg = summaryMessage(s);
+    const file = s.orders.length ? {
+      name: `Ужин ${date}.xlsx`, buffer: await summaryXlsx(s),
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    } : null;
+    const kb = [[appUrl && { text: 'Открыть заказы', app: appLink('?tab=orders') }]];
+    let ok = 0;
+    for (const id of to) if (await deliver(id, msg.html, { rich: msg.rich, keyboard: kb }, file)) ok++;
+    return ok;
+  }
+
+  // ============ Заказ прямо в сообщении бота ============
+  // Сообщение — сама форма: таблица «категория — блюдо» (сразу основное меню), кнопка категории раскрывает замены,
+  // «Заказать» сохраняет. Выбор живёт в кнопках: символ на категорию (0 — не нужно, 1 — основное, 2… — замены, base36)
+  // и метка меню — кнопка от прежнего меню не запишет чужое блюдо.
+  //   fo:<день>                         — форма с текущим заказом (или основным меню)
+  //   fo:<день>:<метка>:<выбор>[:<кат>] — форма с выбором, раскрыта категория <кат>
+  //   fk:<день>:<метка>:<выбор>         — сохранить; fs:<день> — не буду; fc:<день> — отменить заказ;
+  //   fm:<день> — основное (старые сообщения)
+  const menuTag = items => crypto.createHash('sha1').update(JSON.stringify(items)).digest('hex').slice(0, 6);
+  const encodeSel = (items, choices) => items.map(i => {
+    const v = choices && choices[i.category];
+    return (v ? i.options.indexOf(v) + 1 : 0).toString(36);
+  }).join('');
+  function decodeSel(items, sel) {
+    if (typeof sel !== 'string' || sel.length !== items.length) return null;
+    const out = {};
+    for (let n = 0; n < items.length; n++) {
+      const k = parseInt(sel[n], 36);
+      if (!(k >= 0 && k <= items[n].options.length)) return null;
+      out[items[n].category] = k ? items[n].options[k - 1] : null;
+    }
+    return out;
+  }
+  const pickCell = (i, v) => (!v ? '<i>не нужно</i>' : `<b>${esc(v)}</b>` + (v === i.options[0] ? '' : ' <i>· замена</i>'));
+  const pickTable = (items, ch) => `<table bordered compact>${items.map(i =>
+    `<tr><th>${esc(i.category)}</th><td>${pickCell(i, ch[i.category])}</td></tr>`).join('')}</table>`;
+  const pickLines = (items, ch) => items.map(i => {
+    const v = ch[i.category];
+    return `${esc(i.category)}: ${v ? `<b>${esc(v)}</b>${v === i.options[0] ? '' : ' (замена)'}` : 'не нужно'}`;
+  }).join('\n');
+
+  // view: form — выбор (expand — индекс раскрытой категории); done — заказ сохранён; info — приём ещё не открыт
+  function orderCard(day, { view, order = null, choices = null, expand = -1, head = '' }) {
+    const items = day.items || [];
+    const date = day.date, tag = menuTag(items);
+    const appRow = appUrl ? [{ text: 'Открыть приложение', app: appLink() }] : null;
+    if (view === 'info') {
+      const h = head || '🍽 Меню на сегодня';
+      const when = `Приём заказов — с ${day.open} до ${day.close}.`;
+      return {
+        html: `<b>${esc(h)}</b>\n${pickLines(items, mainChoices(items))}\n\n${esc(when)}`,
+        rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))}</p>${pickTable(items, mainChoices(items))}<p>${esc(when)}</p>` +
+          '<footer>Основное меню дня; замены можно будет выбрать, когда откроется приём</footer>',
+        keyboard: [appRow],
+      };
+    }
+    if (view === 'done') {
+      const skip = order.skip;
+      const h = head || (skip ? '🍽 Без ужина сегодня' : '✅ Ужин заказан');
+      const until = `Изменить можно до ${day.close}.`;
+      return {
+        html: `<b>${esc(h)}</b>\n${skip ? 'Вы отметили, что не будете ужинать.' : pickLines(items, order.choices)}\n\n${esc(until)}`,
+        rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))}</p>` +
+          (skip ? '<p>Вы отметили, что не будете ужинать.</p>' : pickTable(items, order.choices)) + `<footer>${esc(until)}</footer>`,
+        keyboard: [
+          skip ? [{ text: 'Всё-таки закажу', data: `fo:${date}`, style: 'primary' }]
+            : [{ text: '✏️ Изменить заказ', data: `fo:${date}:${tag}:${encodeSel(items, order.choices)}` },
+              { text: '✖️ Отменить заказ', data: `fc:${date}`, style: 'danger' }],
+          appRow,
+        ],
+      };
+    }
+    // форма
+    const sel = encodeSel(items, choices);
+    const editing = order && !order.skip;
+    const h = head || (editing ? '✏️ Изменить заказ' : '🍽 Ужин сегодня');
+    const go = s => `fo:${date}:${tag}:${s}`;
+    const until = `Заказ — до ${day.close}.`;
+    let keyboard, footer;
+    if (expand >= 0 && items[expand]) {
+      const it = items[expand], cur = choices[it.category];
+      const set = k => sel.slice(0, expand) + k.toString(36) + sel.slice(expand + 1);
+      keyboard = [
+        ...it.options.map((o, n) => [{ text: (o === cur ? '✓ ' : '') + o + (n ? '' : ' · основное'), data: go(set(n + 1)), ...(o === cur && { style: 'success' }) }]),
+        [{ text: (cur ? '' : '✓ ') + 'Не нужно', data: go(set(0)), ...(!cur && { style: 'success' }) }, { text: '← Назад', data: go(sel) }],
+      ];
+      footer = `Выберите: ${it.category.toLowerCase()}`;
+    } else {
+      const cats = items.map((i, n) => ({ text: i.category + ' ▾', data: `${go(sel)}:${n.toString(36)}` }));
+      keyboard = [];
+      for (let n = 0; n < cats.length; n += 2) keyboard.push(cats.slice(n, n + 2));
+      keyboard.push([{ text: editing ? 'Сохранить' : 'Заказать', data: `fk:${date}:${tag}:${sel}`, style: 'success' },
+        editing ? { text: '✖️ Отменить заказ', data: `fc:${date}`, style: 'danger' } : { text: 'Не буду', data: `fs:${date}` }]);
+      footer = 'Сразу выбрано основное меню. Заменить блюдо — кнопкой категории';
+    }
+    return {
+      html: `<b>${esc(h)}</b>\n${pickLines(items, choices)}\n\n${esc(until)}`,
+      rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))} · ${esc(until)}</p>${pickTable(items, choices)}<footer>${esc(footer)}</footer>`,
+      keyboard,
+    };
+  }
+  // Карточка дня для человека: приём идёт — форма или его заказ; ещё не открыт — меню; иначе null
+  function dayCard(day, order, head) {
+    if (!day.items) return null;
+    if (day.state === 'soon') return orderCard(day, { view: 'info' });
+    if (day.state !== 'open') return null;
+    return order ? orderCard(day, { view: 'done', order })
+      : orderCard(day, { view: 'form', choices: mainChoices(day.items), head });
+  }
+
+  async function sendNudges(date) {
+    const day = await dayInfo(date);
+    if (!day.items) return;
+    for (const u of await fdb.silentUsers(date, { notifyOnly: true })) {
+      if (!(await ctx.canUse(u.id))) continue;
+      const m = orderCard(day, { view: 'form', choices: mainChoices(day.items), head: '🍽 Закажите ужин' });
+      if (bot) await bot.notify(u.id, m.html, { rich: m.rich, keyboard: m.keyboard });
+    }
+  }
+
+  // Опубликовано меню на новые дни (раньше на них меню не было) — сообщение всем, кто пользуется Foodbook.
+  // Правка уже опубликованных дней не рассылается. Среди дней сегодняшний и приём открыт — сразу форма заказа.
+  async function announceMenu(dates, byId) {
+    const now = localNow();
+    const days = (await fdb.listMenus(dates[0], dates[dates.length - 1])).filter(d => dates.includes(d.date) && d.date >= now.date);
+    if (!days.length) return 0;
+    const short = d => `${WD_SHORT[weekday(d)]}, ${new Date(d + 'T00:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })}`;
+    const span = days.length === 1 ? fmtDay(days[0].date)
+      : `${short(days[0].date)} — ${short(days[days.length - 1].date)}`;
+    const mains = d => d.items.map(i => i.options[0]).join(' · ');
+    const alts = d => d.items.reduce((n, i) => n + i.options.length - 1, 0);
+    const rows = days.map(d => `<tr><th>${esc(short(d.date))}</th><td>${esc(mains(d))}${alts(d) ? ` <i>· замен: ${alts(d)}</i>` : ''}</td></tr>`).join('');
+    const today = await dayInfo(now.date);
+    const withToday = days.some(d => d.date === now.date) && today.state === 'open';
+    const when = `Заказ — в день ужина, с ${cfg.food_open} до ${cfg.food_close}.`;
+    const rich = `<h3>📋 Новое меню</h3><p>${esc(span)}</p><table bordered compact>${rows}</table>` +
+      `<footer>${esc(when)}${withToday ? ' На сегодня можно заказать уже сейчас' : ''}</footer>`;
+    const html = `📋 <b>Новое меню · ${esc(span)}</b>\n` + days.map(d => `<b>${esc(short(d.date))}</b>: ${esc(mains(d))}`).join('\n') + `\n\n${esc(when)}`;
+    const keyboard = [[
+      withToday && { text: 'Заказать на сегодня', data: `fo:${now.date}`, style: 'success' },
+      appUrl && { text: 'Всё меню', app: appLink() },
+    ]];
+    let ok = 0;
+    for (const u of await fdb.notifyUsers()) {
+      if (u.id === byId || !(await ctx.canUse(u.id))) continue;
+      if (bot && await bot.notify(u.id, html, { rich, keyboard })) ok++;
+    }
+    return ok;
+  }
+
+  async function remindMenu(monday) {
+    const text = `Меню на неделю с ${fmtDay(monday).replace(/^[^,]+, /, '')} ещё не загружено.`;
+    const how = 'Загрузите его в приложении — по ссылке на Google-таблицу или файлом, — или пришлите файл xlsx/csv сюда, в бот.';
+    const kb = [[appUrl && { text: 'Загрузить меню', app: appLink('?tab=menu'), style: 'primary' }]];
+    for (const id of recipients()) {
+      await deliver(id, `📋 <b>${esc(text)}</b>\n${esc(how)}`, { rich: `<h3>📋 Меню на следующую неделю</h3><p>${esc(text)}</p><p>${esc(how)}</p>`, keyboard: kb });
+    }
+  }
+
+  // ============ Расписание ============
+  // Каждые 30 секунд: напоминание сотрудникам, сводка в срок, напоминание о меню (каждый день, пока меню нет)
+  async function tick() {
+    if (ticking) return;
+    ticking = true;
+    try {
+      const now = localNow();
+      const items = await fdb.getMenu(now.date);
+      const open = toMin(cfg.food_open), close = toMin(cfg.food_close), nudge = toMin(cfg.food_nudge);
+      if (items) {
+        if (nudge != null && now.min >= nudge && now.min >= open && now.min < close && sent.food_sent_nudge !== now.date) {
+          await mark('food_sent_nudge', now.date);
+          await sendNudges(now.date);
+        }
+        if (now.min >= close && sent.food_sent_summary !== now.date) {
+          await mark('food_sent_summary', now.date);
+          await sendSummary(now.date, recipients());
+        }
+      }
+      const rd = Number(cfg.food_menu_day), rt = toMin(cfg.food_menu_time);
+      if (rd >= 1 && rd <= 7 && rt != null && now.min >= rt && sent.food_sent_menu !== now.date) {
+        // неделя после последнего «дня напоминания»; напоминаем с этого дня и до её понедельника
+        const remindDay = addDays(now.date, -((now.wd - rd + 7) % 7));
+        const target = mondayOf(addDays(remindDay, 7));
+        if (now.date < target && !(await fdb.listMenus(target, addDays(target, 6))).length) {
+          await mark('food_sent_menu', now.date);
+          await remindMenu(target);
+        }
+      }
+    } catch (e) { console.error('Foodbook: расписание —', e.message); } finally { ticking = false; }
+  }
+
+  // ============ Бот ============
+  const managerRow = u => (isManager(u) && appUrl ? [{ text: 'Меню и настройки', app: appLink('?tab=menu') }] : null);
+  const draftNote = days => days.map(d => `<li><b>${esc(d.label)}</b>: ${esc(d.items.map(i => i.options[0]).join(' · '))}</li>`).join('');
+
+  async function takeMenu(chatId, u, getDays, source) {
+    let days;
+    try { days = await getDays(); } catch (e) {
+      await bot.notify(chatId, `⚠️ ${esc(e.message)}`, { rich: `<h3>Меню не загружено</h3><p>${esc(e.message)}</p>` });
+      return;
+    }
+    await fdb.setDraft(u.id, days, source);
+    const text = `Понял меню на ${days.length} дн. Проверьте его, выберите неделю и опубликуйте — до публикации сотрудники его не видят.`;
+    await bot.notify(chatId, `📋 ${esc(text)}`, {
+      rich: `<h3>📋 Меню прочитано</h3><ul>${draftNote(days)}</ul><p>${esc(text)}</p>`,
+      keyboard: [[appUrl && { text: 'Проверить и опубликовать', app: appLink('?tab=menu&draft=1'), style: 'primary' }]],
+    });
+  }
+
+  const handlers = {
+    async onPrivate(m) {
+      if (!m.from || m.from.is_bot) return;
+      const a = await ctx.access(m.from);
+      if (a.denied) { await bot.notify(m.chat.id, '⛔ ' + esc(a.denied), { rich: `<h3>⛔ Доступ закрыт</h3><p>${esc(a.denied)}</p>` }); return; }
+      const u = a.user;
+      await fdb.touchFoodUser(u.id);
+      if (m.document) {
+        if (!isManager(u)) { await bot.notify(m.chat.id, 'Меню загружает ответственный за ужин.'); return; }
+        if (m.document.file_size > MAX_FILE) { await bot.notify(m.chat.id, '⚠️ Файл больше 5 МБ.'); return; }
+        await takeMenu(m.chat.id, u, async () => menu.parseFile(await bot.downloadFile(m.document.file_id, MAX_FILE)), m.document.file_name || 'файл');
+        return;
+      }
+      const text = (m.text || '').trim();
+      if (isManager(u) && menu.sheetCsvUrl(text)) {
+        await takeMenu(m.chat.id, u, () => menu.fetchSheet(text), 'Google-таблица');
+        if (text !== cfg.food_sheet_url) { cfg.food_sheet_url = text; await core.setSettings({ food_sheet_url: text }, u.id); }
+        return;
+      }
+      const day = await dayInfo(localNow().date);
+      const order = day.items ? await fdb.getOrder(day.date, u.id) : null;
+      const card = dayCard(day, order);
+      if (card) {
+        await bot.notify(m.chat.id, card.html, { rich: card.rich, keyboard: [...card.keyboard, managerRow(u)] });
+        return;
+      }
+      const why = !day.items ? 'На сегодня меню нет.' : `Приём заказов на сегодня закрыт в ${day.close}.` + (order && !order.skip ? ` Ваш заказ: ${orderText(day.items, order.choices)}.` : '');
+      const about = `Здесь заказывают ужин в офис: с ${cfg.food_open} до ${cfg.food_close} в рабочие дни. Утром бот напомнит, если вы ещё не заказали.`;
+      await bot.notify(m.chat.id, `🍽 <b>Foodbook</b>\n${esc(why)}\n\n${esc(about)}`, {
+        rich: `<h3>🍽 Foodbook</h3><p>${esc(why)}</p><p>${esc(about)}</p>`,
+        keyboard: [[appUrl && { text: 'Открыть', app: appLink() }], managerRow(u)],
+      });
+    },
+    async onAction(data, from) {
+      const a = await ctx.access(from);
+      if (a.denied) return { toast: a.denied, alert: true };
+      const u = a.user;
+      const m = data.match(/^f([omskc]):(\d{4}-\d{2}-\d{2})(?::([0-9a-f]{6}):([0-9a-z]{1,12})(?::([0-9a-z]))?)?$/);
+      if (!m) return null;
+      const [, act, date, tag, sel, cat] = m;
+      const day = await dayInfo(date);
+      if (day.date !== localNow().date || day.state !== 'open') {
+        return { toast: day.state === 'soon' ? `Приём заказов — с ${day.open}` : 'Приём заказов на этот день закрыт', alert: true };
+      }
+      await fdb.touchFoodUser(u.id);
+      const order = await fdb.getOrder(day.date, u.id);
+      const reply = (card, toast) => ({ ...(toast && { toast }), html: card.html, rich: card.rich, keyboard: card.keyboard });
+      // кнопка от прежнего меню — показываем форму заново
+      let choices = tag ? (tag === menuTag(day.items) && decodeSel(day.items, sel)) : null;
+      if (tag && !choices) {
+        const fresh = order && !order.skip ? order.choices : mainChoices(day.items);
+        return reply(orderCard(day, { view: 'form', order, choices: fresh }), 'Меню обновилось — выберите ещё раз');
+      }
+      if (act === 'o') {
+        if (!choices) choices = order && !order.skip ? order.choices : mainChoices(day.items);
+        return reply(orderCard(day, { view: 'form', order, choices, expand: cat ? parseInt(cat, 36) : -1 }));
+      }
+      if (act === 'c') {
+        await fdb.dropOrder(day.date, u.id);
+        return reply(orderCard(day, { view: 'form', choices: mainChoices(day.items), head: '🍽 Заказ отменён' }),
+          order ? 'Заказ отменён' : 'Заказа и не было');
+      }
+      if (act === 'k' && !(choices && Object.values(choices).some(Boolean))) return { toast: 'Выберите хотя бы одно блюдо', alert: true };
+      const skip = act === 's';
+      await fdb.saveOrder(day.date, u.id, skip ? {} : act === 'm' ? mainChoices(day.items) : choices, skip);
+      const saved = await fdb.getOrder(day.date, u.id);
+      return reply(orderCard(day, { view: 'done', order: saved }), skip ? 'Отметил: не будете ужинать' : order && !order.skip ? 'Заказ изменён' : 'Заказ принят');
+    },
+  };
+
+  // ссылки на файл сводки: ключ живёт до перезапуска — старые ссылки после него просто устаревают
+  const fileKey = crypto.randomBytes(32);
+  const fileSig = (uid, date, exp) => crypto.createHmac('sha256', fileKey).update(`${uid}:${date}:${exp}`).digest('base64url');
+  const fileName = date => `Ужин ${date}.xlsx`;
+  async function sendFile(res, url) {
+    const q = url.searchParams, uid = Number(q.get('u')), date = q.get('d'), exp = Number(q.get('e'));
+    const got = Buffer.from(String(q.get('s') || '')), want = Buffer.from(validDate(date) && uid ? fileSig(uid, date, exp) : '');
+    const fail = (status, text) => { res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(text); };
+    if (!want.length || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return fail(403, 'Ссылка недействительна');
+    if (!(exp > Date.now())) return fail(410, 'Ссылка устарела — нажмите «Скачать» ещё раз');
+    if (!isManager({ id: uid }) || !(await ctx.canUse(uid))) return fail(403, 'Нет доступа');
+    const buf = await summaryXlsx(await summaryData(date));
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="dinner-${date}.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName(date))}`,
+      'Content-Length': buf.length, 'Cache-Control': 'no-store',
+    });
+    res.end(buf);
+  }
+
+  const hookSecret = () => crypto.createHmac('sha256', 'foodbook-webhook').update(token).digest('hex').slice(0, 64);
+
+  // ============ HTTP ============
+  function send(res, status, body) {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(body));
+  }
+  function readBody(req, max = MAX_BODY) {
+    return new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks = [];
+      req.on('data', c => {
+        size += c.length;
+        if (size > max) { reject(Object.assign(new Error('Слишком большой запрос'), { status: 413 })); req.destroy(); return; }
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null') || {}); } catch { reject(Object.assign(new Error('Некорректный JSON'), { status: 400 })); }
+      });
+      req.on('error', reject);
+    });
+  }
+  const bad = msg => Object.assign(new Error(msg), { status: 400 });
+
+  function publicCfg(u) {
+    return {
+      open: cfg.food_open, close: cfg.food_close, nudge: cfg.food_nudge,
+      menuDay: Number(cfg.food_menu_day), menuTime: cfg.food_menu_time, sheetUrl: isManager(u) ? cfg.food_sheet_url : '',
+      responsible: cfg.food_responsible ? Number(cfg.food_responsible) : null,
+    };
+  }
+
+  async function api(req, res, url, u) {
+    const p = url.pathname.slice('/food/api'.length), method = req.method;
+    await fdb.touchFoodUser(u.id);
+
+    if (p === '/state' && method === 'GET') {
+      const now = localNow();
+      const day = await dayInfo(now.date);
+      const order = day.items ? await fdb.getOrder(day.date, u.id) : null;
+      const mon = mondayOf(now.date);
+      const week = await fdb.listMenus(mon, addDays(mon, 13));
+      const fu = await fdb.getFoodUser(u.id);
+      let responsibleName = '';
+      if (cfg.food_responsible) responsibleName = (await core.getUser(Number(cfg.food_responsible)))?.name || '';
+      return send(res, 200, {
+        me: { id: u.id, name: u.name, admin: ctx.isAdmin(u.id), manager: isManager(u), notify: fu ? fu.notify : true },
+        cfg: { ...publicCfg(u), responsibleName }, now, today: day, order, week,
+        bot: bot ? bot.username : '',
+      });
+    }
+
+    if (p === '/order' && (method === 'PUT' || method === 'DELETE')) {
+      const b = method === 'PUT' ? await readBody(req) : { date: url.searchParams.get('date') };
+      if (!validDate(b.date)) throw bad('Нет даты');
+      const day = await dayInfo(b.date);
+      if (day.date !== localNow().date) throw bad('Заказать можно только на сегодня');
+      if (day.state === 'soon') throw bad(`Приём заказов — с ${day.open}`);
+      if (day.state !== 'open') throw bad(day.state === 'nomenu' ? 'На сегодня меню нет' : `Приём заказов закрыт в ${day.close}`);
+      if (method === 'DELETE') { await fdb.dropOrder(day.date, u.id); return send(res, 200, { order: null }); }
+      const skip = !!b.skip;
+      const choices = skip ? {} : cleanChoices(day.items, b.choices);
+      if (!choices) throw bad('Выберите хотя бы одно блюдо из меню');
+      await fdb.saveOrder(day.date, u.id, choices, skip);
+      return send(res, 200, { order: await fdb.getOrder(day.date, u.id) });
+    }
+
+    if (p === '/me' && method === 'PUT') {
+      const b = await readBody(req, 4096);
+      await fdb.setFoodNotify(u.id, !!b.notify);
+      return send(res, 200, { notify: !!b.notify });
+    }
+
+    // дальше — ответственный и администраторы
+    if (!isManager(u)) return send(res, 403, { error: 'Это могут ответственный за ужин и администраторы' });
+
+    if (p === '/orders' && method === 'GET') {
+      const date = url.searchParams.get('date') || localNow().date;
+      if (!validDate(date)) throw bad('Некорректная дата');
+      const s = await summaryData(date);
+      // сводка уходит сама в момент закрытия приёма — кому и ушла ли уже (отметка — только за последний день)
+      const resp = cfg.food_responsible ? await core.getUser(Number(cfg.food_responsible)) : null;
+      const auto = { at: cfg.food_close, to: resp ? resp.name : '', sent: sent.food_sent_summary === date };
+      return send(res, 200, { ...s, day: await dayInfo(date), auto });
+    }
+
+    // скачать сводку: подписанная ссылка на 10 минут — её открывает и Telegram (downloadFile), у которого нет cookie
+    if (p === '/summary/link' && method === 'POST') {
+      const b = await readBody(req, 4096);
+      const date = validDate(b.date) ? b.date : localNow().date;
+      const exp = Date.now() + 10 * 60 * 1000;
+      return send(res, 200, { url: `api/file?d=${date}&u=${u.id}&e=${exp}&s=${fileSig(u.id, date, exp)}`, name: fileName(date) });
+    }
+
+    if (p === '/summary' && method === 'POST') {
+      const b = await readBody(req, 4096);
+      const date = validDate(b.date) ? b.date : localNow().date;
+      const ok = await sendSummary(date, [u.id]);
+      if (!ok) throw bad('Не получилось отправить: откройте бота Foodbook и нажмите «Запустить»');
+      return send(res, 200, { ok: true });
+    }
+
+    if (p === '/menu' && method === 'GET') {
+      const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+      if (!validDate(from) || !validDate(to) || to < from) throw bad('Некорректные даты');
+      return send(res, 200, { days: await fdb.listMenus(from, to <= addDays(from, 41) ? to : addDays(from, 41)) });
+    }
+
+    if (p === '/menu/parse' && method === 'POST') {
+      const b = await readBody(req);
+      let days, source;
+      if (b.url) {
+        days = await menu.fetchSheet(b.url).catch(e => { throw bad(e.message); });
+        source = 'Google-таблица';
+        if (b.url !== cfg.food_sheet_url) { cfg.food_sheet_url = String(b.url).slice(0, 500); await core.setSettings({ food_sheet_url: cfg.food_sheet_url }, u.id); }
+      } else if (b.file) {
+        const buf = Buffer.from(String(b.file), 'base64');
+        if (buf.length > MAX_FILE) throw bad('Файл больше 5 МБ');
+        days = await menu.parseFile(buf).catch(e => { throw bad(e.message); });
+        source = String(b.name || 'файл').slice(0, 100);
+      } else throw bad('Нужна ссылка на таблицу или файл');
+      return send(res, 200, { days, source });
+    }
+
+    if (p === '/menu/draft' && method === 'GET') return send(res, 200, { draft: await fdb.getDraft(u.id) });
+
+    if (p === '/menu' && method === 'PUT') {
+      const b = await readBody(req);
+      if (!Array.isArray(b.days) || !b.days.length || b.days.length > 14) throw bad('Нет дней меню');
+      const days = [];
+      for (const d of b.days) {
+        if (!validDate(d && d.date)) throw bad('Некорректная дата в меню');
+        if (d.items === null) { days.push({ date: d.date, items: null }); continue; }
+        const items = menu.cleanItems(d.items);
+        if (!items || !items.length) throw bad(`В меню на ${fmtDay(d.date)} нет блюд`);
+        days.push({ date: d.date, items });
+      }
+      const dates = days.map(d => d.date).sort();
+      const had = new Set((await fdb.listMenus(dates[0], dates[dates.length - 1])).map(d => d.date));
+      await fdb.saveMenus(days, u.id);
+      await fdb.dropDraft(u.id);
+      const fresh = days.filter(d => d.items && !had.has(d.date)).map(d => d.date).sort();
+      if (fresh.length) announceMenu(fresh, u.id).catch(e => console.error('Foodbook: рассылка меню —', e.message));
+      return send(res, 200, { ok: true, saved: days.length });
+    }
+
+    if (p === '/settings' && method === 'GET') {
+      return send(res, 200, { cfg: publicCfg(u), people: await fdb.listPeople(), canAssign: ctx.isAdmin(u.id) });
+    }
+
+    if (p === '/settings' && method === 'PUT') {
+      const b = await readBody(req, 16384);
+      const next = {};
+      const time = (k, v, allowEmpty = false) => {
+        if (v === undefined) return;
+        if (allowEmpty && (v === '' || v === null)) { next[k] = ''; return; }
+        const m = toMin(v);
+        if (m == null) throw bad('Время — в формате ЧЧ:ММ');
+        next[k] = fmtMin(m);
+      };
+      time('food_open', b.open); time('food_close', b.close); time('food_nudge', b.nudge, true); time('food_menu_time', b.menuTime);
+      if (b.menuDay !== undefined) {
+        if (!(Number(b.menuDay) >= 1 && Number(b.menuDay) <= 7)) throw bad('День напоминания — с понедельника по воскресенье');
+        next.food_menu_day = String(Number(b.menuDay));
+      }
+      if (b.responsible !== undefined) {
+        if (!ctx.isAdmin(u.id)) throw bad('Ответственного назначает администратор');
+        if (b.responsible === null || b.responsible === '') next.food_responsible = '';
+        else {
+          const r = await core.getUser(Number(b.responsible));
+          if (!r || r.status !== 'approved') throw bad('Ответственным можно назначить только подтверждённого пользователя');
+          next.food_responsible = String(r.id);
+        }
+      }
+      const merged = { ...cfg, ...next };
+      const open = toMin(merged.food_open), close = toMin(merged.food_close), nudge = toMin(merged.food_nudge);
+      if (open >= close) throw bad('Приём должен закрываться позже, чем открывается');
+      if (nudge != null && (nudge < open || nudge >= close)) throw bad('Напоминание сотрудникам — в часы приёма заказов');
+      if (Object.keys(next).length) await core.setSettings(next, u.id);
+      // новый ответственный — сообщение ему
+      if (next.food_responsible && next.food_responsible !== cfg.food_responsible) {
+        const text = 'Вас назначили ответственным за ужин: вы загружаете меню и получаете сводку заказов.';
+        deliver(Number(next.food_responsible), `🍽 ${esc(text)}`, {
+          rich: `<h3>🍽 Вы — ответственный за ужин</h3><p>${esc(text)}</p>`,
+          keyboard: [[appUrl && { text: 'Меню и настройки', app: appLink('?tab=menu') }]],
+        }).catch(() => {});
+      }
+      Object.assign(cfg, next);
+      return send(res, 200, { cfg: publicCfg(u) });
+    }
+
+    send(res, 404, { error: 'Не найдено' });
+  }
+
+  async function handle(req, res, url) {
+    const p = url.pathname;
+    if (p === HOOK_PATH && req.method === 'POST') {
+      const got = Buffer.from(String(req.headers['x-telegram-bot-api-secret-token'] || ''));
+      const want = Buffer.from(bot && token ? hookSecret() : '');
+      if (!want.length || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(res, 401, { error: 'Нет доступа' });
+      const update = await readBody(req, 1024 * 1024);
+      send(res, 200, { ok: true });
+      if (update && typeof update === 'object') bot.handleUpdate(update);
+      return;
+    }
+    if (p === '/food') { res.writeHead(301, { Location: 'food/' }); return res.end(); }
+    if (p === '/food/api/file' && req.method === 'GET') return sendFile(res, url);
+    if (p.startsWith('/food/api/')) {
+      const g = await ctx.guard(req, token);
+      if (!g.user) return send(res, g.status, g.body);
+      return api(req, res, url, g.user);
+    }
+    const file = STATIC[p];
+    if (!file || (req.method !== 'GET' && req.method !== 'HEAD')) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Не найдено');
+    }
+    const body = await fsp.readFile(path.join(__dirname, file[0]));
+    res.writeHead(200, { 'Content-Type': file[1], 'Cache-Control': 'no-cache' });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }
+
+  return {
+    handles: p => p === HOOK_PATH || p === '/food' || p.startsWith('/food/'),
+    handle,
+    get bot() { return bot; },
+    async start() {
+      await fdb.migrate();
+      await loadCfg();
+      timer = setInterval(tick, 30000);
+      timer.unref();
+      setTimeout(tick, 5000).unref();
+      if (!token) { console.warn('FOOD_BOT_TOKEN не задан: Foodbook работает без бота (без напоминаний и сводки в Telegram)'); return; }
+      bot = createBot(token, {
+        ...handlers, webAppUrl: appUrl, menuButton: 'Ужин', groupCommands: false, updates: ['message', 'callback_query'],
+        webhook: ctx.webhookOn ? { url: appUrl.replace(/food\/$/, '') + HOOK_PATH.slice(1), secret: hookSecret() } : null,
+        forcePolling: ctx.forcePolling,
+      });
+      bot.start()
+        .then(name => console.log(`Foodbook: бот @${name} подключён`))
+        .catch(e => console.error('Foodbook: бот не запустился —', e.message));
+    },
+    stop() { if (timer) clearInterval(timer); if (bot) bot.stop(); },
+    // для проверок
+    _test: { tick, sendSummary, summaryData, summaryMessage, summaryXlsx, cfg: () => cfg, localNow, announceMenu, orderCard, dayInfo, onAction: handlers.onAction },
+  };
+}
+
+module.exports = { createFood, cleanChoices, tally, summaryMessage, summaryXlsx, mondayOf, addDays, toMin };

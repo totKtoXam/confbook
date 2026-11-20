@@ -21,6 +21,7 @@ const { verifyInitData, createBot, checkToken, esc } = require('./telegram');
 const { parseBookingText } = require('./booking-text');
 const RichText = require('./richtext');
 const gmeet = require('./gmeet');
+const { createFood } = require('./food');
 
 // ============ Настройки ============
 const PORT = Number(process.env.PORT) || Number(process.argv[2]) || 5180;
@@ -1501,16 +1502,18 @@ function kick(userId, error) {
 }
 
 // ============ Сессии ============
-// initData из Mini App проверяется на каждый запрос — кэшируем результат на 5 минут
+// initData из Mini App проверяется на каждый запрос — кэшируем результат на 5 минут.
+// token — бот, из которого открыт Mini App: Переговорка или Foodbook (у каждого своя подпись)
 const initCache = new Map();
-async function userFromInitData(initData) {
-  const hit = initCache.get(initData);
+async function userFromInitData(initData, token = botToken) {
+  const key = token.split(':')[0] + '|' + initData;
+  const hit = initCache.get(key);
   if (hit && hit.exp > Date.now()) return db.getUser(hit.id);
-  const u = verifyInitData(botToken, initData);
+  const u = verifyInitData(token, initData);
   if (!u) return null;
   await touchUser(u);
   if (initCache.size > 1000) initCache.clear();
-  initCache.set(initData, { id: u.id, exp: Date.now() + 5 * 60000 });
+  initCache.set(key, { id: u.id, exp: Date.now() + 5 * 60000 });
   return db.getUser(u.id);
 }
 
@@ -1528,10 +1531,10 @@ function setSessionCookie(req, res, token, maxAge) {
     `${COOKIE}=${token}; Path=${COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
 }
 
-async function currentUser(req) {
+async function currentUser(req, token = botToken) {
   const init = req.headers['x-telegram-init-data'];
   const sid = cookies(req)[COOKIE];
-  const u = init ? await userFromInitData(String(init)) : sid ? await db.sessionUser(sid) : null;
+  const u = init ? await userFromInitData(String(init), token) : sid ? await db.sessionUser(sid) : null;
   if (u) setRoles(u);
   return u;
 }
@@ -1622,6 +1625,42 @@ function sendTo(userId, msg) {
   for (const [res, id] of clients) if (id === userId) res.write(line);
 }
 setInterval(() => { for (const res of clients.keys()) res.write(': ping\n\n'); }, 25000).unref();
+
+// ============ Foodbook ============
+// Заказ ужина (food/) — слой этого же сервера со своим ботом. Пользователи, доступ по рабочей группе и администраторы —
+// Переговорки: кого не пускает она, того не пускает и Foodbook.
+let food = null;
+const forFood = text => text.replace(/Переговорк[аеиуой]+/g, 'Foodbook');
+function foodContext() {
+  return {
+    token: process.env.FOOD_BOT_TOKEN || '',
+    appUrl: WEBAPP_URL ? WEBAPP_URL + 'food/' : '',
+    webhookOn: webhookOn(), forcePolling: process.env.BOT_WEBHOOK === 'off',
+    isAdmin, allAdmins, mainBot: () => bot,
+    // запрос из приложения Foodbook: Mini App (подпись его бота) или cookie Переговорки
+    async guard(req, initToken) {
+      if (!AUTH()) return { status: 503, body: { error: 'Вход через Telegram не настроен' } };
+      const user = await currentUser(req, initToken || '-');
+      if (!user) return { status: 401, body: { error: 'Откройте Foodbook в Telegram или войдите в Переговорку', auth: true } };
+      if (user.status === 'blocked') { const b = blockedBody(user); return { status: 403, body: { ...b, error: forFood(b.error) } }; }
+      if (!(await hasAccess(user))) return { status: 403, body: { error: forFood(NOT_MEMBER_TEXT), blocked: true } };
+      return { user };
+    },
+    // сообщение боту Foodbook
+    async access(from) {
+      const r = await touchUser(from);
+      if (r.status === 'blocked') return { denied: forFood(blockedText(r)) };
+      const user = await db.getUser(r.id);
+      if (!(await hasAccess(user))) return { denied: forFood(NOT_MEMBER_TEXT) };
+      return { user: setRoles(user) };
+    },
+    // можно ли писать человеку от Foodbook (напоминания)
+    async canUse(userId) {
+      const u = await db.getUser(userId);
+      return !!u && u.status !== 'blocked' && await hasAccess(u);
+    },
+  };
+}
 
 // ============ HTTP ============
 function send(res, status, body) {
@@ -2675,6 +2714,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    if (food && food.handles(url.pathname)) return await food.handle(req, res, url);
     if (url.pathname === WEBHOOK_PATH && req.method === 'POST') {
       const got = Buffer.from(String(req.headers['x-telegram-bot-api-secret-token'] || ''));
       const want = Buffer.from(bot && botToken ? webhookSecret(botToken) : '');
@@ -2715,5 +2755,8 @@ const server = http.createServer(async (req, res) => {
   if (botToken) startBot(botToken); // сервер не ждёт бота: при недоступной сети тот подключится позже сам
   else console.warn('BOT_TOKEN не задан: вход выключен, API открыт всем');
   if (botToken && !WEBAPP_URL) console.warn('PUBLIC_URL не https: Mini App и кнопки «Открыть» в боте выключены');
+  food = createFood(foodContext());
+  // Foodbook не должен мешать броням: не поднялся — Переговорка работает без него
+  await food.start().catch(e => { console.error('Foodbook не запустился —', e.message); food = null; });
   server.listen(PORT, HOST, () => console.log(`Переговорка: http://localhost:${PORT}`));
 })().catch(e => { console.error(e.message); process.exit(1); });

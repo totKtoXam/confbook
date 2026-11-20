@@ -1,0 +1,634 @@
+// Foodbook — Mini App заказа ужина. Сотрудник выбирает сегодняшний ужин; ответственный и администраторы ещё видят
+// заказы, загружают меню (Google-таблица или файл, с проверкой перед публикацией) и меняют настройки.
+(() => {
+  'use strict';
+
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const inTg = !!(tg && tg.initData);
+  const root = document.getElementById('root');
+  const params = new URLSearchParams(location.search);
+
+  const ICONS = {
+    restaurant: '<path d="M11 9H9V2H7v7H5V2H3v7c0 2.12 1.66 3.84 3.75 3.97V22h2.5v-9.03C11.34 12.84 13 11.12 13 9V2h-2v7zm5-3v8h2.5v8H21V2c-2.76 0-5 2.24-5 4z"/>',
+    receipt: '<path d="M19.5 3.5 18 2l-1.5 1.5L15 2l-1.5 1.5L12 2l-1.5 1.5L9 2 7.5 3.5 6 2v14H3v3c0 1.66 1.34 3 3 3h12c1.66 0 3-1.34 3-3V2l-1.5 1.5zM19 19c0 .55-.45 1-1 1s-1-.45-1-1v-3H8V5h11v14zM9 7h6v2H9zm7 0h2v2h-2zm-7 3h6v2H9zm7 0h2v2h-2z"/>',
+    menu_book: '<path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/>',
+    tune: '<path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>',
+    bell: '<path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>',
+    bell_off: '<path d="M20 18.69 7.84 6.14 5.27 3.49 4 4.76l2.8 2.8v.01c-.52.99-.8 2.16-.8 3.42v5l-2 2v1h13.73l2 2L21 19.72l-1-1.03zM12 22c1.11 0 2-.89 2-2h-4c0 1.11.89 2 2 2zm6-7.32V11c0-3.08-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68c-.15.03-.29.08-.42.12-.1.03-.2.07-.3.11h-.01c-.01 0-.01 0-.02.01-.23.09-.46.2-.68.31 0 0-.01 0-.01.01L18 14.68z"/>',
+    send: '<path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/>',
+    download: '<path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/>',
+    upload: '<path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/>',
+    table: '<path d="M10 10.02h5V21h-5zM17 21h3c1.1 0 2-.9 2-2v-9h-5v11zm3-18H5c-1.1 0-2 .9-2 2v3h19V5c0-1.1-.9-2-2-2zM3 19c0 1.1.9 2 2 2h3V10H3v9z"/>',
+    star: '<path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>',
+    star_border: '<path d="M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"/>',
+    close: '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>',
+    add: '<path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>',
+    delete: '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
+    left: '<path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>',
+    right: '<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>',
+    check: '<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>',
+    cancel: '<path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12 17 15.59z"/>',
+    edit: '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
+    info: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>',
+    time: '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>',
+    theme_auto: '<path d="M10.85 12.65h2.3L12 9l-1.15 3.65zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12 20 8.69zM14.3 16l-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9h-1.9z"/>',
+    theme_light: '<path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>',
+    theme_dark: '<path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/>',
+    expand: '<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/>',
+    refresh: '<path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
+  };
+  const icon = (n, s = 20) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true">${ICONS[n]}</svg>`;
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const btnIcon = (act, name, title, extra = '') => `<button class="icon-btn ${extra}" type="button" data-act="${act}" title="${esc(title)}" aria-label="${esc(title)}">${icon(name)}</button>`;
+
+  // ============ Даты ============
+  const addDays = (ymd, n) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  const weekday = ymd => new Date(ymd + 'T00:00:00Z').getUTCDay() || 7;
+  const mondayOf = ymd => addDays(ymd, 1 - weekday(ymd));
+  const fmt = (ymd, o) => new Date(ymd + 'T00:00:00Z').toLocaleDateString('ru-RU', { timeZone: 'UTC', ...o });
+  const cap = s => s[0].toUpperCase() + s.slice(1);
+  const dayLong = ymd => cap(fmt(ymd, { weekday: 'long', day: 'numeric', month: 'long' }));
+  const dayShort = ymd => cap(fmt(ymd, { weekday: 'short', day: 'numeric', month: 'short' }));
+  function weekLabel(mon) {
+    const fri = addDays(mon, 4);
+    const a = fmt(mon, { day: 'numeric', month: 'long' }), b = fmt(fri, { day: 'numeric', month: 'long' });
+    return mon.slice(5, 7) === fri.slice(5, 7) ? `${fmt(mon, { day: 'numeric' })}–${b}` : `${a} – ${b}`;
+  }
+  const WEEKDAYS = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+
+  // ============ Связь с сервером ============
+  async function api(method, url, body) {
+    const headers = {};
+    if (body) headers['Content-Type'] = 'application/json';
+    if (inTg) headers['X-Telegram-Init-Data'] = tg.initData;
+    let r;
+    try { r = await fetch(url, { method, headers, body: body && JSON.stringify(body), cache: 'no-store' }); } catch { throw new Error('Нет связи с сервером'); }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(data.error || `Ошибка сервера (${r.status})`), { status: r.status, data });
+    return data;
+  }
+  let snackTimer = 0;
+  function snack(text, err = false) {
+    const el = document.getElementById('snack');
+    document.getElementById('snackText').textContent = text;
+    el.classList.toggle('err', err);
+    el.classList.add('show');
+    clearTimeout(snackTimer);
+    snackTimer = setTimeout(() => el.classList.remove('show'), err ? 5000 : 2600);
+    if (err) haptic('error');
+  }
+  function haptic(kind = 'selection') {
+    try {
+      if (!inTg || !tg.HapticFeedback) return;
+      if (kind === 'selection') tg.HapticFeedback.selectionChanged();
+      else if (kind === 'success' || kind === 'error') tg.HapticFeedback.notificationOccurred(kind);
+      else tg.HapticFeedback.impactOccurred(kind);
+    } catch { /* старый клиент */ }
+  }
+  async function busy(btn, fn) {
+    if (btn) { btn.disabled = true; btn.classList.add('loading'); }
+    try { return await fn(); } catch (e) { snack(e.message, true); return undefined; } finally {
+      if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('loading'); }
+    }
+  }
+
+  // ============ Состояние ============
+  const S = {
+    data: null, tab: 'order', sel: {},
+    ordersDate: null, orders: null,
+    settings: null,
+    menuWeek: null, menuDays: null, // опубликованное меню выбранной недели
+    editor: null, // { monday, days: [{ offset, label, items, on }], source }
+    expanded: new Set(), // раскрытые категории на экране заказа
+    loadedAt: 0,
+    parseErr: '',
+  };
+  const manager = () => !!(S.data && S.data.me.manager);
+  const today = () => S.data.today;
+  const savedChoices = () => (S.data.order && !S.data.order.skip ? S.data.order.choices : null);
+  const mainSel = items => Object.fromEntries(items.map(i => [i.category, i.options[0]]));
+  // сравнение по категориям меню: база (jsonb) возвращает ключи в своём порядке
+  const same = (a, b) => (today().items || []).every(i => ((a || {})[i.category] || null) === ((b || {})[i.category] || null));
+
+  async function load() {
+    S.data = await api('GET', 'api/state');
+    S.loadedAt = Date.now();
+    const t = today();
+    S.sel = t.items ? { ...(savedChoices() || mainSel(t.items)) } : {};
+    if (t.items) for (const i of t.items) if (!(i.category in S.sel)) S.sel[i.category] = null;
+  }
+
+  // ============ Тема ============
+  // auto — как в Telegram (в браузере — как в системе); выбор хранится только в этом браузере
+  const THEMES = { auto: ['light', 'theme_auto', 'Тема: как в ' + (inTg ? 'Telegram' : 'системе')], light: ['dark', 'theme_light', 'Тема: светлая'], dark: ['auto', 'theme_dark', 'Тема: тёмная'] };
+  let themePref = 'auto';
+  try { themePref = THEMES[localStorage.getItem('foodbook-theme')] ? localStorage.getItem('foodbook-theme') : 'auto'; } catch { /* хранилище недоступно */ }
+  function applyTheme() {
+    const el = document.documentElement;
+    if (themePref !== 'auto') el.dataset.theme = themePref;
+    else if (inTg) el.dataset.theme = tg.colorScheme === 'dark' ? 'dark' : 'light';
+    else delete el.dataset.theme;
+    // шапка и фон Telegram — под цвет страницы
+    if (inTg && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9')) {
+      const bg = getComputedStyle(document.body).backgroundColor;
+      const hex = '#' + (bg.match(/\d+/g) || []).slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0')).join('');
+      try { tg.setHeaderColor(hex); tg.setBackgroundColor(hex); } catch { /* старый клиент */ }
+    }
+  }
+  function nextTheme() {
+    themePref = THEMES[themePref][0];
+    try { localStorage.setItem('foodbook-theme', themePref); } catch { /* хранилище недоступно */ }
+    applyTheme();
+    render();
+    snack(THEMES[themePref][2]);
+  }
+
+  // ============ Шапка и вкладки ============
+  const TABS = [['order', 'restaurant', 'Ужин'], ['orders', 'receipt', 'Заказы'], ['menu', 'menu_book', 'Меню'], ['settings', 'tune', 'Настройки']];
+  function header() {
+    const d = S.data;
+    const notifyTitle = d.me.notify ? 'Напоминать о заказе — включено' : 'Напоминать о заказе — выключено';
+    return `<header class="fb-top">
+      <div class="fb-logo">${icon('restaurant', 22)}</div>
+      <div class="fb-title" title="${esc(d.me.name)}"><b>Foodbook</b><span>${esc(dayLong(d.now.date))}</span></div>
+      ${btnIcon('theme', THEMES[themePref][1], THEMES[themePref][2] + ' — нажмите, чтобы сменить')}
+      ${btnIcon('notify', d.me.notify ? 'bell' : 'bell_off', notifyTitle, d.me.notify ? 'on' : '')}
+      ${btnIcon('reload', 'refresh', 'Обновить')}
+    </header>` + (manager() ? `<nav class="fb-tabs">${TABS.map(([id, ic, label]) =>
+      `<button class="fb-tab ${S.tab === id ? 'on' : ''}" type="button" data-tab="${id}" title="${label}">${icon(ic, 18)}<span>${label}</span></button>`).join('')}</nav>` : '');
+  }
+
+  // ============ Заказ ============
+  const toMin = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(s || ''); return m ? +m[1] * 60 + +m[2] : 0; };
+  const nowMin = () => S.data.now.min + Math.floor((Date.now() - S.loadedAt) / 60000);
+  function leftText(m) {
+    if (m <= 0) return 'меньше минуты';
+    const h = Math.floor(m / 60), r = m % 60;
+    return h ? `${h} ч${r ? ` ${r} мин` : ''}` : `${r} мин`;
+  }
+  const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
+  // меню дня: категория — подписью, основное блюдо — строкой, замены — плашками под ним
+  const dayMenu = items => '<div class="dm">' + items.map(i => `<div class="dm-row"><div class="dm-cat">${esc(i.category)}</div>
+    <div class="dm-dish"><div class="dm-main">${esc(i.options[0])}</div>${i.options.length > 1
+    ? `<div class="dm-alts">${i.options.slice(1).map(o => `<span>${esc(o)}</span>`).join('')}</div>` : ''}</div></div>`).join('') + '</div>';
+  const WD2 = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+
+  function banner() {
+    const t = today(), o = S.data.order;
+    const ordered = o && !o.skip;
+    const b = (cls, ic, title, sub = '') => `<div class="banner ${cls}">${icon(ic)}<div><div>${title}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div>`;
+    const left = `<span class="dl">${leftText(toMin(t.close) - nowMin())}</span>`;
+    if (t.state === 'nomenu') return b('nomenu', 'info', 'На сегодня меню нет', 'Ужин не заказывают. Меню появится здесь, когда его загрузят.');
+    if (t.state === 'soon') return b('soon', 'time', `Приём заказов — с ${esc(t.open)} до ${esc(t.close)}`, 'Меню на сегодня — ниже.');
+    if (t.state === 'closed') {
+      return b('closed', 'time', `Приём заказов закрыт в ${esc(t.close)}`,
+        ordered ? 'Ваш заказ — ниже.' : o && o.skip ? 'Вы отметили, что не будете ужинать.' : 'Вы сегодня не заказывали.');
+    }
+    if (ordered) return b('ok', 'check', 'Заказ принят', `Изменить можно до ${esc(t.close)} · осталось ${left}`);
+    if (o && o.skip) return b('closed', 'cancel', 'Вы не будете ужинать', `Передумаете — выберите блюда до ${esc(t.close)}`);
+    return b('open', 'time', `Закажите ужин до ${esc(t.close)} · осталось ${left}`, 'Основное меню уже отмечено — нажмите «Заказать» или замените блюдо.');
+  }
+
+  function orderView() {
+    const t = today();
+    let html = banner();
+    if (t.items) {
+      const open = t.state === 'open';
+      const saved = savedChoices();
+      const shown = open ? S.sel : saved;
+      for (const it of t.items) {
+        const cat = it.category, main = it.options[0];
+        // приём закрыт и заказа нет — просто меню дня (основное блюдо), без отметок
+        const cur = shown ? shown[cat] : main;
+        const can = open || it.options.length > 1;
+        const exp = can && S.expanded.has(cat);
+        const tag = !shown ? '' : cur == null ? '<span class="cat-tag none">не нужно</span>'
+          : cur === main ? (it.options.length > 1 ? '<span class="cat-tag">основное</span>' : '') : '<span class="cat-tag alt">замена</span>';
+        const more = it.options.length > 1 ? `${it.options.length - 1} ${plural(it.options.length - 1, 'замена', 'замены', 'замен')}` : open ? 'можно убрать' : '';
+        html += `<section class="card cat ${exp ? 'exp' : ''}">
+          <button class="cat-head" type="button" ${can ? `data-expand="${esc(cat)}" aria-expanded="${exp}"` : 'disabled'}>
+            <span class="cat-txt"><span class="cat-name">${esc(cat)}</span>
+              <span class="cat-pick ${cur == null ? 'none' : ''}">${cur == null ? 'Не нужно' : esc(cur)}</span></span>
+            ${tag}${can ? `<span class="cat-more">${exp ? '' : more}${icon('expand', 20)}</span>` : ''}
+          </button>`;
+        if (exp) {
+          html += '<div class="cat-opts">' + it.options.map((op, n) => `
+            <button class="opt ${shown && cur === op ? 'on' : ''}" type="button" data-pick="${esc(cat)}" data-val="${esc(op)}" ${open ? '' : 'disabled'}>
+              <span class="mark">${shown && cur === op ? icon('check', 14) : ''}</span><span>${esc(op)}</span>${n === 0 && it.options.length > 1 ? '<span class="tag">основное</span>' : ''}
+            </button>`).join('') + (open ? `
+            <button class="opt none ${cur == null ? 'on' : ''}" type="button" data-pick="${esc(cat)}" data-val="">
+              <span class="mark">${cur == null ? icon('check', 14) : ''}</span><span>Не нужно</span></button>` : '') + '</div>';
+        }
+        html += '</section>';
+      }
+    }
+    return html + weekCard();
+  }
+
+  // дальше в меню: следующие дни, каждый раскрывается
+  function weekCard() {
+    const days = (S.data.week || []).filter(d => d.date > S.data.now.date);
+    if (!days.length) return '';
+    return `<h3 class="fb-sub">${icon('menu_book', 16)} Дальше в меню</h3><section class="card wk">` + days.map(d => `
+      <details class="wk-day"><summary><b>${esc(dayShort(d.date))}</b><span>${esc(d.items.map(i => i.options[0]).join(' · '))}</span>${icon('expand', 18)}</summary>
+      ${dayMenu(d.items)}</details>`).join('') + '</section>';
+  }
+
+  function orderBar() {
+    const t = today(), o = S.data.order;
+    if (!t.items || t.state !== 'open') return '';
+    const saved = savedChoices();
+    const changed = !saved || !same(saved, S.sel);
+    const any = Object.values(S.sel).some(Boolean);
+    let left = '';
+    if (!o) left = `<button class="btn-tonal" type="button" data-act="skip" title="Не буду ужинать сегодня">${icon('cancel')}<span>Не буду</span></button>`;
+    else if (!o.skip) left = `<button class="btn-tonal" type="button" data-act="unorder" title="Отменить заказ">${icon('delete')}</button>`;
+    const label = !o ? 'Заказать' : o.skip ? 'Заказать' : changed ? 'Сохранить изменения' : 'Заказано';
+    return `<div class="fb-bar"><div class="fb-bar-in">${left}
+      <button class="btn-filled" type="button" data-act="order" ${(!changed || !any) ? 'disabled' : ''}>${!changed ? icon('check') : ''}${label}</button></div></div>`;
+  }
+
+
+  async function saveOrder(btn, body) {
+    await busy(btn, async () => {
+      const r = await api('PUT', 'api/order', { date: today().date, ...body });
+      S.data.order = r.order;
+      S.expanded.clear();
+      haptic('success');
+      snack(body.skip ? 'Отметил: не будете ужинать' : 'Заказ принят');
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+
+  // ============ Заказы (ответственный) ============
+  async function loadOrders() {
+    S.orders = await api('GET', 'api/orders?date=' + S.ordersDate);
+  }
+  function ordersView() {
+    const s = S.orders;
+    const nav = `<div class="datebar">${btnIcon('day-prev', 'left', 'Предыдущий день')}<b>${esc(dayLong(S.ordersDate))}</b>${btnIcon('day-next', 'right', 'Следующий день')}</div>`;
+    if (!s) return nav + '<div class="fb-center"><span class="spinner"></span></div>';
+    if (!s.items.length) return nav + '<div class="card empty">На этот день меню нет.</div>';
+    const st = s.day.state === 'open' ? `Приём идёт до ${esc(s.day.close)}` : s.day.state === 'soon' ? `Приём с ${esc(s.day.open)}` : s.day.state === 'later' ? 'Приём ещё не начался' : 'Приём закрыт';
+    let html = nav + `<div class="stat"><div><b>${s.orders.length}</b><span>заказали</span></div><div><b>${s.skipped.length}</b><span>не будут</span></div><div><b>${s.silent.length}</b><span>не ответили</span></div></div>`;
+    // сводка уходит сама в момент закрытия приёма — показываем кому и когда
+    const a = s.auto || {}, isToday = S.ordersDate === S.data.now.date;
+    const who = a.to ? `ответственному — ${esc(a.to)}` : 'администраторам';
+    const note = isToday && (s.day.state === 'open' || s.day.state === 'soon') ? `В ${esc(a.at)} приём закроется, и сводка с файлом сама уйдёт в бот ${who}`
+      : a.sent ? `Сводка с файлом ушла в бот ${who}` : st;
+    html += `<section class="card"><h2>Итого <span class="spacer"></span>
+      ${btnIcon('download-summary', 'download', 'Скачать сводку — файл xlsx')}
+      ${btnIcon('send-summary', 'send', 'Прислать сводку с файлом xlsx мне в бот')}</h2>
+      <div class="sum-note">${icon(a.sent ? 'check' : 'time', 16)}<span>${note}</span></div>`;
+    const rows = s.totals.filter(t => t.dishes.length);
+    html += rows.length ? `<table class="tot">${rows.map(t => `<tr><th colspan="2">${esc(t.category)}</th></tr>` +
+      t.dishes.map(d => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td></tr>`).join('')).join('')}</table>` : '<div class="empty">Заказов пока нет.</div>';
+    html += '</section>';
+    if (s.orders.length) {
+      html += `<section class="card"><h2>По сотрудникам · ${s.orders.length}</h2>` + s.orders.map(o => `<div class="person"><b>${esc(o.name)}</b>
+        <span>${personLine(s.items, o.choices)}</span></div>`).join('') + '</section>';
+    }
+    if (s.skipped.length) html += `<section class="card"><h2>Не будут ужинать · ${s.skipped.length}</h2><div class="wk-line">${esc(s.skipped.map(o => o.name).join(', '))}</div></section>`;
+    if (s.silent.length) {
+      html += `<section class="card"><h2>Не ответили · ${s.silent.length}</h2><div class="wk-line">${esc(s.silent.map(u => u.name).join(', '))}</div>
+        <div class="small muted" style="margin-top:6px">Те, кто хоть раз открывал Foodbook.</div></section>`;
+    }
+    return html;
+  }
+
+  // заказ одной строкой: всё основное — «Основное меню», иначе замены выделены, пропущенное — «без …»
+  function personLine(items, ch) {
+    const skipped = items.filter(i => !ch[i.category]).map(i => i.category.toLowerCase());
+    if (!skipped.length && items.every(i => ch[i.category] === i.options[0])) return '<span class="pl-main">Основное меню</span>';
+    const parts = items.filter(i => ch[i.category]).map(i => (ch[i.category] === i.options[0] ? esc(ch[i.category]) : `<b class="pl-alt">${esc(ch[i.category])}</b>`));
+    return parts.join(' · ') + (skipped.length ? ` <span class="muted">· без: ${esc(skipped.join(', '))}</span>` : '');
+  }
+
+  // ============ Меню (ответственный) ============
+  async function loadMenuWeek() {
+    S.menuDays = (await api('GET', `api/menu?from=${S.menuWeek}&to=${addDays(S.menuWeek, 6)}`)).days;
+  }
+  function suggestWeek() {
+    const now = S.data.now.date, mon = mondayOf(now);
+    const thisWeekHas = (S.data.week || []).some(d => d.date >= mon && d.date <= addDays(mon, 6));
+    return weekday(now) <= 2 && !thisWeekHas ? mon : addDays(mon, 7);
+  }
+  // меню из таблицы → редактор: «День N» → понедельник + N − 1
+  function openEditor(days, source, monday) {
+    S.editor = {
+      monday: monday || suggestWeek(), source,
+      days: days.map(d => ({ offset: d.day - 1, label: d.label, on: true, items: d.items.map(i => ({ category: i.category, options: [...i.options] })) })),
+    };
+    S.parseErr = '';
+  }
+  function editPublished() {
+    if (!S.menuDays) return;
+    openEditor(S.menuDays.map(d => ({ day: weekday(d.date), label: WEEKDAYS[weekday(d.date) - 1], items: d.items })), 'опубликованное меню', S.menuWeek);
+  }
+
+  function menuView() {
+    const next = addDays(mondayOf(S.data.now.date), 7);
+    const nextMissing = !S.editor && !(S.data.week || []).some(d => d.date >= next);
+    let html = (nextMissing ? `<div class="banner open">${icon('info')}<div><div>Меню на ${esc(weekLabel(next))} не загружено</div><div class="sub">Загрузите его ссылкой на Google-таблицу или файлом — сотрудники увидят меню после публикации.</div></div></div>` : '') +
+      `<section class="card"><h2>${icon('upload', 16)} Загрузить меню</h2>
+      <div class="load-row"><input class="field wide" id="sheetUrl" type="url" inputmode="url" placeholder="Ссылка на Google-таблицу" value="${esc(S.data.cfg.sheetUrl || '')}">
+      ${btnIcon('parse-url', 'table', 'Прочитать меню из Google-таблицы')}
+      ${btnIcon('pick-file', 'upload', 'Загрузить файл xlsx или csv')}
+      <input id="menuFile" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></div>
+      <div class="small muted" style="margin-top:8px">Колонки: День · Категория · Наименование блюда · Вариант. Таблица должна быть открыта по ссылке на чтение — иначе скачайте её файлом. Файл можно прислать и прямо в бот.</div>
+      ${S.parseErr ? `<div class="err-text">${esc(S.parseErr)}</div>` : ''}</section>`;
+    if (S.editor) return html + editorView();
+    html += `<section class="card"><h2>Опубликовано<span class="spacer"></span>${S.menuDays && S.menuDays.length ? btnIcon('edit-published', 'edit', 'Изменить меню этой недели') : ''}</h2>
+      <div class="week-nav">${btnIcon('mweek-prev', 'left', 'Предыдущая неделя')}<b>${esc(weekLabel(S.menuWeek))}</b>${btnIcon('mweek-next', 'right', 'Следующая неделя')}</div>`;
+    if (!S.menuDays) html += '<div class="fb-center" style="min-height:80px"><span class="spinner"></span></div>';
+    else if (!S.menuDays.length) html += '<div class="empty">На эту неделю меню не загружено.</div>';
+    else {
+      const ds = S.menuDays, now = S.data.now.date;
+      const cur = ds.find(d => d.date === S.menuDay) || ds.find(d => d.date === now) || ds.find(d => d.date > now) || ds[0];
+      html += `<div class="dchips" role="tablist">${ds.map(d => `<button class="dchip ${d === cur ? 'on' : ''}" type="button" role="tab"
+        aria-selected="${d === cur}" data-act="mday:${d.date}" title="${esc(dayLong(d.date))}"><span>${WD2[weekday(d.date) - 1]}</span><b>${Number(d.date.slice(8))}</b></button>`).join('')}</div>
+        <div class="dm-day">${esc(dayLong(cur.date))}${cur.date === now ? ' · сегодня' : ''}</div>${dayMenu(cur.items)}`;
+    }
+    return html + '</section>';
+  }
+
+  function editorView() {
+    const e = S.editor;
+    const published = new Set((S.data.week || []).map(d => d.date));
+    let html = `<section class="card"><h2>${icon('edit', 16)} Проверка перед публикацией<span class="spacer"></span>${btnIcon('ed-cancel', 'close', 'Отменить загрузку')}</h2>
+      <div class="small muted" style="margin-bottom:10px">Источник: ${esc(e.source)}. Звёздочка — основное блюдо (оно отмечено у сотрудников заранее). Неверно разделённые варианты исправьте прямо здесь.</div>
+      <div class="week-nav">${btnIcon('eweek-prev', 'left', 'На неделю раньше')}<b>Неделя ${esc(weekLabel(e.monday))}</b>${btnIcon('eweek-next', 'right', 'На неделю позже')}</div>`;
+    e.days.forEach((d, di) => {
+      const date = addDays(e.monday, d.offset);
+      html += `<div class="ed-day ${d.on ? '' : 'ed-off'}"><div class="ed-head">
+        <input type="checkbox" class="switch" data-ed-on="${di}" ${d.on ? 'checked' : ''} title="Публиковать этот день" aria-label="Публиковать этот день">
+        <b>${esc(d.label)} → ${esc(dayShort(date))}</b>${d.on && published.has(date) ? '<span class="was">заменит опубликованное</span>' : ''}</div>`;
+      if (d.on) {
+        d.items.forEach((it, ii) => {
+          html += `<div class="ed-cat"><div class="ed-cat-head"><input class="field" data-ed-cat="${di}:${ii}" value="${esc(it.category)}" aria-label="Категория">
+            ${btnIcon(`ed-addopt:${di}:${ii}`, 'add', 'Добавить вариант', 'sm')}${btnIcon(`ed-delcat:${di}:${ii}`, 'delete', 'Убрать категорию', 'sm')}</div>` +
+            it.options.map((op, oi) => `<div class="ed-opt">
+              ${btnIcon(`ed-main:${di}:${ii}:${oi}`, oi === 0 ? 'star' : 'star_border', oi === 0 ? 'Основное блюдо' : 'Сделать основным', 'sm' + (oi === 0 ? ' is-main' : ''))}
+              <input class="field" data-ed-opt="${di}:${ii}:${oi}" value="${esc(op)}" aria-label="Блюдо">
+              ${btnIcon(`ed-delopt:${di}:${ii}:${oi}`, 'close', 'Убрать вариант', 'sm')}</div>`).join('') + '</div>';
+        });
+        html += `<button class="btn-text" type="button" data-act="ed-addcat:${di}">${icon('add', 18)}Категория</button>`;
+      }
+      html += '</div>';
+    });
+    return html + '</section>';
+  }
+  function editorBar() {
+    if (!S.editor) return '';
+    const n = S.editor.days.filter(d => d.on).length;
+    return `<div class="fb-bar"><div class="fb-bar-in"><button class="btn-tonal" type="button" data-act="ed-cancel" title="Отменить загрузку">${icon('close')}</button>
+      <button class="btn-filled" type="button" data-act="ed-publish" ${n ? '' : 'disabled'}>Опубликовать ${n} дн.</button></div></div>`;
+  }
+
+  async function parse(btn, body) {
+    await busy(btn, async () => {
+      try {
+        const r = await api('POST', 'api/menu/parse', body);
+        openEditor(r.days, r.source);
+        if (body.url) S.data.cfg.sheetUrl = body.url;
+        haptic('success');
+      } catch (e) { S.parseErr = e.message; haptic('error'); }
+      render();
+    });
+  }
+  async function publish(btn) {
+    const e = S.editor;
+    const days = e.days.filter(d => d.on).map(d => ({
+      date: addDays(e.monday, d.offset),
+      items: d.items.map(i => ({ category: i.category.trim(), options: i.options.map(o => o.trim()).filter(Boolean) })).filter(i => i.category && i.options.length),
+    }));
+    const dates = days.map(d => d.date);
+    if (new Set(dates).size !== dates.length) { snack('Два дня попадают на одну дату', true); return; }
+    const empty = days.find(d => !d.items.length);
+    if (empty) { snack(`В меню на ${dayShort(empty.date)} нет блюд`, true); return; }
+    await busy(btn, async () => {
+      await api('PUT', 'api/menu', { days });
+      S.editor = null;
+      S.menuWeek = mondayOf(dates[0]);
+      haptic('success');
+      snack(`Меню опубликовано: ${days.length} дн.`);
+      await load();
+      await loadMenuWeek();
+      render();
+    });
+  }
+
+  // ============ Настройки ============
+  // время — списком через 15 минут в 24-часовом формате: системное поле времени показывает AM/PM по языку браузера
+  function timeSelect(id, value, disabled = false) {
+    const all = [];
+    for (let m = 0; m < 1440; m += 15) all.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+    if (value && !all.includes(value)) all.push(value), all.sort();
+    return `<select class="field time" id="${id}" ${disabled ? 'disabled' : ''}>${all.map(t => `<option ${t === value ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+  }
+  function settingsView() {
+    const s = S.settings;
+    if (!s) return '<div class="fb-center"><span class="spinner"></span></div>';
+    const c = s.cfg;
+    const resp = s.people.find(p => p.id === c.responsible);
+    return `<section class="card"><h2>${icon('time', 16)} Приём заказов</h2>
+      <div class="row"><label for="sOpen">Открывается<span class="hint">в рабочие дни, когда есть меню</span></label>${timeSelect('sOpen', c.open)}</div>
+      <div class="row"><label for="sClose">Закрывается<span class="hint">в это время ответственному уходит сводка</span></label>${timeSelect('sClose', c.close)}</div>
+      <div class="row"><label for="sNudgeOn">Напоминать сотрудникам<span class="hint">тем, кто ещё не заказал и не отказался</span></label>
+        <input type="checkbox" class="switch" id="sNudgeOn" ${c.nudge ? 'checked' : ''}>${timeSelect('sNudge', c.nudge || '11:00', !c.nudge)}</div>
+      </section>
+      <section class="card"><h2>${icon('menu_book', 16)} Загрузка меню</h2>
+      <div class="row"><label for="sMenuDay">Напомнить ответственному<span class="hint">если меню на следующую неделю ещё нет; дальше — каждый день, пока не загрузят</span></label></div>
+      <div class="row"><select class="field wide" id="sMenuDay">${WEEKDAYS.map((w, i) => `<option value="${i + 1}" ${c.menuDay === i + 1 ? 'selected' : ''}>в ${w === 'среда' ? 'среду' : w === 'пятница' ? 'пятницу' : w === 'суббота' ? 'субботу' : w}</option>`).join('')}</select>
+        ${timeSelect('sMenuTime', c.menuTime)}</div>
+      </section>
+      <section class="card"><h2>${icon('receipt', 16)} Ответственный за ужин</h2>
+      ${s.canAssign ? `<div class="row"><select class="field wide" id="sResp"><option value="">Не назначен — сводку получают администраторы</option>${s.people.map(p =>
+        `<option value="${p.id}" ${p.id === c.responsible ? 'selected' : ''}>${esc(p.name)}${p.username ? ' · @' + esc(p.username) : ''}</option>`).join('')}</select></div>
+        <div class="small muted">Загружает меню, получает сводку и меняет эти настройки. Назначает администратор.</div>`
+        : `<div class="row">${esc(resp ? resp.name : 'Не назначен — сводку получают администраторы')}</div>`}
+      </section>
+      <button class="btn-filled" type="button" data-act="save-settings" style="width:100%;height:46px;background:var(--food);color:#fff">${icon('check')}Сохранить</button>`;
+  }
+  async function saveSettings(btn) {
+    const v = id => document.getElementById(id);
+    const body = {
+      open: v('sOpen').value, close: v('sClose').value, nudge: v('sNudgeOn').checked ? v('sNudge').value : '',
+      menuDay: Number(v('sMenuDay').value), menuTime: v('sMenuTime').value,
+    };
+    if (S.settings.canAssign) body.responsible = v('sResp').value ? Number(v('sResp').value) : null;
+    await busy(btn, async () => {
+      const r = await api('PUT', 'api/settings', body);
+      S.settings.cfg = r.cfg;
+      haptic('success');
+      snack('Настройки сохранены');
+      await load();
+      render();
+    });
+  }
+
+  // ============ Отрисовка ============
+  function render() {
+    if (!S.data) return;
+    const tab = manager() ? S.tab : 'order';
+    let body = '', bar = '';
+    if (tab === 'order') { body = orderView(); bar = orderBar(); }
+    else if (tab === 'orders') body = ordersView();
+    else if (tab === 'menu') { body = menuView(); bar = editorBar(); }
+    else body = settingsView();
+    root.innerHTML = header() + body + bar;
+  }
+  function message(title, text, link) {
+    root.innerHTML = `<div class="fb-center"><div><div class="fb-logo" style="margin:0 auto 12px;width:56px;height:56px">${icon('restaurant', 30)}</div>
+      <h2 style="margin:0 0 6px">${esc(title)}</h2><p style="max-width:340px;margin:0 auto 14px">${esc(text)}</p>${link || ''}</div></div>`;
+  }
+
+  async function switchTab(t) {
+    S.tab = t;
+    S.ordersDate = S.ordersDate || S.data.now.date;
+    S.menuWeek = S.menuWeek || mondayOf(S.data.now.date);
+    if (t === 'orders') S.orders = null;
+    render();
+    try {
+      if (t === 'orders') await loadOrders();
+      if (t === 'menu' && !S.menuDays) await loadMenuWeek();
+      if (t === 'settings') S.settings = await api('GET', 'api/settings');
+    } catch (e) { snack(e.message, true); }
+    render();
+  }
+
+  // ============ События ============
+  root.addEventListener('click', async ev => {
+    const pick = ev.target.closest('[data-pick]');
+    if (pick && !pick.disabled) {
+      S.sel[pick.dataset.pick] = pick.dataset.val || null;
+      S.expanded.delete(pick.dataset.pick); // выбрал — категория сворачивается
+      haptic();
+      render();
+      return;
+    }
+    const exp = ev.target.closest('[data-expand]');
+    if (exp) {
+      const c = exp.dataset.expand;
+      if (S.expanded.has(c)) S.expanded.delete(c); else S.expanded.add(c);
+      haptic();
+      render();
+      return;
+    }
+    const tabBtn = ev.target.closest('[data-tab]');
+    if (tabBtn) { haptic(); switchTab(tabBtn.dataset.tab); return; }
+    const b = ev.target.closest('[data-act]');
+    if (!b) return;
+    const [act, ...a] = b.dataset.act.split(':');
+    const n = a.map(Number);
+    const ed = S.editor;
+    switch (act) {
+      case 'theme': haptic(); nextTheme(); break;
+      case 'reload': await busy(b, async () => { await load(); if (S.tab === 'orders') await loadOrders(); if (S.tab === 'menu') await loadMenuWeek(); render(); }); break;
+      case 'notify': await busy(b, async () => { const r = await api('PUT', 'api/me', { notify: !S.data.me.notify }); S.data.me.notify = r.notify; snack(r.notify ? 'Буду напоминать о заказе' : 'Напоминания о заказе выключены'); render(); }); break;
+      case 'order': await saveOrder(b, { choices: S.sel }); break;
+      case 'skip': await saveOrder(b, { skip: true }); break;
+      case 'unorder': await busy(b, async () => {
+        await api('DELETE', 'api/order?date=' + today().date);
+        S.data.order = null; S.sel = mainSel(today().items); snack('Заказ отменён'); render();
+      }); break;
+      case 'day-prev': case 'day-next':
+        S.ordersDate = addDays(S.ordersDate, act === 'day-prev' ? -1 : 1); S.orders = null; render();
+        await busy(null, loadOrders); render(); break;
+      case 'download-summary': await busy(b, async () => {
+        const r = await api('POST', 'api/summary/link', { date: S.ordersDate });
+        const href = new URL(r.url, location.href).href;
+        // в Telegram — его загрузчиком (Bot API 8.0+), в браузере — обычной ссылкой
+        if (inTg && tg.downloadFile && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0')) tg.downloadFile({ url: href, file_name: r.name });
+        else { const l = document.createElement('a'); l.href = href; l.download = r.name; document.body.append(l); l.click(); l.remove(); }
+      }); break;
+      case 'send-summary': await busy(b, async () => { await api('POST', 'api/summary', { date: S.ordersDate }); snack('Сводка отправлена вам в бот'); }); break;
+      case 'mweek-prev': case 'mweek-next':
+        S.menuWeek = addDays(S.menuWeek, act === 'mweek-prev' ? -7 : 7); S.menuDays = null; render();
+        await busy(null, loadMenuWeek); render(); break;
+      case 'edit-published': editPublished(); render(); break;
+      case 'mday': S.menuDay = a[0]; haptic(); render(); break;
+      case 'parse-url': {
+        const url = document.getElementById('sheetUrl').value.trim();
+        if (!url) { snack('Вставьте ссылку на Google-таблицу', true); return; }
+        await parse(b, { url }); break;
+      }
+      case 'pick-file': document.getElementById('menuFile').click(); break;
+      case 'ed-cancel': S.editor = null; render(); break;
+      case 'eweek-prev': case 'eweek-next': ed.monday = addDays(ed.monday, act === 'eweek-prev' ? -7 : 7); render(); break;
+      case 'ed-addopt': ed.days[n[0]].items[n[1]].options.push(''); render(); focusLast(`[data-ed-opt^="${n[0]}:${n[1]}:"]`); break;
+      case 'ed-delcat': ed.days[n[0]].items.splice(n[1], 1); render(); break;
+      case 'ed-addcat': ed.days[n[0]].items.push({ category: '', options: [''] }); render(); focusLast(`[data-ed-cat^="${n[0]}:"]`); break;
+      case 'ed-main': { const o = ed.days[n[0]].items[n[1]].options; o.unshift(...o.splice(n[2], 1)); haptic(); render(); break; }
+      case 'ed-delopt': { const it = ed.days[n[0]].items[n[1]]; it.options.splice(n[2], 1); if (!it.options.length) ed.days[n[0]].items.splice(n[1], 1); render(); break; }
+      case 'ed-publish': await publish(b); break;
+      case 'save-settings': await saveSettings(b); break;
+      default: break;
+    }
+  });
+  function focusLast(sel) { const all = root.querySelectorAll(sel); if (all.length) all[all.length - 1].focus(); }
+
+  // правка полей редактора — без перерисовки, чтобы не терять фокус
+  root.addEventListener('input', ev => {
+    const t = ev.target, ed = S.editor;
+    if (t.dataset.edCat && ed) { const [d, i] = t.dataset.edCat.split(':').map(Number); ed.days[d].items[i].category = t.value; }
+    if (t.dataset.edOpt && ed) { const [d, i, o] = t.dataset.edOpt.split(':').map(Number); ed.days[d].items[i].options[o] = t.value; }
+  });
+  root.addEventListener('change', async ev => {
+    const t = ev.target;
+    if (t.dataset.edOn && S.editor) { S.editor.days[Number(t.dataset.edOn)].on = t.checked; render(); }
+    if (t.id === 'sNudgeOn') document.getElementById('sNudge').disabled = !t.checked;
+    if (t.id === 'menuFile' && t.files[0]) {
+      const f = t.files[0];
+      if (f.size > 5 * 1024 * 1024) { snack('Файл больше 5 МБ', true); return; }
+      const b64 = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, ''));
+        r.onerror = () => rej(new Error('Файл не прочитался'));
+        r.readAsDataURL(f);
+      }).catch(e => { snack(e.message, true); return null; });
+      if (b64) await parse(root.querySelector('[data-act="pick-file"]'), { file: b64, name: f.name });
+    }
+  });
+
+  // ============ Запуск ============
+  async function start() {
+    applyTheme();
+    if (inTg) {
+      tg.ready();
+      tg.expand();
+      tg.onEvent('themeChanged', applyTheme);
+    }
+    try { await load(); } catch (e) {
+      if (e.status === 401) {
+        message('Foodbook', inTg ? 'Не удалось проверить вход. Закройте и откройте Foodbook заново.' : 'Откройте Foodbook в Telegram или сначала войдите в Переговорку в этом браузере.',
+          inTg ? '' : '<a class="btn-filled" href="../" style="text-decoration:none">Войти через Переговорку</a>');
+      } else if (e.status === 403) message('Доступ закрыт', e.message);
+      else message('Нет связи', e.message, '<button class="btn-filled" type="button" onclick="location.reload()">Повторить</button>');
+      return;
+    }
+    const want = params.get('tab');
+    if (manager() && want && TABS.some(t => t[0] === want)) {
+      S.tab = want;
+      if (want === 'menu' && params.get('draft')) {
+        try { const r = await api('GET', 'api/menu/draft'); if (r.draft) openEditor(r.draft.days, r.draft.source); } catch (e) { snack(e.message, true); }
+      }
+      await switchTab(want);
+    } else render();
+    // ушли из приложения и вернулись — свежие данные (заказ мог измениться кнопкой в боте)
+    document.addEventListener('visibilitychange', async () => {
+      if (document.hidden || S.editor) return;
+      try { await load(); render(); } catch { /* офлайн */ }
+    });
+    // отсчёт до закрытия приёма; время вышло или приём открылся — свежее состояние с сервера
+    setInterval(async () => {
+      if (!S.data || document.hidden || S.editor) return;
+      const t = S.data.today;
+      const due = (t.state === 'open' && nowMin() >= toMin(t.close)) || (t.state === 'soon' && nowMin() >= toMin(t.open));
+      if (due) { try { await load(); render(); } catch { /* офлайн */ } return; }
+      for (const el of root.querySelectorAll('.dl')) el.textContent = leftText(toMin(t.close) - nowMin());
+    }, 20000);
+  }
+  start();
+})();
