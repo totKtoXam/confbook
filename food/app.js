@@ -58,10 +58,11 @@
   const cap = s => s[0].toUpperCase() + s.slice(1);
   const dayLong = ymd => cap(fmt(ymd, { weekday: 'long', day: 'numeric', month: 'long' }));
   const dayShort = ymd => cap(fmt(ymd, { weekday: 'short', day: 'numeric', month: 'short' }));
+  // неделя целиком — с понедельника по воскресенье (меню бывает и на выходные)
   function weekLabel(mon) {
-    const fri = addDays(mon, 4);
-    const a = fmt(mon, { day: 'numeric', month: 'long' }), b = fmt(fri, { day: 'numeric', month: 'long' });
-    return mon.slice(5, 7) === fri.slice(5, 7) ? `${fmt(mon, { day: 'numeric' })}–${b}` : `${a} – ${b}`;
+    const sun = addDays(mon, 6);
+    const a = fmt(mon, { day: 'numeric', month: 'long' }), b = fmt(sun, { day: 'numeric', month: 'long' });
+    return mon.slice(5, 7) === sun.slice(5, 7) ? `${fmt(mon, { day: 'numeric' })}–${b}` : `${a} – ${b}`;
   }
   const WEEKDAYS = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
 
@@ -90,7 +91,7 @@
     try {
       if (!inTg || !tg.HapticFeedback) return;
       if (kind === 'selection') tg.HapticFeedback.selectionChanged();
-      else if (kind === 'success' || kind === 'error') tg.HapticFeedback.notificationOccurred(kind);
+      else if (kind === 'success' || kind === 'error' || kind === 'warning') tg.HapticFeedback.notificationOccurred(kind);
       else tg.HapticFeedback.impactOccurred(kind);
     } catch { /* старый клиент */ }
   }
@@ -330,25 +331,60 @@
     const thisWeekHas = (S.data.week || []).some(d => d.date >= mon && d.date <= addDays(mon, 6));
     return weekday(now) <= 2 && !thisWeekHas ? mon : addDays(mon, 7);
   }
-  // меню из таблицы → редактор: «День N» → понедельник + N − 1
+  // меню из таблицы → редактор: «День N» → понедельник + N − 1. В редакторе всегда все семь дней недели: дни, которых
+  // нет в таблице, — пустые и выключены (включить, добавить категории — и опубликуются)
   function openEditor(days, source, monday) {
-    S.editor = {
-      monday: monday || suggestWeek(), source, cur: 0, open: new Set(),
-      days: days.map(d => ({ offset: d.day - 1, label: d.label, on: true, items: d.items.map(i => ({ category: i.category, options: [...i.options] })) })),
-    };
+    const slots = WEEKDAYS.map((w, n) => ({ offset: n, label: cap(w), on: false, items: [] }));
+    for (const d of days) {
+      const s = slots[d.day - 1];
+      if (!s || s.on) continue;
+      Object.assign(s, { label: d.label, on: true, items: d.items.map(i => ({ category: i.category, options: [...i.options] })) });
+    }
+    S.editor = { monday: monday || suggestWeek(), source, cur: Math.max(0, slots.findIndex(s => s.on)), open: new Set(), days: slots };
     S.parseErr = '';
   }
-  // подтверждение: в Telegram — его окно, в браузере — системное
-  const confirmBox = text => new Promise(res => (inTg && tg.showConfirm ? tg.showConfirm(text, res) : res(window.confirm(text))));
+  // подтверждение — своё окно в стиле приложения (как в Переговорке), не системное: Отмена / действие; Esc и нажатие
+  // мимо — отмена, Enter — действие
+  function confirmBox({ title, text, ok, danger = false }) {
+    return new Promise(resolve => {
+      const wrap = document.createElement('div');
+      wrap.className = 'layer has-scrim center';
+      wrap.innerHTML = `<div class="name-card fb-confirm" role="alertdialog" aria-modal="true" aria-labelledby="fcT" aria-describedby="fcD">
+        <h2 id="fcT">${esc(title)}</h2><p class="sub" id="fcD">${esc(text)}</p>
+        <div class="name-actions"><button type="button" class="btn-text" data-fc="0">Отмена</button>
+        <button type="button" class="btn-filled${danger ? ' danger' : ''}" data-fc="1">${esc(ok)}</button></div></div>`;
+      const prev = document.activeElement;
+      const done = yes => {
+        document.removeEventListener('keydown', onKey, true);
+        wrap.remove();
+        if (prev && prev.focus) prev.focus();
+        resolve(yes);
+      };
+      const onKey = e => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+        else if (e.key === 'Enter' && document.activeElement?.dataset.fc !== '0') { e.preventDefault(); done(true); }
+      };
+      wrap.addEventListener('click', e => {
+        const b = e.target.closest('[data-fc]');
+        if (b) done(b.dataset.fc === '1');
+        else if (e.target === wrap) done(false);
+      });
+      document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(wrap);
+      wrap.querySelector('[data-fc="1"]').focus();
+      haptic('warning');
+    });
+  }
   // очистить меню недели: прошедшие дни остаются (по ним история заказов)
   async function clearWeek(btn) {
     const now = S.data.now.date, days = (S.menuDays || []).filter(d => d.date >= now);
     if (!days.length) return;
     const past = S.menuDays.length > days.length;
     const today = days.some(d => d.date === now);
-    const text = `Убрать меню на ${weekLabel(S.menuWeek)}${past ? ' — с сегодняшнего дня' : ''} (${days.length} дн.)?` +
-      (today ? ' Меню на сегодня тоже уберётся — сотрудники получат сообщение, заказать будет нельзя.' : '');
-    if (!(await confirmBox(text))) return;
+    const text = `Меню на ${weekLabel(S.menuWeek)}${past ? ' с сегодняшнего дня' : ''} (${days.length} дн.) уберётся. ` +
+      (past ? 'Прошедшие дни останутся. ' : '') +
+      (today ? 'Меню на сегодня тоже уберётся — сотрудники получат сообщение, заказать будет нельзя.' : 'Сотрудникам сообщение не придёт.');
+    if (!(await confirmBox({ title: 'Очистить меню недели?', text, ok: 'Очистить', danger: true }))) return;
     await busy(btn, async () => {
       const r = await api('DELETE', `api/menu?from=${S.menuWeek}&to=${addDays(S.menuWeek, 6)}`);
       haptic('success');
@@ -382,11 +418,15 @@
     if (!S.menuDays) html += '<div class="fb-center" style="min-height:80px"><span class="spinner"></span></div>';
     else if (!S.menuDays.length) html += '<div class="empty">На эту неделю меню не загружено.</div>';
     else {
-      const ds = S.menuDays, now = S.data.now.date;
-      const cur = ds.find(d => d.date === S.menuDay) || ds.find(d => d.date === now) || ds.find(d => d.date > now) || ds[0];
-      html += `<div class="dchips" role="tablist">${ds.map(d => `<button class="dchip ${d === cur ? 'on' : ''}" type="button" role="tab"
-        aria-selected="${d === cur}" data-act="mday:${d.date}" title="${esc(dayLong(d.date))}"><span>${WD2[weekday(d.date) - 1]}</span><b>${Number(d.date.slice(8))}</b></button>`).join('')}</div>
-        <div class="dm-day">${esc(dayLong(cur.date))}${cur.date === now ? ' · сегодня' : ''}</div>${dayMenu(cur.items)}`;
+      // все семь дней; дни без меню — бледные, по нажатию «меню нет»
+      const now = S.data.now.date;
+      const ds = [0, 1, 2, 3, 4, 5, 6].map(n => addDays(S.menuWeek, n)).map(date => S.menuDays.find(d => d.date === date) || { date, items: null });
+      const has = ds.filter(d => d.items);
+      const cur = ds.find(d => d.date === S.menuDay) || has.find(d => d.date === now) || has.find(d => d.date > now) || has[0];
+      html += `<div class="dchips" role="tablist">${ds.map(d => `<button class="dchip ${d === cur ? 'on' : ''} ${d.items ? '' : 'none'}" type="button" role="tab"
+        aria-selected="${d === cur}" data-act="mday:${d.date}" title="${esc(dayLong(d.date))}${d.items ? '' : ' — меню нет'}"><span>${WD2[weekday(d.date) - 1]}</span><b>${Number(d.date.slice(8))}</b></button>`).join('')}</div>
+        <div class="dm-day">${esc(dayLong(cur.date))}${cur.date === now ? ' · сегодня' : ''}</div>` +
+        (cur.items ? dayMenu(cur.items) : '<div class="empty">На этот день меню нет. Добавить — кнопкой ✏️.</div>');
     }
     return html + '</section>';
   }
@@ -430,7 +470,8 @@
             ${btnIcon(`ed-delopt:${di}:${ii}:${oi}`, 'close', 'Убрать вариант', 'sm')}</div>`).join('') + '</div>';
       });
       html += `<button class="btn-text" type="button" data-act="ed-addcat:${di}">${icon('add', 18)}Категория</button>`;
-    } else html += '<div class="small muted">Этот день не публикуется — включите переключатель, чтобы проверить блюда.</div>';
+    } else html += `<div class="small muted">${d.items.length ? 'Этот день не публикуется — включите переключатель, чтобы проверить блюда.'
+      : 'Меню на этот день нет. Чтобы добавить — включите переключатель и заполните категории.'}</div>`;
     html += '</div>';
     return html + '</section>';
   }
@@ -541,7 +582,7 @@
     if (!S.respSel) S.respSel = [...(c.responsible || [])];
     const names = S.respSel.map(id => s.people.find(p => p.id === id)).filter(Boolean).map(p => p.name);
     return `<section class="card"><h2>${icon('time', 16)} Приём заказов</h2>
-      <div class="row"><label for="sOpen">Открывается<span class="hint">в рабочие дни, когда есть меню</span></label>${timeSelect('sOpen', c.open)}</div>
+      <div class="row"><label for="sOpen">Открывается<span class="hint">в дни, когда есть меню (и в выходные)</span></label>${timeSelect('sOpen', c.open)}</div>
       <div class="row"><label for="sClose">Закрывается<span class="hint">в это время ответственным уходит сводка</span></label>${timeSelect('sClose', c.close)}</div>
       <div class="row"><label for="sOpenNotify">Сообщать об открытии<span class="hint">когда открывается приём — меню дня и форма заказа тем, кто не отключил уведомления</span></label>
         <input type="checkbox" class="switch" id="sOpenNotify" ${c.openNotify !== false ? 'checked' : ''}></div>
@@ -824,7 +865,14 @@
   });
   root.addEventListener('change', async ev => {
     const t = ev.target;
-    if (t.dataset.edOn && S.editor) { S.editor.days[Number(t.dataset.edOn)].on = t.checked; render(); }
+    if (t.dataset.edOn && S.editor) {
+      const di = Number(t.dataset.edOn), d = S.editor.days[di];
+      d.on = t.checked;
+      // включили пустой день — сразу первая категория, раскрытая для ввода
+      if (d.on && !d.items.length) { d.items.push({ category: '', options: [''] }); S.editor.open.add(`${di}:0`); }
+      render();
+      if (d.on && d.items.length === 1 && !d.items[0].category) focusLast(`[data-ed-cat^="${di}:"]`);
+    }
     if (t.id === 'sNudgeOn') document.getElementById('sNudge').disabled = !t.checked;
     if (t.id === 'menuFile' && t.files[0]) {
       const f = t.files[0];

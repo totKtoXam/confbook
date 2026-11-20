@@ -212,6 +212,8 @@ details.wk-day .dm { padding: 0 0 4px; }
 /* проверка меню: дни вкладками, категории свёрнуты в строки */
 .dchip.off { opacity: .45; text-decoration: line-through; }
 .dchip.on.off { opacity: .7; }
+.dchip.none { opacity: .45; }
+.dchip.none.on { opacity: .75; }
 .ed-day { border-top: 0; padding-top: 0; margin-top: 0; }
 .ed-head-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ed-head-t span { font-size: 12px; color: var(--text3); }
@@ -227,3 +229,6 @@ details.wk-day .dm { padding: 0 0 4px; }
 .ed-cat { background: var(--field); border-radius: 12px; padding: 8px; margin: 6px 0; }
 .ed-cat .field { background: var(--surface); }
 .ed-opt { margin-left: 4px; }
+
+/* окно подтверждения (своё, не системное) */
+.fb-confirm .btn-filled.danger { background: var(--err); color: var(--surface); }

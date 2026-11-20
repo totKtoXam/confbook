@@ -332,13 +332,12 @@ function createFood(ctx) {
   // потом одно сообщение по итогу. Так «очистил неделю и загрузил заново» или несколько правок подряд — одно сообщение,
   // а вернули как было — ни одного. pending: день → меню до первого изменения (null — меню не было).
   const MENU_SETTLE = Number(process.env.FOOD_MENU_SETTLE_MS) || 90 * 1000;
-  const pending = new Map(), editors = new Set();
+  const pending = new Map();
   let settleTimer = null;
-  function queueMenuChange(before, dates, byId) {
+  function queueMenuChange(before, dates) {
     const today = localNow().date;
     for (const d of dates) if (d >= today && !pending.has(d)) pending.set(d, before.get(d) || null);
     if (!pending.size) return;
-    editors.add(byId);
     clearTimeout(settleTimer);
     settleTimer = setTimeout(() => flushMenuChanges().catch(e => console.error('Foodbook: рассылка меню —', e.message)), MENU_SETTLE);
     settleTimer.unref();
@@ -355,13 +354,14 @@ function createFood(ctx) {
     return [added.length && '＋ ' + added.join(', '), removed.length && '− ' + removed.join(', ')].filter(Boolean).join(' · ');
   }
 
-  // Итог по накопленным дням: новое (меню не было), изменено, убрано. Убранное меню на будущие дни не рассылаем —
+  // Получают все, кто пользуется Foodbook и не выключил уведомления, — и тот, кто менял меню (ответственный видит,
+  // что ушло сотрудникам). Итог по накопленным дням: новое (меню не было), изменено, убрано. Убранное меню на будущие дни не рассылаем —
   // заказывают только на сегодня; убрали сегодняшнее — пишем. Сегодня и приём открыт — кнопка заказа; кто уже
   // заказал на сегодня, а меню поменялось, — просьба проверить заказ.
   async function flushMenuChanges() {
     clearTimeout(settleTimer); settleTimer = null;
-    const before = new Map(pending), by = new Set(editors);
-    pending.clear(); editors.clear();
+    const before = new Map(pending);
+    pending.clear();
     const now = localNow();
     const dates = [...before.keys()].filter(d => d >= now.date).sort();
     if (!dates.length) return 0;
@@ -398,7 +398,7 @@ function createFood(ctx) {
       days.map(d => `<b>${esc(short(d.date))}</b>: ${esc(line(d))}`).join('\n');
     let ok = 0;
     for (const u of await fdb.notifyUsers()) {
-      if (by.has(u.id) || !(await ctx.canUse(u.id))) continue;
+      if (!(await ctx.canUse(u.id))) continue;
       const mine = ordered.has(u.id);
       const tail = mine ? 'Меню на сегодня изменилось, а вы уже заказали — проверьте заказ.'
         : withToday ? 'На сегодня можно заказать уже сейчас.' : '';
@@ -521,7 +521,7 @@ function createFood(ctx) {
         return;
       }
       const why = !day.items ? 'На сегодня меню нет.' : `Приём заказов на сегодня закрыт в ${day.close}.` + (order && !order.skip ? ` Ваш заказ: ${orderText(day.items, order.choices)}.` : '');
-      const about = `Здесь заказывают ужин в офис: с ${cfg.food_open} до ${cfg.food_close} в рабочие дни. Утром бот напомнит, если вы ещё не заказали.`;
+      const about = `Здесь заказывают ужин в офис: с ${cfg.food_open} до ${cfg.food_close} в дни, когда есть меню. Утром бот напомнит, если вы ещё не заказали.`;
       await bot.notify(m.chat.id, `🍽 <b>Foodbook</b>\n${esc(why)}\n\n${esc(about)}`, {
         rich: `<h3>🍽 Foodbook</h3><p>${esc(why)}</p><p>${esc(about)}</p>`,
         keyboard: [[appUrl && { text: 'Открыть', app: appLink() }], managerRow(u)],
@@ -736,7 +736,7 @@ function createFood(ctx) {
       const had = new Map((await fdb.listMenus(dates[0], dates[dates.length - 1])).map(d => [d.date, d.items]));
       await fdb.saveMenus(days, u.id);
       await fdb.dropDraft(u.id);
-      queueMenuChange(had, dates, u.id);
+      queueMenuChange(had, dates);
       return send(res, 200, { ok: true, saved: days.length });
     }
 
@@ -749,7 +749,7 @@ function createFood(ctx) {
       if (!had.size) return send(res, 200, { ok: true, removed: 0 });
       const dates = [...had.keys()];
       await fdb.saveMenus(dates.map(date => ({ date, items: null })), u.id);
-      queueMenuChange(had, dates, u.id);
+      queueMenuChange(had, dates);
       return send(res, 200, { ok: true, removed: dates.length });
     }
 
