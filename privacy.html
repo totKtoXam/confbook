@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Переговорка — конфиденциальность</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f5f6fa; --fg: #1d1e24; --muted: #5d6070; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #121318; --fg: #e8e9ef; --muted: #a2a5b4; } }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 32px 16px 48px; }
+    h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+    h2 { font-size: 18px; margin: 28px 0 6px; }
+    p, li { color: var(--fg); }
+    .muted { color: var(--muted); }
+    a { color: #4f46e5; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Переговорка: конфиденциальность</h1>
+  <p class="muted">Внутренний сервис DevExpert для бронирования переговорных и онлайн-созвонов.</p>
+
+  <h2>Какие данные мы храним</h2>
+  <ul>
+    <li>Из Telegram при входе — id, имя и username.</li>
+    <li>Брони: тема, время, зал или «Онлайн», участники, ссылки, описание и ответы участников.</li>
+    <li>Адрес Google-аккаунта, если вы сами указали его для Google Meet, и журнал подключений к созвонам (кто и когда).</li>
+  </ul>
+
+  <h2>Как используем Google</h2>
+  <p>Администратор подключает один Google-аккаунт компании. От его имени Переговорка через Google Meet API
+    создаёт встречи для броней, добавляет в них участников брони по их Google-адресам и завершает созвон,
+    когда бронь закончилась. Другие данные Google-аккаунта (почта, календарь, файлы, записи встреч) Переговорка не читает.</p>
+  <p>Данные, полученные через API Google, используются только для этих функций и соответствуют
+    <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>,
+    включая требования Limited Use. Мы не передаём их третьим лицам и не используем для рекламы.</p>
+
+  <h2>Где хранятся и кто видит</h2>
+  <p>Данные хранятся в базе на сервере DevExpert. Бронь и ссылку на созвон видят её участники, автор и тот, кто бронировал;
+    администраторы Переговорки управляют пользователями и залами.</p>
+
+  <h2>Удаление</h2>
+  <p>Google-адрес можно убрать в Переговорке: «Уведомления» → «Настройки» → «Google для Meet». Чтобы удалить остальные данные
+    или отозвать доступ, напишите администратору Переговорки. Доступ к Google-аккаунту компании администратор отключает
+    в настройках, а также его можно отозвать на <a href="https://myaccount.google.com/permissions" rel="noopener">странице доступа Google</a>.</p>
+
+  <p class="muted"><a href="./">Открыть Переговорку</a></p>
+</main>
+</body>
+</html>

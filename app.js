@@ -388,6 +388,7 @@
       const r = await api('GET', 'api/me');
       state.me = r.user;
       state.pendingUsers = r.pendingUsers || 0;
+      state.googleMeet = !!r.googleMeet;
     } catch (e) {
       if (e.data && e.data.blocked) return;
       if (e.status !== 401 || !e.data.auth) { showOffline(e); return; }
@@ -413,6 +414,7 @@
     const r = await api('GET', 'api/me');
     state.me = r.user;
     state.pendingUsers = r.pendingUsers || 0;
+    state.googleMeet = !!r.googleMeet;
   }
 
   // Заблокированного (или не из группы, если доступ только участникам) не пускаем дальше экрана входа
@@ -453,8 +455,20 @@
     const qs = new URLSearchParams(location.search);
     const sp = !startUsed && inTg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
     startUsed = true;
-    const m = sp && /^([eb])_([\w-]+)$/.exec(sp);
-    if (m) qs.set(m[1] === 'e' ? 'event' : 'book', m[2]);
+    const m = sp && /^([ebm])_([\w-]+)$/.exec(sp);
+    if (m) qs.set({ e: 'event', b: 'book', m: 'meet' }[m[1]], m[2]);
+    // ?meet=<id> (m_<id>) — «Подключиться · Google Meet» из бота: карточка брони и сразу созвон
+    const meetId = qs.get('meet');
+    if (meetId) {
+      history.replaceState(null, '', location.pathname);
+      const ev = state.events.find(e => e.id === meetId);
+      if (!ev) { snackbar('Этой встречи нет или она вам не видна'); return; }
+      setCursor(parseYmd(ev.date));
+      render();
+      snackbar('Готовим созвон…'); // Google отвечает не сразу
+      joinMeet(ev);
+      return;
+    }
     const id = qs.get('event');
     if (qs.has('admin') && state.me && state.me.admin) {
       history.replaceState(null, '', location.pathname);
@@ -716,6 +730,12 @@
       if (state.me && msg.id === state.me.id) {
         loadMe().then(roleChanged).catch(() => {});
       }
+      return;
+    } else if (msg.type === 'google') {
+      // администратор вошёл в Google (во внешнем браузере) — обновляем настройки
+      loadMe().catch(() => {});
+      if (adminView) adminView.settings();
+      snackbar('Google Meet подключён');
       return;
     } else return;
     refresh();
@@ -1247,9 +1267,33 @@
           ${REMIND.map(([m, t]) => `<option value="${m}"${(u.remindMin ?? 15) === m ? ' selected' : ''}>${t}</option>`).join('')}
         </select></label>
       <label class="menu-item">${icon('notes', 20)}<span>Описание встречи в приглашениях</span><span class="spacer"></span>
-        <input type="checkbox" class="switch" data-act-switch="desc"${u.showDesc ? ' checked' : ''}></label>`;
+        <input type="checkbox" class="switch" data-act-switch="desc"${u.showDesc ? ' checked' : ''}></label>
+      <button type="button" class="menu-item" data-act-gmail title="С этим адресом Google Meet пускает на встречи без ожидания">${icon('video', 20)}
+        <span>Google для Meet</span><span class="spacer"></span><span class="pp-e gm-val">${esc(u.googleEmail || '') || 'Указать'}</span></button>`;
+  }
+  // Google-адрес для созвонов Google Meet: пусто — убрать
+  function googleEmailDialog(onDone) {
+    confirmDialog({
+      title: 'Google для Meet',
+      html: 'Адрес Google-аккаунта, под которым вы входите в Google Meet. С ним Meet пускает на встречи Переговорки без ожидания. Оставьте пустым, чтобы убрать.',
+      extra: `<label class="f-label" for="gmEmail">Адрес Google-аккаунта</label>
+        <input id="gmEmail" class="f-input" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false"
+          placeholder="name@gmail.com" maxlength="200" value="${esc(state.me.googleEmail || '')}">`,
+      ok: 'Сохранить',
+      invalid: el => { const v = $('#gmEmail', el).value.trim(); return !!v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); },
+      init: el => setTimeout(() => $('#gmEmail', el).focus(), 80),
+      onSubmit: async ({ el }) => {
+        state.me = (await api('PUT', 'api/me', { googleEmail: $('#gmEmail', el).value.trim() })).user;
+        snackbar(state.me.googleEmail ? `Google для Meet: ${state.me.googleEmail}` : 'Google-адрес убран');
+        onDone?.();
+      },
+    });
   }
   function bindPrefs(el) {
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-act-gmail]');
+      if (b) googleEmailDialog(() => { $('.gm-val', b).textContent = state.me.googleEmail || 'Указать'; });
+    });
     el.addEventListener('change', async e => {
       const sel = e.target.closest('[data-act-select="remind"]');
       if (sel) {
@@ -2473,7 +2517,61 @@
           <label class="menu-item adm-switch"><span>Спрашивать подтверждение
             <small>Выключено — бот бронирует сразу. Включено — сначала показывает, как понял, и ждёт кнопку «Забронировать».</small></span>
             <span class="spacer"></span><input type="checkbox" class="switch" data-f="confirm"${s.textConfirm ? ' checked' : ''}></label>
-        </section>`;
+        </section>
+        ${googleHTML(s.google || {})}`;
+    }
+    // Google Meet: клиент OAuth (веб-приложение в Google Cloud) и вход аккаунтом, от имени которого создаются встречи
+    const googleHTML = g => `<section class="adm-sec">
+        <h3>${icon('video', 20)}Google Meet</h3>
+        <p class="f-hint">В брони с галочкой «Google Meet» Переговорка сама создаёт встречу Google от имени подключённого аккаунта.
+          Ссылку получают только участники брони, их Google-адреса Meet пускает без ожидания; когда бронь заканчивается, созвон завершается у всех.</p>
+        <div class="adm-kv"><span>Аккаунт</span><b>${g.connected ? esc(g.account || 'подключён') : 'не подключён'}</b>
+          ${g.connected ? `<button type="button" class="icon-btn sm" data-act="g-off" aria-label="Отключить Google" title="Отключить Google">${icon('logout', 18)}</button>` : ''}</div>
+        ${g.error ? `<div class="auth-err" role="alert">${esc(g.error)}</div>` : ''}
+        <div class="adm-kv"><span>Возврат</span><code>${esc(g.redirect) || 'не задан PUBLIC_URL'}</code>
+          ${g.redirect ? `<button type="button" class="icon-btn sm" data-act="g-copy" aria-label="Скопировать адрес возврата" title="Скопировать адрес возврата">${icon('copy', 18)}</button>` : ''}</div>
+        <details class="adm-token"${g.clientId && g.secretSet ? '' : ' open'}><summary>Клиент OAuth</summary>
+          <p class="f-hint">Google Cloud → «APIs &amp; Services» → «Credentials» → «OAuth client ID», тип «Web application».
+            В «Authorized redirect URIs» — адрес возврата выше. В проекте должен быть включён Google Meet REST API.</p>
+          <input class="f-input" autocomplete="off" spellcheck="false" placeholder="Client ID: …apps.googleusercontent.com" data-g="id" value="${esc(g.clientId || '')}" aria-label="Client ID">
+          <div class="adm-add gm-secret"><input class="f-input" type="password" autocomplete="off" spellcheck="false" data-g="secret"
+              placeholder="${g.secretSet ? 'Секрет сохранён — введите, чтобы заменить' : 'Секрет клиента: GOCSPX-…'}" aria-label="Секрет клиента">
+            <button type="button" class="btn-filled adm-add-btn" data-act="g-save" aria-label="Сохранить клиент" title="Сохранить клиент">${icon('save', 22)}</button></div>
+          <div class="auth-err" data-err="g" role="alert" hidden></div>
+        </details>
+        ${g.clientId && g.secretSet ? `<div class="gm-acts"><button type="button" class="btn-filled" data-act="g-connect">${icon('key', 18)}${g.connected ? 'Подключить заново' : 'Подключить Google'}</button></div>` : ''}
+      </section>`;
+    async function googleAction(act, btn) {
+      const s = await api('GET', 'api/admin/settings').catch(() => ({}));
+      const g = s.google || {};
+      if (act === 'g-copy') {
+        try { await navigator.clipboard.writeText(g.redirect); snackbar('Адрес возврата скопирован'); } catch { snackbar('Не получилось скопировать'); }
+      } else if (act === 'g-save') {
+        err('g');
+        const clientId = $('[data-g=id]', body).value.trim(), clientSecret = $('[data-g=secret]', body).value.trim();
+        if (!clientId) { err('g', 'Вставьте Client ID'); return; }
+        try { await api('PUT', 'api/admin/google', { clientId, clientSecret }); } catch (e) { err('g', e.message); return; }
+        snackbar('Клиент OAuth сохранён — теперь подключите Google');
+        showSettings();
+      } else if (act === 'g-connect') {
+        const { url } = await api('POST', 'api/admin/google/connect');
+        setBusy(btn, false);
+        confirmDialog({
+          title: 'Вход в Google',
+          html: 'Войдите аккаунтом компании, от имени которого создавать встречи, и разрешите доступ к Google Meet. '
+            + 'Потом вернитесь сюда — настройки обновятся сами.',
+          ok: 'Открыть Google',
+          onSubmit: () => openExternal(url),
+        });
+      } else if (act === 'g-off') {
+        setBusy(btn, false);
+        confirmDialog({
+          title: 'Отключить Google?',
+          html: `Новые встречи Google Meet создаваться не будут, кнопка «Подключиться» перестанет работать.${g.account ? ` Доступ аккаунта ${esc(g.account)} будет отозван.` : ''}`,
+          ok: 'Отключить', danger: true,
+          async onSubmit() { await api('POST', 'api/admin/google/disconnect'); snackbar('Google отключён'); showSettings(); },
+        });
+      }
     }
     const field = k => $(`[data-f="${k}"]`, body);
     function err(k, msg) { const e = $(`[data-err="${k}"]`, body); e.textContent = msg || ''; e.hidden = !msg; }
@@ -2488,6 +2586,7 @@
     async function settingsAction(act, btn) {
       setBusy(btn, true);
       try {
+        if (act.startsWith('g-')) await googleAction(act, btn);
         if (act === 'token') {
           err('token');
           const token = field('token').value.trim();
@@ -2613,6 +2712,7 @@
         }
         if (v.tab === 'rooms') api('GET', 'api/admin/rooms').then(r => { v.rooms = r.rooms; renderRooms(); }, () => {});
       },
+      settings() { if (v.tab === 'settings' && !layers.some(x => x.el.classList.contains('confirm-card'))) showSettings(); },
     };
     show();
   }
@@ -2948,6 +3048,8 @@
     const mobile = isMobile();
     const d = parseYmd(ev.date);
     const conf = ev.links.map(u => ({ u, name: confName(u) })).find(x => x.name);
+    // Google Meet брони — участникам, пока встреча не закончилась (ссылку выдаёт сервер)
+    const meet = ev.meet && !ev.hidden && !isPast(ev) && !!state.me;
     const n = ev.participants.length;
     const rel = relation(ev), own = canEdit(ev), past = isPast(ev);
     const remote = !!state.me;
@@ -3030,7 +3132,11 @@
         <div class="pp-inline">${avatar(ev.author, 24)}<span class="pp-n">${esc(personLabel(ev.author))}</span></div></div></div>` : ''}
       ${ev.team ? `<div class="pop-row">${icon('team', 20)}<div class="pop-main"><div class="pp-k">${ev.teams.length > 1 ? 'Команды' : 'Команда'}</div><div>${esc(ev.team)}</div></div></div>` : ''}
       ${byLine ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main pp-e">${byLine}</div></div>` : ''}
-      ${conf ? `<div class="pop-row"><span class="ic-sp"></span><a class="join-btn" href="${esc(conf.u)}" target="_blank" rel="noopener noreferrer">${icon('video', 18)}Подключиться: ${esc(conf.name)}</a></div>` : ''}
+      ${meet ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main"><div class="meet-row">
+        <button type="button" class="join-btn" data-act="meet">${icon('video', 18)}Подключиться: Google Meet</button>
+        ${own ? `<button type="button" class="icon-btn sm" data-act="meet-joins" aria-label="Кто подключался" title="Кто подключался">${icon('history', 20)}</button>` : ''}</div>
+        <div class="pop-hint">Ссылку на созвон видят только участники встречи — за 15 минут до начала</div></div></div>`
+      : conf ? `<div class="pop-row"><span class="ic-sp"></span><a class="join-btn" href="${esc(conf.u)}" target="_blank" rel="noopener noreferrer">${icon('video', 18)}Подключиться: ${esc(conf.name)}</a></div>` : ''}
       ${ev.links.length ? `<div class="pop-row">${icon('link', 20)}<div class="pop-main links">${ev.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(u))}</a>`).join('')}</div></div>` : ''}
       ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}${answers ? `<small>${answers}</small>` : ''}</div>
         <ul class="pp-list">${ev.participants.map(p => `<li>${avatar(p, 28)}<div style="min-width:0;flex:1"><div class="pp-n">${esc(personLabel(p))}</div>${p.name && p.email ? `<div class="pp-e">${esc(p.email)}</div>` : ''}</div>${remote && p.tg ? ppStatus(st(p.status)) : ''}</li>`).join('')}</ul></div></div>` : ''}
@@ -3066,6 +3172,28 @@
       else if (a === 'dup') { closeLayer(L); duplicate(ev); }
       else if (a === 'share') shareEvent(ev);
       else if (a === 'nudge') { closeLayer(L); nudgeDialog(ev); }
+      else if (a === 'meet') {
+        const b = e.target.closest('[data-act]');
+        haptic();
+        setBusy(b, true);
+        await joinMeet(ev);
+        setBusy(b, false);
+      }
+      else if (a === 'meet-joins') {
+        const b = e.target.closest('[data-act]');
+        setBusy(b, true);
+        try {
+          const { joins } = await api('GET', `api/events/${encodeURIComponent(ev.id)}/meet`);
+          $('.meet-joins', el)?.remove();
+          const ul = document.createElement('ul');
+          ul.className = 'meet-joins';
+          ul.innerHTML = joins.length
+            ? joins.map(j => `<li><b>${esc(j.name)}</b> · ${fmtStamp(j.at)}${j.email ? ` · ${esc(j.email)}` : ' · без Google-адреса'}</li>`).join('')
+            : '<li>Ещё никто не подключался</li>';
+          b.closest('.pop-main').append(ul);
+        } catch (err) { snackbar(err.message); }
+        setBusy(b, false);
+      }
       else if (a === 'end' || a === 'extend') {
         const b = e.target.closest('[data-act]');
         haptic();
@@ -3370,6 +3498,57 @@
     sync();
     setTimeout(() => (m || r || $('[name=cdChoice]:checked', el) || btn).focus(), 60);
     return L;
+  }
+
+  // ============ Google Meet ============
+  // Ссылку на созвон брони выдаёт сервер — только участнику и только с 15 минут до начала; ваш Google-адрес он добавляет
+  // во встречу, и Meet пускает без ожидания. Открываем по нажатию: из Telegram — во внешнем браузере или приложении Meet
+  function openExternal(url) {
+    if (inTg && tg.openLink) { try { tg.openLink(url); return; } catch { /* старый клиент */ } }
+    if (!window.open(url, '_blank', 'noopener')) location.href = url;
+  }
+  async function joinMeet(ev, extra) {
+    let r;
+    try { r = await api('POST', `api/events/${encodeURIComponent(ev.id)}/meet`, extra || {}); } catch (e) {
+      if (e.data?.needEmail) meetEmailDialog(ev);
+      else snackbar(e.message);
+      return;
+    }
+    meetReady(r);
+  }
+  // нет адреса в профиле: спрашиваем один раз (запомнится), можно и без него — тогда в Meet попросить впустить
+  function meetEmailDialog(ev) {
+    const L = confirmDialog({
+      title: 'Ваш адрес Google',
+      html: 'С ним Google Meet пустит вас на встречу без ожидания. Запомним его в профиле — больше спрашивать не будем.',
+      extra: `<label class="f-label" for="gmEmail">Адрес Google-аккаунта</label>
+        <input id="gmEmail" class="f-input" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false"
+          placeholder="name@gmail.com" maxlength="200" value="${esc(state.me.googleEmail || '')}">
+        <button type="button" class="btn-text gm-guest" data-guest>Без Google-аккаунта — попрошу впустить</button>`,
+      ok: 'Подключиться',
+      invalid: el => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($('#gmEmail', el).value.trim()),
+      init: el => {
+        setTimeout(() => $('#gmEmail', el).focus(), 80);
+        $('[data-guest]', el).addEventListener('click', () => { closeLayer(L); joinMeet(ev, { guest: true }); });
+      },
+      onSubmit: async ({ el }) => {
+        const r = await api('POST', `api/events/${encodeURIComponent(ev.id)}/meet`, { email: $('#gmEmail', el).value.trim() });
+        state.me.googleEmail = r.email;
+        setTimeout(() => meetReady(r), 0);
+      },
+    });
+  }
+  function meetReady(r) {
+    const tail = r.host ? ' Вы организатор: в Meet можете впускать тех, кто просит.' : '';
+    confirmDialog({
+      title: 'Созвон готов',
+      html: (r.email
+        ? `Войдите в Google как <b>${esc(r.email)}</b> — Meet пустит сразу. С другим аккаунтом придётся просить, чтобы впустили.`
+        : 'Вы без Google-адреса: в Meet нажмите «Попросить разрешения» — организатор впустит.') + tail,
+      ok: 'Открыть Google Meet',
+      cancel: 'Закрыть',
+      onSubmit: () => openExternal(r.url),
+    });
   }
 
   // «Напомнить»: список участников с галочками. Отказавшиеся — без галочки (можно поставить: вдруг передумали),
@@ -3792,6 +3971,10 @@
       room: src.room !== undefined ? src.room : newRoom(), // null — онлайн
       every: 0, days: [], until: '', untilSet: false, // повтор — только у новой брони; every 0 — не повторять
     };
+    // Google Meet: у новой онлайн-брони — включён (если администратор подключил Google), у брони в зале — выключен;
+    // пока галочку не трогали, она следует за выбором «Где»
+    let meetTouched = src.meet !== undefined;
+    f.meet = meetTouched ? !!src.meet : !!state.googleMeet && f.room === null;
     let pickedDate = f.date; // дата, выбранная в форме, — от неё ищем первую встречу серии
 
     const el = document.createElement('div');
@@ -3812,7 +3995,9 @@
           <div class="f-label" id="fWhereL">Где</div>
           <button type="button" class="f-input f-select f-where" data-pick="where" aria-haspopup="listbox" aria-labelledby="fWhereL fWhereT">
             <span class="f-select-t" id="fWhereT"></span>${icon('caret', 20)}</button>
-          <div class="f-hint f-where-note" hidden></div></div></div>
+          <div class="f-hint f-where-note" hidden></div>
+          <label class="cd-sw f-meet" hidden><span>Google Meet<small>Встреча Google создастся сама. Подключиться смогут только участники брони — кнопкой «Подключиться»</small></span>
+            <input type="checkbox" class="switch" data-meet aria-label="Созвон Google Meet"></label></div></div>
         <div class="f-row">${icon('time')}<div class="f-when">
           <button type="button" class="f-chip f-date" data-pick="date" aria-label="Дата"></button>
           <div class="f-times">
@@ -3934,10 +4119,16 @@
       whereIc.innerHTML = icon(f.room || none ? 'room' : 'video');
       q('#fWhereT').textContent = none ? 'Выберите зал или онлайн' : f.room ? f.room.name : 'Онлайн';
       whereBtn.classList.toggle('f-ph', none);
+      if (!meetTouched) f.meet = !!state.googleMeet && f.room === null;
+      meetBox.hidden = !state.googleMeet && !f.meet;
+      meetSw.checked = f.meet;
       whereNote.hidden = f.room !== null;
-      whereNote.textContent = 'Зал не занимается. Ссылку на созвон добавьте ниже — у участников появится кнопка «Подключиться». '
+      whereNote.textContent = (f.meet ? 'Зал не занимается. '
+        : 'Зал не занимается. Ссылку на созвон добавьте ниже — у участников появится кнопка «Подключиться». ')
         + 'Созвон видят только участники, автор и тот, кто бронировал.';
     }
+    const meetBox = q('.f-meet'), meetSw = q('[data-meet]');
+    meetSw.addEventListener('change', () => { meetTouched = true; f.meet = meetSw.checked; syncWhere(); });
     whereBtn.addEventListener('click', () => {
       const cur = f.room ? f.room.id : f.room === null ? 'online' : undefined;
       const items = state.rooms.filter(r => !r.hidden || r.id === cur)
@@ -4340,7 +4531,7 @@
         title: f.title, date: f.date, start: f.start, end: f.end,
         description: f.description, descriptionHtml: f.descriptionHtml, links, participants: f.participants, color: f.color,
         author: f.author, teams: f.teams, teamIds: f.teams.map(t => t.id), team: f.teams.map(t => t.name).join(', '),
-        teamId: f.teams[0]?.id ?? null, room: f.room,
+        teamId: f.teams[0]?.id ?? null, room: f.room, meet: f.meet,
         createdAt: src.createdAt || Date.now(), updatedAt: Date.now(),
       };
       // встреча серии в тот же день: изменить только её или эту и следующие (до выбранной даты)

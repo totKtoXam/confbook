@@ -20,6 +20,7 @@ const db = require('./db');
 const { verifyInitData, createBot, checkToken, esc } = require('./telegram');
 const { parseBookingText } = require('./booking-text');
 const RichText = require('./richtext');
+const gmeet = require('./gmeet');
 
 // ============ Настройки ============
 const PORT = Number(process.env.PORT) || Number(process.argv[2]) || 5180;
@@ -42,6 +43,8 @@ const STATIC = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/richtext.js': ['richtext.js', 'text/javascript; charset=utf-8'],
+  // ссылка «Privacy policy» на экране согласия Google (Google Meet)
+  '/privacy': ['privacy.html', 'text/html; charset=utf-8'],
 };
 
 // ============ Валидация ============
@@ -119,6 +122,8 @@ function parseEvent(id, b) {
     author: parsePerson(b.author),
     teamIds,
     color: COLORS.includes(b.color) ? b.color : 'peacock',
+    // галочка «Google Meet»; не прислали (старое приложение, бот) — у новой брони нет, у прежней остаётся как была
+    meet: typeof b.meet === 'boolean' ? b.meet : undefined,
   }];
 }
 
@@ -195,7 +200,7 @@ const canSee = (userId, ev) => !AUTH() || (!!userId && ((isAdmin(userId) && !!ev
 const visible = (userId, ev) => !!ev.room || canSee(userId, ev);
 const placeName = ev => (ev.room ? ev.room.name : 'Онлайн');
 const viewFor = (userId, ev) => (canSee(userId, ev) ? ev : {
-  ...ev, title: '', description: '', descriptionHtml: '', links: [], teams: [], team: '', teamId: null, color: '', hidden: true,
+  ...ev, title: '', description: '', descriptionHtml: '', links: [], meet: false, teams: [], team: '', teamId: null, color: '', hidden: true,
   requests: (ev.requests || []).filter(r => Number(r.by) === Number(userId)),
 });
 // Команды: скрытую видят владелец, участники и администратор. Состав публичной меняет любой (убрать другого — владелец
@@ -588,7 +593,14 @@ function confLink(ev) {
   }
   return null;
 }
-const joinRow = ev => { const c = confLink(ev); return c ? [{ text: `Подключиться · ${c.name}`, url: c.url, style: 'primary' }] : null; };
+// Google Meet брони — не ссылкой: кнопка открывает Переговорку, та проверяет участника и выдаёт ссылку на созвон
+const meetRow = ev => (ev.meet && WEBAPP_URL
+  ? [{ text: 'Подключиться · Google Meet', app: `${WEBAPP_URL}?meet=${encodeURIComponent(ev.id)}`, start: startParam('m', ev.id), style: 'primary' }]
+  : null);
+const joinRow = ev => {
+  const c = confLink(ev);
+  return meetRow(ev) || (c ? [{ text: `Подключиться · ${c.name}`, url: c.url, style: 'primary' }] : null);
+};
 // в напоминаниях — и просто первая ссылка, если она не на известный сервис созвонов
 const joinAnyRow = ev => joinRow(ev) || (ev.links[0] ? [{ text: 'Подключиться', url: ev.links[0], style: 'primary' }] : null);
 
@@ -659,7 +671,8 @@ function evRows(ev, { full = true, was = null, strike = false, people = false } 
     ['Где', ev.room ? esc(ev.room.name) : '💻 Онлайн'],
     ev.author && ['Автор', full ? personRich(ev.author.name || ev.author.email, ev.author.userId) : esc(ev.author.name || ev.author.email)],
     full && ev.team && [ev.teams.length > 1 ? 'Команды' : 'Команда', esc(ev.team)],
-    !strike && (c ? ['Созвон', `<a href="${esc(c.url)}">${esc(c.name)}</a>`]
+    !strike && (full && ev.meet ? ['Созвон', 'Google Meet — кнопкой «Подключиться»']
+      : c ? ['Созвон', `<a href="${esc(c.url)}">${esc(c.name)}</a>`]
       : full && ev.links[0] && ['Ссылка', `<a href="${esc(ev.links[0])}">${esc(ev.links[0].replace(/^https?:\/\//, '').slice(0, 40))}</a>`]),
     !(people && full) && ev.participants.length && ['Участников', String(ev.participants.length)],
   ];
@@ -1687,7 +1700,104 @@ async function adminSettings() {
     textConfirm: settings.text_confirm === '1', botInGroup: await botGroupStatus(),
     groupSweep: settings.group_sweep === '1', sweepEvery: sweepEvery(), sweepSteps: SWEEP_STEPS, sweepLast: lastSweep(), sweeping: !!sweeping,
     groupPeople: await db.countGroupPeople(),
+    google: googleSettings(),
   };
+}
+
+// ============ Google Meet ============
+// Администратор вводит Client ID и секрет веб-клиента OAuth (Google Cloud), жмёт «Подключить Google» и входит
+// аккаунтом компании: от его имени Переговорка создаёт встречи. Секрет и токен наружу не отдаются.
+// Адрес возврата — его же вписывают в клиенте OAuth в Google Cloud («Authorized redirect URIs»)
+const GOOGLE_REDIRECT = /^https?:\/\//.test(PUBLIC_URL) ? PUBLIC_URL + 'google/callback' : '';
+const MEET_BEFORE = 15; // за сколько минут до начала можно подключиться к созвону
+const googleCfg = () => (settings.google_client_id && settings.google_client_secret && settings.google_refresh_token
+  ? { clientId: settings.google_client_id, clientSecret: settings.google_client_secret, refreshToken: settings.google_refresh_token }
+  : null);
+const googleSettings = () => ({
+  clientId: settings.google_client_id || '', secretSet: !!settings.google_client_secret,
+  connected: !!googleCfg(), account: settings.google_email || '', error: settings.google_error || '', redirect: GOOGLE_REDIRECT,
+});
+const googleLogins = new Map(); // state → { userId, verifier, exp }: вход Google, начатый администратором
+const normEmail = v => {
+  const s = str(v, 200).toLowerCase();
+  return /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(s) ? s : null;
+};
+// Ошибка доступа к Google: запоминаем для настроек и один раз сообщаем администраторам
+async function googleFailed(e) {
+  if (!e.auth || settings.google_error) return;
+  await db.setSettings({ google_error: e.message }, null);
+  settings = await db.getSettings();
+  informLater(allAdmins(), { kind: 'role', title: 'Google Meet отключился', note: e.message },
+    `⚠️ Google Meet в Переговорке отключился: ${esc(e.message)}.\n\nПодключите Google заново: Администрирование → Настройки.`,
+    { force: true, rich: RICH.head('⚠️ Google Meet отключился') + RICH.p(esc(e.message)) +
+      RICH.p('<i>Подключите Google заново: «Администрирование» → «Настройки» → «Google Meet».</i>') });
+}
+
+// Встреча Google брони: создаём один раз (одновременные нажатия ждут одного создания).
+// Автор и тот, кто бронировал, — соорганизаторы: могут впускать тех, кто без адреса
+const meetLocks = new Map();
+function ensureMeet(cfg, ev) {
+  if (!meetLocks.has(ev.id)) {
+    meetLocks.set(ev.id, (async () => {
+      const have = await db.getMeet(ev.id);
+      if (have) return have;
+      const s = await gmeet.createSpace(cfg);
+      const m = await db.setMeet(ev.id, s.space, s.uri);
+      const known = await db.googleEmails([ev.author?.userId, ev.createdBy?.id]);
+      const hosts = new Set([...known.values(), normEmail(ev.author?.email)].filter(Boolean));
+      for (const email of hosts) await addMeetMember(cfg, ev.id, m.space, email, true).catch(e => console.error('Google Meet:', e.message));
+      return m;
+    })().finally(() => meetLocks.delete(ev.id)));
+  }
+  return meetLocks.get(ev.id);
+}
+// Добавить адрес во встречу (один раз). Возвращает true, если он соорганизатор
+async function addMeetMember(cfg, bookingId, space, email, cohost) {
+  const have = (await db.meetMembers(bookingId)).get(email);
+  if (have === true || (have === false && !cohost)) return have;
+  const granted = await gmeet.addMember(cfg, space, email, cohost);
+  await db.addMeetMember(bookingId, email, granted);
+  return granted;
+}
+// Брони закончились или отменены — завершаем их созвоны у всех
+async function endMeets() {
+  const cfg = googleCfg();
+  if (!cfg) return;
+  for (const m of await db.takeDueMeetEnds()) {
+    await gmeet.endConference(cfg, m.space).catch(e => { console.error('Google Meet, завершить созвон:', e.message); googleFailed(e); });
+  }
+}
+setInterval(() => endMeets().catch(e => console.error('Google Meet:', e.message)), 60000).unref();
+
+// Возврат из входа Google (во внешнем браузере — cookie Переговорки там может не быть, поэтому проверяем по state)
+async function googleCallback(req, res, url) {
+  const page = (title, text) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 16px">
+<h2>${esc(title)}</h2><p>${esc(text)}</p></body>`);
+  };
+  const state = url.searchParams.get('state') || '';
+  const login = googleLogins.get(state);
+  googleLogins.delete(state);
+  if (!login || login.exp < Date.now()) return page('Ссылка устарела', 'Нажмите «Подключить Google» в настройках Переговорки ещё раз.');
+  const user = await db.getUser(login.userId);
+  if (!user || !isAdmin(user.id)) return page('Нет доступа', 'Подключить Google может только администратор Переговорки.');
+  if (url.searchParams.get('error')) return page('Google не подключён', 'Вход в Google отменён. Можно попробовать ещё раз из настроек.');
+  try {
+    const r = await gmeet.authFinish({
+      clientId: settings.google_client_id, clientSecret: settings.google_client_secret, redirectUri: GOOGLE_REDIRECT,
+      code: url.searchParams.get('code') || '', verifier: login.verifier,
+    });
+    const old = settings.google_refresh_token;
+    await db.setSettings({ google_refresh_token: r.refreshToken, google_email: r.email, google_error: '' }, user.id);
+    settings = await db.getSettings();
+    if (old && old !== r.refreshToken) gmeet.revoke(old);
+    sendTo(user.id, { type: 'google' });
+    return page('Google подключён', `Встречи Google Meet будут создаваться от имени ${r.email || 'этого аккаунта'}. Окно можно закрыть и вернуться в Переговорку.`);
+  } catch (e) {
+    return page('Google не подключён', e.message);
+  }
 }
 
 async function handleAdmin(req, res, url, user) {
@@ -1867,6 +1977,41 @@ async function handleAdmin(req, res, url, user) {
     return send(res, 200, { ok: true });
   }
 
+  // Google Meet: клиент OAuth { clientId, clientSecret? } (секрет можно не присылать — остаётся прежний),
+  // подключить (ссылка на вход Google) и отключить
+  if (url.pathname === '/api/admin/google' && req.method === 'PUT') {
+    const b = (await readBody(req)) || {};
+    const clientId = str(b.clientId, 200), secret = str(b.clientSecret, 200);
+    if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+      return send(res, 400, { error: 'Client ID выглядит так: 1234…-abc….apps.googleusercontent.com', field: 'id' });
+    }
+    if (!secret && !settings.google_client_secret) return send(res, 400, { error: 'Укажите секрет клиента', field: 'secret' });
+    if (secret && !/^[\w-]{10,100}$/.test(secret)) return send(res, 400, { error: 'Секрет клиента выглядит так: GOCSPX-…', field: 'secret' });
+    const changed = clientId !== settings.google_client_id;
+    // другой клиент — прежний вход Google к нему не подходит
+    if (changed && settings.google_refresh_token) gmeet.revoke(settings.google_refresh_token);
+    await db.setSettings({
+      google_client_id: clientId, ...(secret && { google_client_secret: secret }),
+      ...(changed && { google_refresh_token: '', google_email: '', google_error: '' }),
+    }, user.id);
+    settings = await db.getSettings();
+    return send(res, 200, await adminSettings());
+  }
+  if (url.pathname === '/api/admin/google/connect' && req.method === 'POST') {
+    if (!GOOGLE_REDIRECT) return send(res, 400, { error: 'Не задан PUBLIC_URL — Google некуда вернуть после входа' });
+    if (!settings.google_client_id || !settings.google_client_secret) return send(res, 400, { error: 'Сначала сохраните Client ID и секрет' });
+    const a = gmeet.authStart({ clientId: settings.google_client_id, redirectUri: GOOGLE_REDIRECT });
+    for (const [k, v] of googleLogins) if (v.exp < Date.now()) googleLogins.delete(k);
+    googleLogins.set(a.state, { userId: user.id, verifier: a.verifier, exp: Date.now() + LOGIN_TTL });
+    return send(res, 200, { url: a.url });
+  }
+  if (url.pathname === '/api/admin/google/disconnect' && req.method === 'POST') {
+    gmeet.revoke(settings.google_refresh_token);
+    await db.setSettings({ google_refresh_token: '', google_email: '', google_error: '' }, user.id);
+    settings = await db.getSettings();
+    return send(res, 200, await adminSettings());
+  }
+
   if (url.pathname === '/api/admin/bot-token' && req.method === 'POST') {
     const token = str(((await readBody(req)) || {}).token, 200);
     if (!/^\d{5,15}:[\w-]{30,}$/.test(token)) return send(res, 400, { error: 'Токен выглядит так: 123456789:AA…, его выдаёт @BotFather' });
@@ -1911,7 +2056,7 @@ async function handleApi(req, res, url) {
     // продлеваем cookie, чтобы вход не слетал, пока человек пользуется приложением
     const sid = cookies(req)[COOKIE];
     if (sid && user) setSessionCookie(req, res, sid, db.SESSION_DAYS * 86400);
-    return send(res, 200, { user, auth: AUTH(), ...(user?.admin && { pendingUsers: await db.countPendingUsers() }) });
+    return send(res, 200, { user, auth: AUTH(), googleMeet: !!googleCfg(), ...(user?.admin && { pendingUsers: await db.countPendingUsers() }) });
   }
 
   // имя, под которым человека видно в бронях (спрашивается при первом входе), и уведомления в Telegram
@@ -1920,6 +2065,12 @@ async function handleApi(req, res, url) {
     const body = (await readBody(req)) || {};
     if (typeof body.notify === 'boolean') await db.setNotify(user.id, body.notify);
     if (typeof body.showDesc === 'boolean') await db.setShowDesc(user.id, body.showDesc);
+    // Google-адрес для созвонов Google Meet ('' — убрать)
+    if (body.googleEmail !== undefined) {
+      const email = body.googleEmail === '' ? '' : normEmail(body.googleEmail);
+      if (email === null) return send(res, 400, { error: 'Некорректный адрес Google', field: 'googleEmail' });
+      await db.setGoogleEmail(user.id, email);
+    }
     if (body.remindMin !== undefined) {
       if (!REMIND_MIN.includes(body.remindMin)) return send(res, 400, { error: 'Напоминание — за 0, 5, 10, 15, 30 или 60 минут' });
       await db.setRemind(user.id, body.remindMin);
@@ -2229,7 +2380,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, { event: viewFor(user?.id, r.event) });
   }
 
-  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|move-request|rsvp|follow|end|extend|nudge))?$/);
+  m = url.pathname.match(/^\/api\/events\/([\w-]{1,64})(?:\/(cancel-request|move-request|rsvp|follow|end|extend|nudge|meet))?$/);
   if (!m) return send(res, 404, { error: 'Не найдено' });
   const [, id, action] = m;
 
@@ -2459,6 +2610,55 @@ async function handleApi(req, res, url) {
     return send(res, 200, { follows: await db.listFollows(user.id) });
   }
 
+  // Google Meet брони. Ссылку на созвон получает только участник (автор, тот, кто бронировал, администратор зала) —
+  // с 15 минут до начала и до конца встречи; сама встреча Google создаётся при первом подключении.
+  // { email? } — Google-адрес (запоминается в профиле): с ним Meet пускает без ожидания; { guest: true } — без адреса,
+  // тогда в Meet нужно попросить впустить. Нет адреса — 409 { needEmail }. GET — кто подключался (тем, кто меняет бронь)
+  if (action === 'meet') {
+    if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
+    const ev = await db.getBooking(id);
+    if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
+    if (!visible(user.id, ev)) return send(res, 404, { error: 'Бронь не найдена' });
+    if (req.method === 'GET') {
+      if (!canEdit(user, ev)) return send(res, 403, { error: 'Кто подключался, видят автор, тот, кто бронировал, и администратор' });
+      return send(res, 200, { joins: await db.listMeetJoins(id) });
+    }
+    if (req.method !== 'POST') return send(res, 404, { error: 'Не найдено' });
+    if (!canSee(user.id, ev)) return send(res, 403, { error: 'Подключиться к созвону могут только участники встречи' });
+    if (!ev.meet) return send(res, 400, { error: 'В этой брони нет созвона Google Meet' });
+    const cfg = googleCfg();
+    if (!cfg) return send(res, 503, { error: 'Google Meet не подключён — попросите администратора подключить его в настройках' });
+    const now = localNow();
+    if (ev.date < now.date || (ev.date === now.date && ev.end <= now.min)) return send(res, 400, { error: 'Встреча уже закончилась' });
+    if (ev.date > now.date || ev.start - MEET_BEFORE > now.min) {
+      return send(res, 400, { error: `Подключиться можно за ${MEET_BEFORE} минут до начала — с ${fmtMin(Math.max(0, ev.start - MEET_BEFORE))}`, early: true });
+    }
+    const body = (await readBody(req)) || {};
+    let email = '';
+    if (body.email !== undefined && body.email !== '') {
+      email = normEmail(body.email);
+      if (!email) return send(res, 400, { error: 'Некорректный адрес Google', field: 'email' });
+      if (email !== user.googleEmail) await db.setGoogleEmail(user.id, email);
+    } else if (!body.guest) {
+      email = user.googleEmail || normEmail(user.person?.email) || '';
+      if (!email) return send(res, 409, { needEmail: true, error: 'Укажите адрес Google, с которым вы входите в Google Meet' });
+    }
+    try {
+      const m = await ensureMeet(cfg, ev);
+      const host = email ? !!(await addMeetMember(cfg, ev.id, m.space, email, isOwner(user, ev))) : false;
+      if (m.ended) await db.reopenMeet(ev.id);
+      await db.logMeetJoin(ev.id, user.id, email);
+      // authuser — открыть Meet сразу под этим аккаунтом, если в браузере их несколько
+      const url = email ? `${m.uri}?authuser=${encodeURIComponent(email)}` : m.uri;
+      return send(res, 200, { url, email, host });
+    } catch (e) {
+      if (!(e instanceof gmeet.GoogleError)) throw e;
+      console.error('Google Meet:', e.message);
+      googleFailed(e).catch(() => {});
+      return send(res, 502, { error: e.auth ? 'Google Meet сейчас недоступен — администратор уже знает' : e.message });
+    }
+  }
+
   if (action === 'rsvp' && req.method === 'POST') {
     if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
     const { answer } = (await readBody(req)) || {};
@@ -2484,6 +2684,7 @@ const server = http.createServer(async (req, res) => {
       if (update && typeof update === 'object') bot.handleUpdate(update);
       return;
     }
+    if (url.pathname === '/google/callback' && req.method === 'GET') return await googleCallback(req, res, url);
     if (url.pathname === '/healthz') {
       await db.pool.query('select 1');
       return send(res, 200, { ok: true });

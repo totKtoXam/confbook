@@ -343,6 +343,30 @@ end $$;
 do $$ begin
   alter table users add constraint users_team_fk foreign key (team_id) references teams(id) on delete set null;
 exception when duplicate_object then null; end $$;
+
+-- Google Meet в брони: meet — галочка «Google Meet»; встречу создаём при первом «Подключиться» (meet_space — её имя
+-- в API, meet_uri — ссылка; наружу ссылка не уходит, её выдаёт только /api/events/:id/meet участнику);
+-- meet_ended_at — созвон завершён у всех, когда бронь закончилась или её отменили
+alter table bookings add column if not exists meet boolean not null default false;
+alter table bookings add column if not exists meet_space text;
+alter table bookings add column if not exists meet_uri text;
+alter table bookings add column if not exists meet_ended_at timestamptz;
+-- Google-адрес человека в профиле: с ним Meet пускает на встречу брони без ожидания
+alter table users add column if not exists google_email text not null default '';
+-- кто подключался к созвону брони и с каким адресом; added — адрес уже добавлен в участники встречи Google
+create table if not exists meet_joins (
+  booking_id  text not null references bookings(id) on delete cascade,
+  user_id     bigint not null references users(id) on delete cascade,
+  email       text not null default '',
+  at          timestamptz not null default now()
+);
+create index if not exists meet_joins_booking on meet_joins(booking_id, at);
+create table if not exists meet_members (
+  booking_id  text not null references bookings(id) on delete cascade,
+  email       text not null,
+  cohost      boolean not null default false,
+  primary key (booking_id, email)
+);
 `;
 
 async function migrate() {
@@ -408,7 +432,7 @@ const userName = a => `coalesce(nullif(${a}.display_name, ''), nullif(trim(${a}.
 
 const BOOKING_SELECT = `
   select b.id, b.title, to_char(b.day, 'YYYY-MM-DD') as date, b.start_min, b.end_min,
-         b.description, b.description_html, b.links, b.color,
+         b.description, b.description_html, b.links, b.color, b.meet,
          extract(epoch from b.created_at) * 1000 as created_at,
          extract(epoch from b.updated_at) * 1000 as updated_at,
          b.deleted_at is not null as deleted,
@@ -443,7 +467,7 @@ const BOOKING_SELECT = `
 
 const toEvent = r => ({
   id: r.id, title: r.title, date: r.date, start: r.start_min, end: r.end_min,
-  description: r.description, descriptionHtml: r.description_html, links: r.links, color: r.color,
+  description: r.description, descriptionHtml: r.description_html, links: r.links, color: r.color, meet: r.meet,
   room: r.room_id ? { id: r.room_id, name: r.room_name } : null,
   participants: r.participants,
   author: r.author_id
@@ -541,13 +565,15 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
     : null;
 
   await c.query(`
-    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by, room_id, description_html)
-    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by, room_id, description_html, meet)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce($14::boolean, false))
     on conflict (id) do update set
       title = excluded.title, day = excluded.day, start_min = excluded.start_min, end_min = excluded.end_min,
       description = excluded.description, description_html = excluded.description_html, links = excluded.links, color = excluded.color,
-      author_id = excluded.author_id, team_id = excluded.team_id, room_id = excluded.room_id, updated_at = now()`,
-    [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId, room.id, b.descriptionHtml || '']);
+      author_id = excluded.author_id, team_id = excluded.team_id, room_id = excluded.room_id,
+      meet = coalesce($14::boolean, bookings.meet), updated_at = now()`,
+    [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId, room.id, b.descriptionHtml || '',
+      typeof b.meet === 'boolean' ? b.meet : null]);
 
   // сохранивший точно придёт; автор — тоже, пока сам не ответит иначе
   const status = ids.map(id => {
@@ -916,7 +942,7 @@ async function revokeSession(token) {
 
 const USER_SELECT = `
   select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify, u.status,
-         u.remind_min, u.show_desc, u.default_room_id, u.is_admin, u.as_user, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
+         u.remind_min, u.show_desc, u.default_room_id, u.google_email, u.is_admin, u.as_user, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
   left join people p on p.tg_user_id = u.id
@@ -934,6 +960,7 @@ const toUser = r => {
     remindMin: r.remind_min,
     showDesc: r.show_desc,
     defaultRoom: r.default_room_id,
+    googleEmail: r.google_email,
     username: r.username,
     status: r.status,
     byGroup: r.blocked_by_group,
@@ -1643,6 +1670,59 @@ async function setFollow(userId, bookingId, on) {
   else await pool.query('delete from booking_follows where booking_id = $1 and user_id = $2', [bookingId, userId]);
 }
 
+// ============ Google Meet ============
+async function setGoogleEmail(userId, email) {
+  await pool.query('update users set google_email = $2 where id = $1', [userId, email]);
+}
+// Google-адреса людей по их Telegram: из профиля, иначе адрес в справочнике участников
+async function googleEmails(tgIds) {
+  const ids = tgIds.filter(Boolean).map(Number);
+  if (!ids.length) return new Map();
+  const r = await pool.query(`select u.id, coalesce(nullif(u.google_email, ''), nullif(p.email, ''), '') as email
+    from users u left join people p on p.tg_user_id = u.id where u.id = any($1::bigint[])`, [ids]);
+  return new Map(r.rows.map(x => [Number(x.id), x.email]));
+}
+// Встреча Google брони: { space, uri, ended } или null — ещё не создана
+async function getMeet(bookingId) {
+  const r = (await pool.query('select meet_space, meet_uri, meet_ended_at is not null as ended from bookings where id = $1', [bookingId])).rows[0];
+  return r?.meet_space ? { space: r.meet_space, uri: r.meet_uri, ended: r.ended } : null;
+}
+// Запомнить созданную встречу, если её ещё нет; вернуть ту, что в брони (вдруг успели создать раньше)
+async function setMeet(bookingId, space, uri) {
+  await pool.query('update bookings set meet_space = $2, meet_uri = $3 where id = $1 and meet_space is null', [bookingId, space, uri]);
+  return getMeet(bookingId);
+}
+// бронь продлили после завершения созвона — завершится снова в новый конец
+async function reopenMeet(bookingId) {
+  await pool.query('update bookings set meet_ended_at = null where id = $1', [bookingId]);
+}
+// адреса, уже добавленные в участники встречи: Map(email → cohost)
+async function meetMembers(bookingId) {
+  const r = await pool.query('select email, cohost from meet_members where booking_id = $1', [bookingId]);
+  return new Map(r.rows.map(x => [x.email, x.cohost]));
+}
+async function addMeetMember(bookingId, email, cohost) {
+  await pool.query(`insert into meet_members (booking_id, email, cohost) values ($1, $2, $3)
+    on conflict (booking_id, email) do update set cohost = meet_members.cohost or excluded.cohost`, [bookingId, email, cohost]);
+}
+async function logMeetJoin(bookingId, userId, email) {
+  await pool.query('insert into meet_joins (booking_id, user_id, email) values ($1, $2, $3)', [bookingId, userId, email]);
+}
+// Кто подключался: [{ userId, name, email, at }] — каждый по последнему разу, по времени
+async function listMeetJoins(bookingId) {
+  const r = await pool.query(`select distinct on (j.user_id) j.user_id, ${userName('u')} as name, j.email,
+      round(extract(epoch from j.at) * 1000) as at
+    from meet_joins j join users u on u.id = j.user_id where j.booking_id = $1 order by j.user_id, j.at desc`, [bookingId]);
+  return r.rows.map(x => ({ userId: Number(x.user_id), name: x.name, email: x.email, at: Number(x.at) })).sort((a, b) => a.at - b.at);
+}
+// Созвоны, которые пора завершить: бронь закончилась или отменена. Отмечает их завершёнными и возвращает [{ id, space }]
+async function takeDueMeetEnds() {
+  const r = await pool.query(`update bookings b set meet_ended_at = now()
+    where b.meet_space is not null and b.meet_ended_at is null and (b.deleted_at is not null or not ${NOT_ENDED})
+    returning b.id, b.meet_space`);
+  return r.rows.map(x => ({ id: x.id, space: x.meet_space }));
+}
+
 module.exports = {
   pool, migrate, directory,
   listBookings, getBooking, saveBooking, cancelBooking,
@@ -1657,5 +1737,6 @@ module.exports = {
   listRooms, addRoom, updateRoom,
   listTeams, getTeam, addTeam, updateTeam, deleteTeam, setTeamChat, syncTeams, addTeamMemberTg, removeTeamMemberTg, teamChats, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
   takeDueTeamReminders, teamMembership, listAsUser, setAsUser, applyTeamChange, tgOfPeople,
+  setGoogleEmail, googleEmails, getMeet, setMeet, reopenMeet, meetMembers, addMeetMember, logMeetJoin, listMeetJoins, takeDueMeetEnds,
   SESSION_DAYS, ROOM_TZ,
 };
