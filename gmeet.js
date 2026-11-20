@@ -104,10 +104,16 @@ async function api(cfg, method, path, body) {
   return j;
 }
 
-// Новая встреча. TRUSTED: без стука входят организация хоста и добавленные участники, остальные просят впустить
-async function createSpace(cfg) {
-  const s = await api(cfg, 'POST', 'spaces', { config: { accessType: 'TRUSTED' } });
+// Новая встреча. TRUSTED (закрытая): без стука входят организация хоста и добавленные участники, остальные просят
+// впустить. OPEN (открытая): по ссылке без стука входят все — созвон идёт и без организатора
+const access = open => (open ? 'OPEN' : 'TRUSTED');
+async function createSpace(cfg, open = false) {
+  const s = await api(cfg, 'POST', 'spaces', { config: { accessType: access(open) } });
   return { space: s.name, uri: s.meetingUri, code: s.meetingCode };
+}
+// Сделать встречу открытой или закрытой
+async function setAccess(cfg, space, open) {
+  await api(cfg, 'PATCH', `${space}?updateMask=config.accessType`, { config: { accessType: access(open) } });
 }
 
 // Участник встречи по Google-адресу: входит без стука; cohost — может впускать и управлять встречей.
@@ -141,4 +147,4 @@ async function endConference(cfg, space) {
   }
 }
 
-module.exports = { SCOPE, GoogleError, authStart, authFinish, revoke, createSpace, addMember, endConference };
+module.exports = { SCOPE, GoogleError, authStart, authFinish, revoke, createSpace, setAccess, addMember, endConference };

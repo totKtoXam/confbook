@@ -3137,7 +3137,8 @@
       ${meet ? `<div class="pop-row"><span class="ic-sp"></span><div class="pop-main"><div class="meet-row">
         <button type="button" class="join-btn" data-act="meet">${icon('video', 18)}Подключиться: Google Meet</button>
         ${own ? `<button type="button" class="icon-btn sm" data-act="meet-joins" aria-label="Кто подключался" title="Кто подключался">${icon('history', 20)}</button>` : ''}</div>
-        <div class="pop-hint">Ссылку на созвон видят только участники встречи — за 15 минут до начала</div></div></div>`
+        <div class="pop-hint">Ссылку на созвон видят только участники встречи — за 15 минут до начала${
+          ev.meetOpen ? '. Созвон открытый: по ссылке войдёт любой' : ''}</div></div></div>`
       : conf ? `<div class="pop-row"><span class="ic-sp"></span><a class="join-btn" href="${esc(conf.u)}" target="_blank" rel="noopener noreferrer">${icon('video', 18)}Подключиться: ${esc(conf.name)}</a></div>` : ''}
       ${ev.links.length ? `<div class="pop-row">${icon('link', 20)}<div class="pop-main links">${ev.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(u))}</a>`).join('')}</div></div>` : ''}
       ${n ? `<div class="pop-row">${icon('people', 20)}<div class="pop-main"><div class="pp-count">${n} ${plural(n, 'участник', 'участника', 'участников')}${answers ? `<small>${answers}</small>` : ''}</div>
@@ -3977,6 +3978,9 @@
     // пока галочку не трогали, она следует за выбором «Где»
     let meetTouched = src.meet !== undefined;
     f.meet = meetTouched ? !!src.meet : !!state.googleMeet && f.room === null;
+    // закрытый созвон по умолчанию; напомнить не подключившимся — по умолчанию да
+    f.meetOpen = !!src.meetOpen;
+    f.meetNudge = src.meetNudge !== undefined ? !!src.meetNudge : true;
     let pickedDate = f.date; // дата, выбранная в форме, — от неё ищем первую встречу серии
 
     const el = document.createElement('div');
@@ -3999,7 +4003,11 @@
             <span class="f-select-t" id="fWhereT"></span>${icon('caret', 20)}</button>
           <div class="f-hint f-where-note" hidden></div>
           <label class="cd-sw f-meet" hidden><span>Google Meet<small>Встреча Google создастся сама. Подключиться смогут только участники брони — кнопкой «Подключиться»</small></span>
-            <input type="checkbox" class="switch" data-meet aria-label="Созвон Google Meet"></label></div></div>
+            <input type="checkbox" class="switch" data-meet aria-label="Созвон Google Meet"></label>
+          <label class="cd-sw f-meet-opt" hidden><span>Открытый созвон<small>По ссылке войдёт любой, без разрешения организатора — созвон пройдёт и без вас. Закрытый: сразу входят участники брони и аккаунты компании, остальных нужно впустить</small></span>
+            <input type="checkbox" class="switch" data-meet-open aria-label="Открытый созвон"></label>
+          <label class="cd-sw f-meet-opt" hidden><span>Напомнить подключиться<small>Через 3 минуты после начала бот напомнит в личке тем участникам, кто ещё не нажал «Подключиться»</small></span>
+            <input type="checkbox" class="switch" data-meet-nudge aria-label="Напомнить подключиться"></label></div></div>
         <div class="f-row">${icon('time')}<div class="f-when">
           <button type="button" class="f-chip f-date" data-pick="date" aria-label="Дата"></button>
           <div class="f-times">
@@ -4124,6 +4132,9 @@
       if (!meetTouched) f.meet = !!state.googleMeet && f.room === null;
       meetBox.hidden = !state.googleMeet && !f.meet;
       meetSw.checked = f.meet;
+      meetOpts.forEach(o => { o.hidden = !f.meet; });
+      meetOpenSw.checked = f.meetOpen;
+      meetNudgeSw.checked = f.meetNudge;
       whereNote.hidden = f.room !== null;
       whereNote.textContent = (f.meet ? 'Зал не занимается. '
         : 'Зал не занимается. Ссылку на созвон добавьте ниже — у участников появится кнопка «Подключиться». ')
@@ -4131,6 +4142,9 @@
     }
     const meetBox = q('.f-meet'), meetSw = q('[data-meet]');
     meetSw.addEventListener('change', () => { meetTouched = true; f.meet = meetSw.checked; syncWhere(); });
+    const meetOpts = el.querySelectorAll('.f-meet-opt'), meetOpenSw = q('[data-meet-open]'), meetNudgeSw = q('[data-meet-nudge]');
+    meetOpenSw.addEventListener('change', () => { f.meetOpen = meetOpenSw.checked; });
+    meetNudgeSw.addEventListener('change', () => { f.meetNudge = meetNudgeSw.checked; });
     whereBtn.addEventListener('click', () => {
       const cur = f.room ? f.room.id : f.room === null ? 'online' : undefined;
       const items = state.rooms.filter(r => !r.hidden || r.id === cur)
@@ -4533,7 +4547,7 @@
         title: f.title, date: f.date, start: f.start, end: f.end,
         description: f.description, descriptionHtml: f.descriptionHtml, links, participants: f.participants, color: f.color,
         author: f.author, teams: f.teams, teamIds: f.teams.map(t => t.id), team: f.teams.map(t => t.name).join(', '),
-        teamId: f.teams[0]?.id ?? null, room: f.room, meet: f.meet,
+        teamId: f.teams[0]?.id ?? null, room: f.room, meet: f.meet, meetOpen: f.meetOpen, meetNudge: f.meetNudge,
         createdAt: src.createdAt || Date.now(), updatedAt: Date.now(),
       };
       // встреча серии в тот же день: изменить только её или эту и следующие (до выбранной даты)

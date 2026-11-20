@@ -367,6 +367,20 @@ create table if not exists meet_members (
   cohost      boolean not null default false,
   primary key (booking_id, email)
 );
+-- meet_open — открытый созвон: по ссылке входят все без стука (иначе — организация и участники брони, остальные
+-- просят впустить); meet_space_open — с каким доступом встреча Google сейчас (чтобы поменять, когда переключили).
+-- meet_nudge — напомнить через 3 минуты после начала тем участникам, кто так и не нажал «Подключиться»
+alter table bookings add column if not exists meet_open boolean not null default false;
+alter table bookings add column if not exists meet_space_open boolean not null default false;
+alter table bookings add column if not exists meet_nudge boolean not null default true;
+-- кому уже напомнили подключиться (один раз); joined_at — нажал «Уже подключился»
+create table if not exists meet_nudges (
+  booking_id  text not null references bookings(id) on delete cascade,
+  user_id     bigint not null references users(id) on delete cascade,
+  at          timestamptz not null default now(),
+  joined_at   timestamptz,
+  primary key (booking_id, user_id)
+);
 `;
 
 async function migrate() {
@@ -432,7 +446,7 @@ const userName = a => `coalesce(nullif(${a}.display_name, ''), nullif(trim(${a}.
 
 const BOOKING_SELECT = `
   select b.id, b.title, to_char(b.day, 'YYYY-MM-DD') as date, b.start_min, b.end_min,
-         b.description, b.description_html, b.links, b.color, b.meet,
+         b.description, b.description_html, b.links, b.color, b.meet, b.meet_open, b.meet_nudge,
          extract(epoch from b.created_at) * 1000 as created_at,
          extract(epoch from b.updated_at) * 1000 as updated_at,
          b.deleted_at is not null as deleted,
@@ -467,7 +481,7 @@ const BOOKING_SELECT = `
 
 const toEvent = r => ({
   id: r.id, title: r.title, date: r.date, start: r.start_min, end: r.end_min,
-  description: r.description, descriptionHtml: r.description_html, links: r.links, color: r.color, meet: r.meet,
+  description: r.description, descriptionHtml: r.description_html, links: r.links, color: r.color, meet: r.meet, meetOpen: r.meet_open, meetNudge: r.meet_nudge,
   room: r.room_id ? { id: r.room_id, name: r.room_name } : null,
   participants: r.participants,
   author: r.author_id
@@ -565,15 +579,19 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
     : null;
 
   await c.query(`
-    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by, room_id, description_html, meet)
-    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce($14::boolean, false))
+    insert into bookings (id, title, day, start_min, end_min, description, links, color, author_id, team_id, created_by, room_id, description_html, meet,
+      meet_open, meet_nudge)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce($14::boolean, false),
+      coalesce($15::boolean, false), coalesce($16::boolean, true))
     on conflict (id) do update set
       title = excluded.title, day = excluded.day, start_min = excluded.start_min, end_min = excluded.end_min,
       description = excluded.description, description_html = excluded.description_html, links = excluded.links, color = excluded.color,
       author_id = excluded.author_id, team_id = excluded.team_id, room_id = excluded.room_id,
-      meet = coalesce($14::boolean, bookings.meet), updated_at = now()`,
+      meet = coalesce($14::boolean, bookings.meet), meet_open = coalesce($15::boolean, bookings.meet_open),
+      meet_nudge = coalesce($16::boolean, bookings.meet_nudge), updated_at = now()`,
     [b.id, b.title, b.date, b.start, b.end, b.description, JSON.stringify(b.links), b.color, authorId, teamId, userId, room.id, b.descriptionHtml || '',
-      typeof b.meet === 'boolean' ? b.meet : null]);
+      typeof b.meet === 'boolean' ? b.meet : null,
+      typeof b.meetOpen === 'boolean' ? b.meetOpen : null, typeof b.meetNudge === 'boolean' ? b.meetNudge : null]);
 
   // сохранивший точно придёт; автор — тоже, пока сам не ответит иначе
   const status = ids.map(id => {
@@ -1684,12 +1702,18 @@ async function googleEmails(tgIds) {
 }
 // Встреча Google брони: { space, uri, ended } или null — ещё не создана
 async function getMeet(bookingId) {
-  const r = (await pool.query('select meet_space, meet_uri, meet_ended_at is not null as ended from bookings where id = $1', [bookingId])).rows[0];
-  return r?.meet_space ? { space: r.meet_space, uri: r.meet_uri, ended: r.ended } : null;
+  const r = (await pool.query(`select meet_space, meet_uri, meet_ended_at is not null as ended, meet_space_open
+    from bookings where id = $1`, [bookingId])).rows[0];
+  return r?.meet_space ? { space: r.meet_space, uri: r.meet_uri, ended: r.ended, open: r.meet_space_open } : null;
+}
+// встреча Google теперь с таким доступом
+async function setMeetOpen(bookingId, open) {
+  await pool.query('update bookings set meet_space_open = $2 where id = $1', [bookingId, open]);
 }
 // Запомнить созданную встречу, если её ещё нет; вернуть ту, что в брони (вдруг успели создать раньше)
-async function setMeet(bookingId, space, uri) {
-  await pool.query('update bookings set meet_space = $2, meet_uri = $3 where id = $1 and meet_space is null', [bookingId, space, uri]);
+async function setMeet(bookingId, space, uri, open) {
+  await pool.query(`update bookings set meet_space = $2, meet_uri = $3, meet_space_open = $4
+    where id = $1 and meet_space is null`, [bookingId, space, uri, open]);
   return getMeet(bookingId);
 }
 // бронь продлили после завершения созвона — завершится снова в новый конец
@@ -1722,6 +1746,42 @@ async function takeDueMeetEnds() {
     returning b.id, b.meet_space`);
   return r.rows.map(x => ({ id: x.id, space: x.meet_space }));
 }
+// Кому напомнить подключиться к созвону: прошло NUDGE_AFTER минут от начала, бронь с Meet и включённым напоминанием,
+// встреча ещё идёт. Автор и участники, кто не отказался и так и не нажал «Подключиться», — каждому один раз.
+// Бронь, сделанная уже позже этого срока, — без напоминания. Отмечает их и возвращает [{ bookingId, userId }]
+const NUDGE_AFTER = 3;
+async function takeDueMeetNudges() {
+  const local = `(now() at time zone '${ROOM_TZ}')`;
+  const nudgeAt = `(b.day + make_interval(mins => b.start_min + ${NUDGE_AFTER}))`;
+  const r = await pool.query(`
+    with due as (
+      select b.id as booking_id, u.id as user_id
+      from bookings b
+      join lateral (
+        select p.tg_user_id as uid from booking_participants bp join people p on p.id = bp.person_id
+          where bp.booking_id = b.id and bp.removed_at is null and bp.status <> 'declined'
+        union select p.tg_user_id from people p where p.id = b.author_id and not exists (
+          select 1 from booking_participants bp where bp.booking_id = b.id and bp.person_id = p.id
+            and bp.removed_at is null and bp.status = 'declined')
+      ) r on r.uid is not null
+      join users u on u.id = r.uid
+      where b.meet and b.meet_nudge and b.deleted_at is null and b.ended_at is null
+        and b.day = ${local}::date and ${nudgeAt} <= ${local} and ${NOT_ENDED}
+        and (b.created_at at time zone '${ROOM_TZ}') <= ${nudgeAt}
+        and u.notify and u.status <> 'blocked'
+        and not exists (select 1 from meet_joins j where j.booking_id = b.id and j.user_id = u.id)
+    )
+    insert into meet_nudges (booking_id, user_id) select booking_id, user_id from due
+    on conflict do nothing
+    returning booking_id, user_id`);
+  return r.rows.map(x => ({ bookingId: x.booking_id, userId: Number(x.user_id) }));
+}
+// «Уже подключился» в напоминании. false — напоминания этому человеку не было
+async function meetNudgeJoined(bookingId, userId) {
+  const r = await pool.query(`insert into meet_nudges (booking_id, user_id, joined_at) values ($1, $2, now())
+    on conflict (booking_id, user_id) do update set joined_at = coalesce(meet_nudges.joined_at, now())`, [bookingId, userId]);
+  return r.rowCount > 0;
+}
 
 module.exports = {
   pool, migrate, directory,
@@ -1738,5 +1798,6 @@ module.exports = {
   listTeams, getTeam, addTeam, updateTeam, deleteTeam, setTeamChat, syncTeams, addTeamMemberTg, removeTeamMemberTg, teamChats, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
   takeDueTeamReminders, teamMembership, listAsUser, setAsUser, applyTeamChange, tgOfPeople,
   setGoogleEmail, googleEmails, getMeet, setMeet, reopenMeet, meetMembers, addMeetMember, logMeetJoin, listMeetJoins, takeDueMeetEnds,
+  setMeetOpen, takeDueMeetNudges, meetNudgeJoined,
   SESSION_DAYS, ROOM_TZ,
 };

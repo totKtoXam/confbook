@@ -127,6 +127,9 @@ function parseEvent(id, b) {
     color: COLORS.includes(b.color) ? b.color : 'peacock',
     // галочка «Google Meet»; не прислали (старое приложение, бот) — у новой брони нет, у прежней остаётся как была
     meet: typeof b.meet === 'boolean' ? b.meet : undefined,
+    // открытый созвон (по ссылке без стука) и напоминание подключиться — так же: не прислали — без изменений
+    meetOpen: typeof b.meetOpen === 'boolean' ? b.meetOpen : undefined,
+    meetNudge: typeof b.meetNudge === 'boolean' ? b.meetNudge : undefined,
   }];
 }
 
@@ -203,7 +206,7 @@ const canSee = (userId, ev) => !AUTH() || (!!userId && ((isAdmin(userId) && !!ev
 const visible = (userId, ev) => !!ev.room || canSee(userId, ev);
 const placeName = ev => (ev.room ? ev.room.name : 'Онлайн');
 const viewFor = (userId, ev) => (canSee(userId, ev) ? ev : {
-  ...ev, title: '', description: '', descriptionHtml: '', links: [], meet: false, teams: [], team: '', teamId: null, color: '', hidden: true,
+  ...ev, title: '', description: '', descriptionHtml: '', links: [], meet: false, meetOpen: false, meetNudge: false, teams: [], team: '', teamId: null, color: '', hidden: true,
   requests: (ev.requests || []).filter(r => Number(r.by) === Number(userId)),
 });
 // Команды: скрытую видят владелец, участники и администратор. Состав публичной меняет любой (убрать другого — владелец
@@ -344,6 +347,7 @@ const botHandlers = {
     if ((m = data.match(/^rsvp:([\w-]{1,64}):([yn])$/))) return botRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^rsvps:([\w-]{1,64}):([yn])$/))) return botSeriesRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^my:([\w-]{1,61})$/))) return botMyAnswer(me, m[1]);
+    if ((m = data.match(/^mj:([\w-]{1,61})$/))) return botMeetJoined(me, m[1]);
     if ((m = data.match(/^gr:([\w-]{1,59}):([yn])$/))) return botGroupRsvp(me, m[1], m[2] === 'y' ? 'accepted' : 'declined');
     if ((m = data.match(/^cr:(\d+):([ar])$/))) return botDecide(me, Number(m[1]), m[2] === 'a');
     if ((m = data.match(/^mod:(\d+):(ok|block|keep)$/))) return botModerate(me, Number(m[1]), m[2]);
@@ -675,7 +679,7 @@ function evRows(ev, { full = true, was = null, strike = false, people = false } 
     ['Где', ev.room ? esc(ev.room.name) : '💻 Онлайн'],
     ev.author && ['Автор', full ? personRich(ev.author.name || ev.author.email, ev.author.userId) : esc(ev.author.name || ev.author.email)],
     full && ev.team && [ev.teams.length > 1 ? 'Команды' : 'Команда', esc(ev.team)],
-    !strike && (full && ev.meet ? ['Созвон', 'Google Meet — кнопкой «Подключиться»']
+    !strike && (full && ev.meet ? ['Созвон', `Google Meet${ev.meetOpen ? ' · открытый' : ''} — кнопкой «Подключиться»`]
       : c ? ['Созвон', `<a href="${esc(c.url)}">${esc(c.name)}</a>`]
       : full && ev.links[0] && ['Ссылка', `<a href="${esc(ev.links[0])}">${esc(ev.links[0].replace(/^https?:\/\//, '').slice(0, 40))}</a>`]),
     !(people && full) && ev.participants.length && ['Участников', String(ev.participants.length)],
@@ -1799,8 +1803,8 @@ function ensureMeet(cfg, ev) {
     meetLocks.set(ev.id, (async () => {
       const have = await db.getMeet(ev.id);
       if (have) return have;
-      const s = await gmeet.createSpace(cfg);
-      const m = await db.setMeet(ev.id, s.space, s.uri);
+      const s = await gmeet.createSpace(cfg, !!ev.meetOpen);
+      const m = await db.setMeet(ev.id, s.space, s.uri, !!ev.meetOpen);
       const known = await db.googleEmails([ev.author?.userId, ev.createdBy?.id]);
       const hosts = new Set([...known.values(), normEmail(ev.author?.email)].filter(Boolean));
       for (const email of hosts) await addMeetMember(cfg, ev.id, m.space, email, true).catch(e => console.error('Google Meet:', e.message));
@@ -1817,6 +1821,25 @@ async function addMeetMember(cfg, bookingId, space, email, cohost) {
   await db.addMeetMember(bookingId, email, granted);
   return granted;
 }
+// Встреча Google открыта или закрыта, как в брони: переключили уже после того, как её создали
+async function syncMeetAccess(cfg, ev, m) {
+  const open = !!ev.meetOpen;
+  if (!m || m.open === open) return m;
+  await gmeet.setAccess(cfg, m.space, open);
+  await db.setMeetOpen(ev.id, open);
+  return { ...m, open };
+}
+// после сохранения брони — не задерживая ответ
+function meetAccessLater(events) {
+  const cfg = googleCfg();
+  if (!cfg) return;
+  for (const ev of events.filter(e => e.meet)) {
+    db.getMeet(ev.id).then(m => syncMeetAccess(cfg, ev, m)).catch(e => {
+      console.error('Google Meet, доступ к встрече:', e.message);
+      if (e instanceof gmeet.GoogleError) googleFailed(e).catch(() => {});
+    });
+  }
+}
 // Брони закончились или отменены — завершаем их созвоны у всех
 async function endMeets() {
   const cfg = googleCfg();
@@ -1825,7 +1848,37 @@ async function endMeets() {
     await gmeet.endConference(cfg, m.space).catch(e => { console.error('Google Meet, завершить созвон:', e.message); googleFailed(e); });
   }
 }
-setInterval(() => endMeets().catch(e => console.error('Google Meet:', e.message)), 60000).unref();
+// Встреча идёт уже 3 минуты, а участник так и не нажал «Подключиться» — напоминаем в личке (один раз; в брони можно выключить)
+async function sendMeetNudges() {
+  if (!bot?.id || !googleCfg()) return;
+  const events = new Map();
+  for (const r of await db.takeDueMeetNudges()) {
+    if (!events.has(r.bookingId)) events.set(r.bookingId, await db.getBooking(r.bookingId));
+    const ev = events.get(r.bookingId);
+    if (!ev || ev.deleted || !canSee(r.userId, ev)) continue;
+    bot.notify(r.userId, `📞 Встреча уже идёт, а вы ещё не подключились\n\n${eventLines(ev)}`, {
+      keyboard: meetNudgeKeyboard(ev, true),
+      rich: evRich(ev, { head: '📞 Встреча уже идёт — вы ещё не подключились', footer: 'Напоминание включено в брони — выключить его можно там же' }),
+    });
+  }
+}
+const meetNudgeKeyboard = (ev, ask) => [meetRow(ev), ask && [{ text: 'Уже подключился', data: `mj:${ev.id}` }], openRow(ev)].filter(Boolean);
+// «Уже подключился» в напоминании: отмечаем и убираем кнопку
+async function botMeetJoined(me, id) {
+  const ev = await db.getBooking(id);
+  if (!ev || ev.deleted) return { toast: 'Встречу отменили', alert: true, keyboard: [] };
+  if (!canSee(me.id, ev)) return { toast: 'Вас нет среди участников этой встречи', alert: true, keyboard: [] };
+  await db.meetNudgeJoined(id, me.id);
+  return {
+    toast: 'Отметили — больше не напомню',
+    html: `✅ Вы подключились к встрече\n\n${eventLines(ev)}`, keyboard: meetNudgeKeyboard(ev, false),
+    rich: evRich(ev, { head: '✅ Вы подключились к встрече' }),
+  };
+}
+setInterval(() => {
+  endMeets().catch(e => console.error('Google Meet:', e.message));
+  sendMeetNudges().catch(e => console.error('Google Meet, напоминание подключиться:', e.message));
+}, 60000).unref();
 
 // Возврат из входа Google (во внешнем браузере — cookie Переговорки там может не быть, поэтому проверяем по state)
 async function googleCallback(req, res, url) {
@@ -2494,6 +2547,7 @@ async function handleApi(req, res, url) {
         });
       }
       r.events.forEach(e => broadcastEvent(e, old));
+      meetAccessLater(r.events);
       broadcast({ type: 'directory' });
       notifyLater(r.events[0].id, {
         old, kind: r.moved ? 'moved' : r.mention.length ? 'invited' : null,
@@ -2507,6 +2561,7 @@ async function handleApi(req, res, url) {
     if (r.badRoom) return send(res, 400, { error: 'Такого зала нет — выберите другой' });
     if (r.conflict) return send(res, 409, { error: 'Зал уже занят', conflict: viewFor(user?.id, r.conflict) });
     broadcastEvent(r.event, old);
+    meetAccessLater([r.event]);
     broadcast({ type: 'directory' });
     notifyLater(r.event.id, {
       old, kind: r.created ? 'created' : r.moved ? 'moved' : r.mention.length ? 'invited' : null,
@@ -2702,7 +2757,7 @@ async function handleApi(req, res, url) {
       if (!email) return send(res, 409, { needEmail: true, error: 'Укажите адрес Google, с которым вы входите в Google Meet' });
     }
     try {
-      const m = await ensureMeet(cfg, ev);
+      const m = await syncMeetAccess(cfg, ev, await ensureMeet(cfg, ev));
       const host = email ? !!(await addMeetMember(cfg, ev.id, m.space, email, isOwner(user, ev))) : false;
       if (m.ended) await db.reopenMeet(ev.id);
       await db.logMeetJoin(ev.id, user.id, email);
