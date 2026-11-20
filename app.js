@@ -444,7 +444,7 @@
     render();
     listen();
     loadNotifications().catch(() => {});
-    if (state.me && !state.me.nameConfirmed) askName(true);
+    if (state.me && !state.me.fullName) askName(true);
     else openLinkedEvent();
   }
 
@@ -516,21 +516,25 @@
     openEditor({ date: w.date, start: w.start, end: w.end, room: w.room && w.room.id ? asRoom(w.room) : undefined });
   }
 
-  // При первом входе человек выбирает, как его показывать: как в Telegram или своим именем
+  // ФИО обязательно (общее с Foodbook): пока его нет, окно не закрыть. Проверка — как на сервере.
+  const FIO_WORD = /^\p{L}[\p{L}'’-]*\p{L}$/u;
+  function fioError(name) {
+    const w = name.split(' ').filter(Boolean);
+    if (w.length < 2) return 'Введите фамилию и имя полностью, отчество — если есть';
+    if (w.length > 5 || !w.every(x => FIO_WORD.test(x))) return 'ФИО — только буквами и без сокращений, например: Иванов Иван Иванович';
+    return '';
+  }
   function askName(first) {
-    const u = state.me, tgName = u.tgName || '';
-    const own = !tgName || (u.name !== tgName);
+    const u = state.me;
     const el = document.createElement('div');
     el.className = 'name-card';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-labelledby', 'nameT');
     el.innerHTML = `
-      <h2 id="nameT">Как вас показывать?</h2>
-      <p class="sub">Это имя коллеги увидят в бронях и в списке участников. Поменять его можно в меню профиля.</p>
-      ${tgName ? `<label class="name-opt"><input type="radio" name="nm" value="tg"${own ? '' : ' checked'}>
-        <span><b>Как в Telegram</b><small>${esc(tgName)}</small></span></label>` : ''}
-      <label class="name-opt"><input type="radio" name="nm" value="own"${own ? ' checked' : ''}>
-        <span><b>Другое имя</b><input class="f-input" maxlength="80" placeholder="Например, Анна Смирнова" value="${own ? esc(u.name) : ''}"></span></label>
+      <h2 id="nameT">Укажите ФИО</h2>
+      <p class="sub">Полностью: фамилия, имя и отчество, если есть. Так вас увидят в бронях, в списке участников и в сводке ужина.</p>
+      <input class="f-input" maxlength="80" autocomplete="name" placeholder="Иванов Иван Иванович" aria-label="ФИО"
+        value="${fioError(u.name || '') ? '' : esc(u.name)}">
       <div class="auth-err" role="alert" hidden></div>
       <div class="name-actions">
         ${first ? '' : '<button type="button" class="btn-text" data-act="cancel">Отмена</button>'}
@@ -540,12 +544,11 @@
     L.wrap.classList.add('center');
     L.locked = first;
     const input = $('.f-input', el), err = $('.auth-err', el), btn = $('[data-act=save]', el);
-    const pick = v => { const r = $(`input[value=${v}]`, el); if (r) r.checked = true; };
-    input.addEventListener('focus', () => pick('own'));
-    el.addEventListener('change', e => { if (e.target.value === 'own') input.focus(); });
     async function save() {
-      const name = $('input[name=nm]:checked', el).value === 'tg' ? tgName : input.value.trim();
-      if (!name) { err.textContent = 'Введите имя'; err.hidden = false; input.focus(); return; }
+      const name = input.value.trim().replace(/\s+/g, ' ');
+      const bad = fioError(name);
+      input.setAttribute('aria-invalid', bad ? 'true' : 'false');
+      if (bad) { err.textContent = bad; err.hidden = false; input.focus(); return; }
       setBusy(btn, true);
       try {
         state.me = (await api('PUT', 'api/me', { name })).user;
@@ -561,7 +564,7 @@
       else if (a === 'cancel') closeLayer(L);
     });
     input.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
-    (own ? input : btn).focus();
+    input.focus();
   }
   async function loadRemoteEvents() {
     state.events = (await api('GET', 'api/events')).events.filter(validEvent).map(normalizeEvent);
@@ -1218,7 +1221,7 @@
       ${u.canAdmin ? `<label class="menu-item" title="Выключите, чтобы видеть Переговорку как обычный пользователь — без прав администратора">${icon('shield', 20)}<span>Режим администратора</span><span class="spacer"></span>
         <input type="checkbox" class="switch" data-admin-mode${u.admin ? ' checked' : ''} aria-label="Режим администратора"></label>` : ''}
       ${u.admin ? item('admin', 'tune', 'Администрирование', state.pendingUsers ? `<span class="badge warn" title="Ждут проверки">${state.pendingUsers}</span>` : '') : ''}
-      ${item('name', 'edit', 'Изменить имя')}
+      ${item('name', 'edit', 'Изменить ФИО')}
       ${homeScreen === 'missed' || homeScreen === 'unknown' ? item('home', 'add_home', 'Добавить на главный экран') : ''}
       ${inTg ? '' : item('logout', 'logout', 'Выйти')}
       ${sheet ? legendHTML() : ''}`

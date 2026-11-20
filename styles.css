@@ -832,6 +832,7 @@ button.join-btn { border: 0; font: inherit; font-weight: 700; cursor: pointer; }
 .name-opt > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .name-opt small { font-size: 13px; color: var(--text2); }
 .name-opt .f-input { width: 100%; margin-top: 8px; }
+.name-card > .f-input { width: 100%; height: 44px; font-size: 16px; border-color: var(--line); }
 .name-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 .menu {

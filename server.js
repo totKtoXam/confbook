@@ -53,6 +53,15 @@ const STATIC = {
 // ============ Валидация ============
 const str = (v, max) => String(v ?? '').trim().slice(0, max);
 
+// ФИО одной строкой: минимум фамилия и имя, слова — буквы (дефис и апостроф внутри), без сокращений вроде «И.»
+const FIO_WORD = /^\p{L}[\p{L}'’-]*\p{L}$/u;
+function fioError(name) {
+  const w = name.split(' ').filter(Boolean);
+  if (w.length < 2) return 'Введите фамилию и имя полностью, отчество — если есть';
+  if (w.length > 5 || !w.every(x => FIO_WORD.test(x))) return 'ФИО — только буквами и без сокращений, например: Иванов Иван Иванович';
+  return '';
+}
+
 function normUrl(raw) {
   let s = str(raw, 2000);
   if (!s) return '';
@@ -1640,7 +1649,7 @@ let food = null;
 const forFood = text => text.replace(/Переговорк[аеиуой]+/g, 'Foodbook');
 function foodContext() {
   return {
-    token: process.env.FOOD_BOT_TOKEN || '',
+    token: process.env.FOOD_BOT_TOKEN || process.env.DEVEX_FOODBOOK_BOT_TOKEN || '',
     appUrl: FOOD_URL.startsWith('https://') ? FOOD_URL : WEBAPP_URL ? WEBAPP_URL + 'food/' : '',
     hookBase: WEBAPP_URL, // вебхук бота Foodbook — на адресе Переговорки (<PUBLIC_URL>food-hook)
     webhookOn: webhookOn(), forcePolling: process.env.BOT_WEBHOOK === 'off',
@@ -1654,9 +1663,12 @@ function foodContext() {
       if (!(await hasAccess(user))) return { status: 403, body: { error: forFood(NOT_MEMBER_TEXT), blocked: true } };
       return { user };
     },
-    // вход в браузере через бота Переговорки; cookie — на адрес, с которого открыт Foodbook
-    loginStart: res => loginStart(res, 'Foodbook'),
+    // вход в браузере кодом через бота Foodbook (нет его — через бота Переговорки); cookie — на адрес Foodbook
+    loginStart: (res, via) => loginStart(res, 'Foodbook', via),
     loginPoll: (req, res) => loginPoll(req, res, foodCookiePath(req)),
+    saveFullName, // (userId, ФИО) → '' | текст ошибки
+    isPending: code => botHandlers.isPending(code),
+    onConfirm: (code, from) => botHandlers.onConfirm(code, from),
     // сообщение боту Foodbook
     async access(from) {
       const r = await touchUser(from);
@@ -1698,12 +1710,14 @@ function readBody(req) {
 
 const BLOCKED = { error: 'Доступ закрыт администратором', blocked: true };
 
-// Вход по одноразовому коду: сайт берёт код, человек подтверждает его в боте Переговорки, сайт опрашивает сервер
-function loginStart(res, app) {
-  if (!bot || !bot.username) return send(res, 503, { error: 'Вход через Telegram не настроен' });
+// Вход по одноразовому коду: сайт берёт код, человек подтверждает его в боте (via — @имя бота Foodbook, иначе
+// бот Переговорки), сайт опрашивает сервер
+function loginStart(res, app, via = '') {
+  const name = via || (bot && bot.username);
+  if (!name) return send(res, 503, { error: 'Вход через Telegram не настроен' });
   const code = crypto.randomBytes(16).toString('base64url');
   logins.set(code, { exp: Date.now() + LOGIN_TTL, userId: null, app });
-  return send(res, 200, { code, url: `https://t.me/${bot.username}?start=login_${code}`, bot: bot.username, ttl: LOGIN_TTL });
+  return send(res, 200, { code, url: `https://t.me/${name}?start=login_${code}`, bot: name, ttl: LOGIN_TTL });
 }
 
 async function loginPoll(req, res, cookiePath) {
@@ -1715,6 +1729,17 @@ async function loginPoll(req, res, cookiePath) {
   const s = await db.createSession(l.userId);
   setSessionCookie(req, res, s.token, s.maxAge, cookiePath);
   return send(res, 200, { user: setRoles(await db.getUser(l.userId)) });
+}
+
+// ФИО — общее для Переговорки и Foodbook: '' — сохранено, иначе текст ошибки
+async function saveFullName(userId, raw) {
+  const name = str(raw, 80).replace(/\s+/g, ' ');
+  const err = fioError(name);
+  if (err) return err;
+  await db.setDisplayName(userId, name);
+  initCache.clear();
+  broadcast({ type: 'names' });
+  return '';
 }
 
 // Foodbook на своём адресе: nginx передаёт его префикс (X-Forwarded-Prefix: /foodbook/) — cookie нужна там;
@@ -2193,11 +2218,8 @@ async function handleApi(req, res, url) {
       }
     }
     if (body.name !== undefined) {
-      const name = str(body.name, 80).replace(/\s+/g, ' ');
-      if (!name) return send(res, 400, { error: 'Укажите имя' });
-      await db.setDisplayName(user.id, name);
-      initCache.clear();
-      broadcast({ type: 'names' });
+      const err = await saveFullName(user.id, body.name);
+      if (err) return send(res, 400, { error: err, field: 'name' });
     }
     // режим: администратор или обычный пользователь — запоминается, действует во всех вкладках и в боте
     if (typeof body.asUser === 'boolean' && body.asUser !== asUser.has(user.id)) {

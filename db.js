@@ -89,6 +89,8 @@ create table if not exists booking_participants (
 -- имя, которое человек выбрал при первом входе (пусто — как в Telegram)
 alter table users add column if not exists display_name text not null default '';
 alter table users add column if not exists name_confirmed boolean not null default false;
+-- человек ввёл полное ФИО (обязательно в Переговорке и Foodbook; до этого приложение и бот Foodbook просят его)
+alter table users add column if not exists full_name boolean not null default false;
 -- присылать ли сообщения бота о новых встречах
 alter table users add column if not exists notify boolean not null default true;
 
@@ -959,7 +961,7 @@ async function revokeSession(token) {
 }
 
 const USER_SELECT = `
-  select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.notify, u.status,
+  select u.id, u.first_name, u.last_name, u.username, u.display_name, u.name_confirmed, u.full_name, u.notify, u.status,
          u.remind_min, u.show_desc, u.default_room_id, u.google_email, u.is_admin, u.as_user, u.blocked_by_group, u.blocked_from, p.id as person_id, p.name as person_name, p.email as person_email,
          coalesce(t.name, '') as team
   from users u
@@ -974,6 +976,7 @@ const toUser = r => {
     name: r.display_name || tgName || (r.username ? '@' + r.username : ''),
     tgName,
     nameConfirmed: r.name_confirmed,
+    fullName: r.full_name, // ввёл полное ФИО
     notify: r.notify,
     remindMin: r.remind_min,
     showDesc: r.show_desc,
@@ -994,15 +997,14 @@ async function getUser(id) {
   return toUser((await pool.query(USER_SELECT + ' where u.id = $1', [id])).rows[0]);
 }
 
-// Имя, под которым человека видят в бронях и подсказках. Совпадает с именем в Telegram — храним пустым,
-// тогда при смене имени в Telegram оно подтянется само.
+// ФИО, под которым человека видят в бронях, подсказках и сводке ужина (проверено сервером)
 async function setDisplayName(userId, name) {
   return tx(async c => {
     const u = (await c.query('select first_name, last_name, username from users where id = $1 for update', [userId])).rows[0];
     if (!u) return null;
     const tgName = [u.first_name, u.last_name].filter(Boolean).join(' ');
-    const shown = name === tgName ? '' : name;
-    await c.query('update users set display_name = $2, name_confirmed = true where id = $1', [userId, shown]);
+    const shown = name; // как есть: смена имени в Telegram его не перепишет
+    await c.query('update users set display_name = $2, name_confirmed = true, full_name = true where id = $1', [userId, shown]);
     await c.query('update people set name = $2 where tg_user_id = $1', [userId, shown || tgName || (u.username ? '@' + u.username : '')]);
     return true;
   });

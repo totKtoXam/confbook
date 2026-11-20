@@ -133,7 +133,7 @@ function createFood(ctx) {
   // ctx от сервера Переговорки:
   //   token — токен бота Foodbook; appUrl — https-адрес Mini App (…/food/ или свой …/foodbook/) или '';
   //   hookBase — https-адрес Переговорки для вебхука; webhookOn, forcePolling
-  //   loginStart(res), loginPoll(req, res) — вход в браузере кодом через бота Переговорки
+  //   loginStart(res, @бот), loginPoll(req, res), isPending, onConfirm — вход в браузере кодом через бота Foodbook
   //   guard(req, initToken) → { user } | { status, body } — вход и доступ, как в Переговорке
   //   access(from) → { user } | { denied } — то же для сообщений в боте; canUse(userId) → bool — для рассылок
   //   isAdmin(id), allAdmins(), mainBot() — бот Переговорки (запасной путь, если человек не запускал бота Foodbook)
@@ -407,6 +407,15 @@ function createFood(ctx) {
     });
   }
 
+  // Без ФИО бот не принимает ни заказ, ни меню: ФИО вводят в приложении (оно общее с Переговоркой)
+  function nameCard() {
+    const text = 'Сначала укажите ФИО — так вас увидит ответственный в сводке ужина.' + (appUrl ? '' : ' Откройте Foodbook в браузере.');
+    return {
+      html: `👤 <b>Укажите ФИО</b>\n${esc(text)}`, rich: `<h3>👤 Укажите ФИО</h3><p>${esc(text)}</p>`,
+      keyboard: [[appUrl && { text: 'Указать ФИО', app: appLink(), style: 'primary' }]],
+    };
+  }
+
   const handlers = {
     async onPrivate(m) {
       if (!m.from || m.from.is_bot) return;
@@ -414,6 +423,7 @@ function createFood(ctx) {
       if (a.denied) { await bot.notify(m.chat.id, '⛔ ' + esc(a.denied), { rich: `<h3>⛔ Доступ закрыт</h3><p>${esc(a.denied)}</p>` }); return; }
       const u = a.user;
       await fdb.touchFoodUser(u.id);
+      if (!u.fullName) { const c = nameCard(); await bot.notify(m.chat.id, c.html, { rich: c.rich, keyboard: c.keyboard }); return; }
       if (m.document) {
         if (!isManager(u)) { await bot.notify(m.chat.id, 'Меню загружает ответственный за ужин.'); return; }
         if (m.document.file_size > MAX_FILE) { await bot.notify(m.chat.id, '⚠️ Файл больше 5 МБ.'); return; }
@@ -444,6 +454,7 @@ function createFood(ctx) {
       const a = await ctx.access(from);
       if (a.denied) return { toast: a.denied, alert: true };
       const u = a.user;
+      if (!u.fullName) return { toast: 'Сначала укажите ФИО', ...nameCard() };
       const m = data.match(/^f([omskc]):(\d{4}-\d{2}-\d{2})(?::([0-9a-f]{6}):([0-9a-z]{1,12})(?::([0-9a-z]))?)?$/);
       if (!m) return null;
       const [, act, date, tag, sel, cat] = m;
@@ -543,7 +554,7 @@ function createFood(ctx) {
       let responsibleName = '';
       if (cfg.food_responsible) responsibleName = (await core.getUser(Number(cfg.food_responsible)))?.name || '';
       return send(res, 200, {
-        me: { id: u.id, name: u.name, admin: ctx.isAdmin(u.id), manager: isManager(u), notify: fu ? fu.notify : true },
+        me: { id: u.id, name: u.name, fullName: !!u.fullName, admin: ctx.isAdmin(u.id), manager: isManager(u), notify: fu ? fu.notify : true },
         cfg: { ...publicCfg(u), responsibleName }, now, today: day, order, week,
         bot: bot ? bot.username : '',
       });
@@ -557,11 +568,21 @@ function createFood(ctx) {
       if (day.state === 'soon') throw bad(`Приём заказов — с ${day.open}`);
       if (day.state !== 'open') throw bad(day.state === 'nomenu' ? 'На сегодня меню нет' : `Приём заказов закрыт в ${day.close}`);
       if (method === 'DELETE') { await fdb.dropOrder(day.date, u.id); return send(res, 200, { order: null }); }
+      if (!u.fullName) throw bad('Сначала укажите ФИО');
       const skip = !!b.skip;
       const choices = skip ? {} : cleanChoices(day.items, b.choices);
       if (!choices) throw bad('Выберите хотя бы одно блюдо из меню');
       await fdb.saveOrder(day.date, u.id, choices, skip);
       return send(res, 200, { order: await fdb.getOrder(day.date, u.id) });
+    }
+
+    // ФИО — общее с Переговоркой, обязательно
+    if (p === '/name' && method === 'PUT') {
+      const b = await readBody(req, 4096);
+      const err = await ctx.saveFullName(u.id, b && b.name);
+      if (err) throw bad(err);
+      const me = await core.getUser(u.id);
+      return send(res, 200, { name: me.name, fullName: !!me.fullName });
     }
 
     if (p === '/me' && method === 'PUT') {
@@ -706,7 +727,7 @@ function createFood(ctx) {
     if (p === '/food') { res.writeHead(301, { Location: 'food/' }); return res.end(); }
     if (p === '/food/api/file' && req.method === 'GET') return sendFile(res, url);
     // вход в браузере (Foodbook на своём адресе, где cookie Переговорки не видна)
-    if (p === '/food/api/auth/start' && req.method === 'POST') return ctx.loginStart(res);
+    if (p === '/food/api/auth/start' && req.method === 'POST') return ctx.loginStart(res, bot && bot.username);
     if (p === '/food/api/auth/poll' && req.method === 'POST') return ctx.loginPoll(req, res);
     if (p.startsWith('/food/api/')) {
       const g = await ctx.guard(req, token);
@@ -735,7 +756,8 @@ function createFood(ctx) {
       setTimeout(tick, 5000).unref();
       if (!token) { console.warn('FOOD_BOT_TOKEN не задан: Foodbook работает без бота (без напоминаний и сводки в Telegram)'); return; }
       bot = createBot(token, {
-        ...handlers, webAppUrl: appUrl, menuButton: 'Ужин', groupCommands: false, updates: ['message', 'callback_query'],
+        ...handlers, isPending: ctx.isPending, onConfirm: ctx.onConfirm, // вход на сайт Foodbook через этого бота
+        webAppUrl: appUrl, menuButton: 'Ужин', groupCommands: false, updates: ['message', 'callback_query'],
         webhook: ctx.webhookOn && ctx.hookBase ? { url: ctx.hookBase + HOOK_PATH.slice(1), secret: hookSecret() } : null,
         forcePolling: ctx.forcePolling,
       });

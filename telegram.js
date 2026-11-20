@@ -96,7 +96,14 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
   };
 
   async function onMessage(m) {
-    if (onPrivate) { if (m.chat.type === 'private') await onPrivate(m); return; }
+    if (onPrivate) {
+      if (m.chat.type !== 'private') return;
+      // вход на сайт через этого бота (Foodbook) — до его собственных сообщений
+      const code = isPending && typeof m.text === 'string' && (m.text.match(/^\/start\s+login_([\w-]{16,64})$/) || [])[1];
+      if (code) await askLogin(m, code);
+      else await onPrivate(m);
+      return;
+    }
     if (m.chat.type !== 'private' && onGroupMessage) await onGroupMessage(m);
     if (typeof m.text !== 'string') return;
     if (m.chat.type !== 'private') {
@@ -137,6 +144,11 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
       });
       return;
     }
+    await askLogin(m, code);
+  }
+
+  // /start login_<код>: просим подтвердить вход на сайте
+  async function askLogin(m, code) {
     const where = isPending(code); // «Переговорку» или «Foodbook»
     if (!where) {
       await send(m.chat.id, LOGIN_STALE, { rich: `<h3>Вход через Telegram</h3><p>${LOGIN_STALE}</p>` });

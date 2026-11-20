@@ -469,8 +469,49 @@
   }
 
   // ============ Отрисовка ============
+  // ============ ФИО ============
+  // Обязательно и общее с Переговоркой: пока его нет, приложение дальше не пускает. Проверка — как на сервере.
+  const FIO_WORD = /^\p{L}[\p{L}'’-]*\p{L}$/u;
+  function fioError(name) {
+    const w = name.split(' ').filter(Boolean);
+    if (w.length < 2) return 'Введите фамилию и имя полностью, отчество — если есть';
+    if (w.length > 5 || !w.every(x => FIO_WORD.test(x))) return 'ФИО — только буквами и без сокращений, например: Иванов Иван Иванович';
+    return '';
+  }
+  function nameView() {
+    const cur = S.data.me.name || '';
+    return `<div class="fb-center"><form class="fio-card" data-fio novalidate>
+      <div class="fb-logo" style="margin:0 auto;width:56px;height:56px">${icon('restaurant', 30)}</div>
+      <h2>Укажите ФИО</h2>
+      <p>Полностью: фамилия, имя и отчество, если есть. Так вас увидят в сводке ужина и в Переговорке.</p>
+      <input class="field wide" id="fio" autocomplete="name" maxlength="80" placeholder="Иванов Иван Иванович" aria-label="ФИО"
+        value="${esc(fioError(cur) ? '' : cur)}">
+      <div class="fio-err" id="fioErr" role="alert" hidden></div>
+      <button class="btn-filled" type="submit">Продолжить</button>
+    </form></div>`;
+  }
+  root.addEventListener('submit', async ev => {
+    if (!ev.target.matches('[data-fio]')) return;
+    ev.preventDefault();
+    const input = root.querySelector('#fio'), out = root.querySelector('#fioErr'), btn = ev.target.querySelector('button');
+    const name = input.value.trim().replace(/\s+/g, ' ');
+    const show = text => { out.textContent = text; out.hidden = !text; input.setAttribute('aria-invalid', text ? 'true' : 'false'); if (text) input.focus(); };
+    const bad = fioError(name);
+    if (bad) { show(bad); return; }
+    show('');
+    btn.disabled = true;
+    try {
+      const r = await api('PUT', 'api/name', { name });
+      S.data.me.name = r.name;
+      S.data.me.fullName = r.fullName;
+      haptic();
+      render();
+    } catch (e) { show(e.message); btn.disabled = false; }
+  });
+
   function render() {
     if (!S.data) return;
+    if (!S.data.me.fullName) { root.innerHTML = nameView(); return; }
     const tab = manager() ? S.tab : 'order';
     let body = '', bar = '';
     if (tab === 'order') { body = orderView(); bar = orderBar(); }
@@ -596,7 +637,7 @@
   // Одноразовый код: кнопка открывает бота Переговорки, человек подтверждает вход, страница опрашивает сервер.
   // Сессия — cookie на адрес Foodbook (работает и на своём адресе …/foodbook/, где cookie Переговорки не видна).
   function browserLogin() {
-    message('Foodbook', 'Войдите через Telegram: откроется бот Переговорки — подтвердите вход кнопкой и возвращайтесь сюда.',
+    message('Foodbook', 'Войдите через Telegram: откроется бот — подтвердите вход кнопкой и возвращайтесь сюда.',
       '<a class="btn-filled" id="fbLogin" target="_blank" rel="noopener" aria-disabled="true" style="text-decoration:none">Войти через Telegram</a>'
       + '<p id="fbWait" hidden style="margin:12px 0 0;opacity:.7">Ждём подтверждения в Telegram…</p>');
     const btn = root.querySelector('#fbLogin');
