@@ -328,21 +328,30 @@ function createFood(ctx) {
   }
 
   // ============ Рассылка об изменении меню ============
-  // Публикация, правка и очистка меню не рассылаются сразу: изменения копятся MENU_SETTLE мс (каждое новое — заново),
+  // Публикация, правка и очистка меню не рассылаются сразу: изменения копятся MENU_SETTLE мс (каждое новое — заново,
+  // но не дольше MENU_MAX от первого — правки подряд не откладывают сообщение без конца),
   // потом одно сообщение по итогу. Так «очистил неделю и загрузил заново» или несколько правок подряд — одно сообщение,
   // а вернули как было — ни одного. pending: день → меню до первого изменения (null — меню не было).
   const MENU_SETTLE = Number(process.env.FOOD_MENU_SETTLE_MS) || 90 * 1000;
+  const MENU_MAX = 2 * MENU_SETTLE;
   const pending = new Map();
-  let settleTimer = null;
+  let settleTimer = null, firstAt = 0;
   function queueMenuChange(before, dates) {
     const today = localNow().date;
     for (const d of dates) if (d >= today && !pending.has(d)) pending.set(d, before.get(d) || null);
     if (!pending.size) return;
     clearTimeout(settleTimer);
-    settleTimer = setTimeout(() => flushMenuChanges().catch(e => console.error('Foodbook: рассылка меню —', e.message)), MENU_SETTLE);
+    if (!settleTimer) firstAt = Date.now();
+    const wait = Math.max(0, Math.min(MENU_SETTLE, firstAt + MENU_MAX - Date.now()));
+    console.log(`Foodbook: меню изменено (${dates.join(', ')}), рассылка через ${Math.round(wait / 1000)} с`);
+    settleTimer = setTimeout(() => flushMenuChanges()
+      .then(n => console.log(`Foodbook: рассылка меню — доставлено ${n}`))
+      .catch(e => console.error('Foodbook: рассылка меню —', e.message)), wait);
     settleTimer.unref();
   }
 
+  // через сколько секунд уйдёт сообщение (0 — ничего не ждёт)
+  const menuNotifyIn = () => pending.size ? Math.max(1, Math.round(Math.min(MENU_SETTLE, firstAt + MENU_MAX - Date.now()) / 1000)) : 0;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const dishes = items => new Set(items.flatMap(i => i.options));
   // что поменялось в дне: добавленные и убранные блюда; заменили почти всё — просто новое основное меню
@@ -374,7 +383,7 @@ function createFood(ctx) {
       if (!a && date !== now.date) continue;
       days.push({ date, kind: !b ? 'new' : !a ? 'removed' : 'changed', items: a, text: !b ? null : !a ? 'меню убрано' : dayDiff(b, a) });
     }
-    if (!days.length) return 0;
+    if (!days.length) { console.log('Foodbook: меню — по итогу ничего не поменялось, рассылки нет'); return 0; }
 
     const short = d => `${WD_SHORT[weekday(d)]}, ${new Date(d + 'T00:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })}`;
     const span = days.length === 1 ? fmtDay(days[0].date) : `${short(days[0].date)} — ${short(days[days.length - 1].date)}`;
@@ -700,7 +709,9 @@ function createFood(ctx) {
     if (p === '/menu' && method === 'GET') {
       const from = url.searchParams.get('from'), to = url.searchParams.get('to');
       if (!validDate(from) || !validDate(to) || to < from) throw bad('Некорректные даты');
-      return send(res, 200, { days: await fdb.listMenus(from, to <= addDays(from, 41) ? to : addDays(from, 41)) });
+      const end = to <= addDays(from, 41) ? to : addDays(from, 41);
+      // orders — сколько заказов (без «не буду») по дням: при правке меню предупреждаем, что заказы уже есть
+      return send(res, 200, { days: await fdb.listMenus(from, end), orders: await fdb.countOrders(from, end) });
     }
 
     if (p === '/menu/parse' && method === 'POST') {
@@ -724,9 +735,11 @@ function createFood(ctx) {
     if (p === '/menu' && method === 'PUT') {
       const b = await readBody(req);
       if (!Array.isArray(b.days) || !b.days.length || b.days.length > 14) throw bad('Нет дней меню');
-      const days = [];
+      const days = [], today = localNow().date;
       for (const d of b.days) {
         if (!validDate(d && d.date)) throw bad('Некорректная дата в меню');
+        // прошедшие дни — история заказов: меню на них не меняется (сегодня — можно)
+        if (d.date < today) throw bad(`${fmtDay(d.date)} уже прошёл — меню на прошедшие дни не меняется`);
         if (d.items === null) { days.push({ date: d.date, items: null }); continue; }
         const items = menu.cleanItems(d.items);
         if (!items || !items.length) throw bad(`В меню на ${fmtDay(d.date)} нет блюд`);
@@ -737,7 +750,7 @@ function createFood(ctx) {
       await fdb.saveMenus(days, u.id);
       await fdb.dropDraft(u.id);
       queueMenuChange(had, dates);
-      return send(res, 200, { ok: true, saved: days.length });
+      return send(res, 200, { ok: true, saved: days.length, notifyIn: menuNotifyIn() });
     }
 
     // очистить меню недели: убираются дни с сегодняшнего (прошедшие — история заказов, их не трогаем)

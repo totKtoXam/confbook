@@ -324,8 +324,32 @@
 
   // ============ Меню (ответственный) ============
   async function loadMenuWeek() {
-    S.menuDays = (await api('GET', `api/menu?from=${S.menuWeek}&to=${addDays(S.menuWeek, 6)}`)).days;
+    const r = await api('GET', `api/menu?from=${S.menuWeek}&to=${addDays(S.menuWeek, 6)}`);
+    S.menuDays = r.days; S.menuOrders = r.orders || {};
   }
+  const ordersText = n => `${n} ${plural(n, 'заказ', 'заказа', 'заказов')}`;
+  const isPast = date => date < S.data.now.date;
+  // неделя ещё не прошла целиком — её меню можно править (прошедшие дни в редакторе закрыты)
+  const weekOpen = mon => !isPast(addDays(mon, 6));
+  // редактор: что уже опубликовано и сколько заказов на неделе, куда ляжет меню
+  async function loadEditorWeek() {
+    const e = S.editor;
+    if (!e) return;
+    const mon = e.monday;
+    try {
+      const r = await api('GET', `api/menu?from=${mon}&to=${addDays(mon, 6)}`);
+      if (S.editor !== e || e.monday !== mon) return;
+      e.pub = Object.fromEntries(r.days.map(d => [d.date, d.items]));
+      e.orders = r.orders || {};
+      render();
+    } catch { /* без предупреждения — даты сервер всё равно проверит */ }
+  }
+  const edDate = (e, d) => addDays(e.monday, d.offset);
+  const edLive = (e, d) => d.on && !isPast(edDate(e, d));
+  const cleanDay = d => d.items.map(i => ({ category: i.category.trim(), options: i.options.map(o => o.trim()).filter(Boolean) })).filter(i => i.category && i.options.length);
+  // дни, где уже есть заказы и после публикации меню станет другим
+  const changedWithOrders = e => e.days.filter(d => edLive(e, d)).map(d => ({ date: edDate(e, d), items: cleanDay(d) }))
+    .filter(d => (e.orders || {})[d.date] && (e.pub || {})[d.date] && JSON.stringify(d.items) !== JSON.stringify(e.pub[d.date]));
   function suggestWeek() {
     const now = S.data.now.date, mon = mondayOf(now);
     const thisWeekHas = (S.data.week || []).some(d => d.date >= mon && d.date <= addDays(mon, 6));
@@ -340,8 +364,11 @@
       if (!s || s.on) continue;
       Object.assign(s, { label: d.label, on: true, items: d.items.map(i => ({ category: i.category, options: [...i.options] })) });
     }
-    S.editor = { monday: monday || suggestWeek(), source, cur: Math.max(0, slots.findIndex(s => s.on)), open: new Set(), days: slots };
+    S.editor = { monday: monday || suggestWeek(), source, cur: Math.max(0, slots.findIndex(s => s.on)), open: new Set(), days: slots, pub: {}, orders: {} };
+    const fresh = slots.findIndex(sl => sl.on && !isPast(addDays(S.editor.monday, sl.offset)));
+    if (fresh >= 0) S.editor.cur = fresh;
     S.parseErr = '';
+    loadEditorWeek();
   }
   // подтверждение — своё окно в стиле приложения (как в Переговорке), не системное: Отмена / действие; Esc и нажатие
   // мимо — отмена, Enter — действие
@@ -384,7 +411,10 @@
     const text = `Меню на ${weekLabel(S.menuWeek)}${past ? ' с сегодняшнего дня' : ''} (${days.length} дн.) уберётся. ` +
       (past ? 'Прошедшие дни останутся. ' : '') +
       (today ? 'Меню на сегодня тоже уберётся — сотрудники получат сообщение, заказать будет нельзя.' : 'Сотрудникам сообщение не придёт.');
-    if (!(await confirmBox({ title: 'Очистить меню недели?', text, ok: 'Очистить', danger: true }))) return;
+    // заказы на убираемые дни остаются в базе, но без меню их не видно и сводка по ним не уйдёт
+    const ordered = days.reduce((n, d) => n + ((S.menuOrders || {})[d.date] || 0), 0);
+    const warn = ordered ? `\n\nУже есть ${ordersText(ordered)} (${days.filter(d => (S.menuOrders || {})[d.date]).map(d => dayShort(d.date)).join(', ')}). Без меню сотрудники их не увидят, и сводка по ним не уйдёт.` : '';
+    if (!(await confirmBox({ title: ordered ? 'Уже есть заказы — очистить меню?' : 'Очистить меню недели?', text: text + warn, ok: 'Очистить', danger: true }))) return;
     await busy(btn, async () => {
       const r = await api('DELETE', `api/menu?from=${S.menuWeek}&to=${addDays(S.menuWeek, 6)}`);
       haptic('success');
@@ -413,7 +443,7 @@
       ${S.parseErr ? `<div class="err-text">${esc(S.parseErr)}</div>` : ''}</section>`;
     if (S.editor) return html + editorView();
     const canClear = S.menuDays && S.menuDays.some(d => d.date >= S.data.now.date);
-    html += `<section class="card"><h2>Опубликовано<span class="spacer"></span>${canClear ? btnIcon('clear-week', 'delete', 'Очистить меню недели') : ''}${S.menuDays && S.menuDays.length ? btnIcon('edit-published', 'edit', 'Изменить меню этой недели') : ''}</h2>
+    html += `<section class="card"><h2>Опубликовано<span class="spacer"></span>${canClear ? btnIcon('clear-week', 'delete', 'Очистить меню недели') : ''}${S.menuDays && weekOpen(S.menuWeek) ? btnIcon('edit-published', 'edit', S.menuDays.length ? 'Изменить меню этой недели' : 'Добавить меню на эту неделю') : ''}</h2>
       <div class="week-nav">${btnIcon('mweek-prev', 'left', 'Предыдущая неделя')}<b>${esc(weekLabel(S.menuWeek))}</b>${btnIcon('mweek-next', 'right', 'Следующая неделя')}</div>`;
     if (!S.menuDays) html += '<div class="fb-center" style="min-height:80px"><span class="spinner"></span></div>';
     else if (!S.menuDays.length) html += '<div class="empty">На эту неделю меню не загружено.</div>';
@@ -425,31 +455,38 @@
       const cur = ds.find(d => d.date === S.menuDay) || has.find(d => d.date === now) || has.find(d => d.date > now) || has[0];
       html += `<div class="dchips" role="tablist">${ds.map(d => `<button class="dchip ${d === cur ? 'on' : ''} ${d.items ? '' : 'none'}" type="button" role="tab"
         aria-selected="${d === cur}" data-act="mday:${d.date}" title="${esc(dayLong(d.date))}${d.items ? '' : ' — меню нет'}"><span>${WD2[weekday(d.date) - 1]}</span><b>${Number(d.date.slice(8))}</b></button>`).join('')}</div>
-        <div class="dm-day">${esc(dayLong(cur.date))}${cur.date === now ? ' · сегодня' : ''}</div>` +
-        (cur.items ? dayMenu(cur.items) : '<div class="empty">На этот день меню нет. Добавить — кнопкой ✏️.</div>');
+        <div class="dm-day">${esc(dayLong(cur.date))}${cur.date === now ? ' · сегодня' : ''}${(S.menuOrders || {})[cur.date] ? ' · ' + ordersText(S.menuOrders[cur.date]) : ''}</div>` +
+        (cur.items ? dayMenu(cur.items) : `<div class="empty">На этот день меню нет.${isPast(cur.date) ? '' : ' Добавить — кнопкой ✏️.'}</div>`);
     }
     return html + '</section>';
   }
 
   function editorView() {
     const e = S.editor;
-    const published = new Set((S.data.week || []).map(d => d.date));
+    const pub = e.pub || {}, orders = e.orders || {};
+    const hit = changedWithOrders(e);
     let html = `<section class="card"><h2>${icon('edit', 16)} Проверка перед публикацией<span class="spacer"></span>${btnIcon('ed-cancel', 'close', 'Отменить загрузку')}</h2>
       <div class="small muted" style="margin-bottom:10px">Источник: ${esc(e.source)}. Звёздочка — основное блюдо (оно отмечено у сотрудников заранее). Неверно разделённые варианты исправьте прямо здесь.</div>
-      <div class="week-nav">${btnIcon('eweek-prev', 'left', 'На неделю раньше')}<b>Неделя ${esc(weekLabel(e.monday))}</b>${btnIcon('eweek-next', 'right', 'На неделю позже')}</div>`;
+      <div class="week-nav">${weekOpen(addDays(e.monday, -7)) ? btnIcon('eweek-prev', 'left', 'На неделю раньше') : '<span class="icon-btn" aria-hidden="true"></span>'}<b>Неделя ${esc(weekLabel(e.monday))}</b>${btnIcon('eweek-next', 'right', 'На неделю позже')}</div>` +
+      (hit.length ? `<div class="banner warn">${icon('info')}<div><div>Уже есть заказы: ${hit.map(x => `${esc(dayShort(x.date))} — ${ordersText(orders[x.date])}`).join(', ')}</div>
+        <div class="sub">Заказы останутся как есть, заказавшим придёт «Меню обновлено» с кнопкой «Проверить заказ». Убранное блюдо останется в их заказе, пока его не поменяют.</div></div></div>` : '');
     // дни — вкладками, на экране один день; категории свёрнуты в строку «название · основное · сколько вариантов»
     const di = Math.min(e.cur || 0, e.days.length - 1);
     html += `<div class="dchips" role="tablist">${e.days.map((d, i) => {
-      const date = addDays(e.monday, d.offset);
-      return `<button class="dchip ${i === di ? 'on' : ''} ${d.on ? '' : 'off'}" type="button" role="tab" aria-selected="${i === di}"
-        data-act="ed-day:${i}" title="${esc(d.label)} → ${esc(dayLong(date))}${d.on ? '' : ' — не публикуется'}"><span>${WD2[weekday(date) - 1]}</span><b>${Number(date.slice(8))}</b></button>`;
+      const date = addDays(e.monday, d.offset), past = isPast(date);
+      return `<button class="dchip ${i === di ? 'on' : ''} ${edLive(e, d) ? '' : 'off'} ${past ? 'past' : ''}" type="button" role="tab" aria-selected="${i === di}"
+        data-act="ed-day:${i}" title="${esc(d.label)} → ${esc(dayLong(date))}${past ? ' — день прошёл, не меняется' : d.on ? '' : ' — не публикуется'}"><span>${WD2[weekday(date) - 1]}</span><b>${Number(date.slice(8))}</b></button>`;
     }).join('')}</div>`;
     const d = e.days[di], date = addDays(e.monday, d.offset);
+    if (isPast(date)) {
+      return html + `<div class="ed-day ed-off"><div class="ed-head"><div class="ed-head-t"><b>${esc(dayLong(date))}</b><span>${esc(d.label)}</span></div></div>
+        <div class="small muted">День уже прошёл — меню на прошедшие дни не меняется${d.on && d.items.length ? ', этот день не опубликуется' : ''}.</div></div></section>`;
+    }
     const dishes = d.items.reduce((n, it) => n + it.options.filter(o => o.trim()).length, 0);
     const allOpen = d.items.length && d.items.every((_, ii) => e.open.has(`${di}:${ii}`));
     html += `<div class="ed-day ${d.on ? '' : 'ed-off'}"><div class="ed-head">
       <input type="checkbox" class="switch" data-ed-on="${di}" ${d.on ? 'checked' : ''} title="Публиковать этот день" aria-label="Публиковать этот день">
-      <div class="ed-head-t"><b>${esc(dayLong(date))}</b><span>${esc(d.label)} · ${d.items.length} кат. · ${dishes} блюд${d.on && published.has(date) ? ' · <em>заменит опубликованное</em>' : ''}</span></div>
+      <div class="ed-head-t"><b>${esc(dayLong(date))}</b><span>${esc(d.label)} · ${d.items.length} кат. · ${dishes} блюд${d.on && pub[date] ? ' · <em>заменит опубликованное</em>' : ''}${orders[date] ? ` · <em class="warn">${ordersText(orders[date])}</em>` : ''}</span></div>
       ${d.on && d.items.length ? btnIcon(`ed-all:${di}`, 'expand', allOpen ? 'Свернуть все категории' : 'Развернуть все категории', 'sm' + (allOpen ? ' flip' : '')) : ''}</div>`;
     if (d.on) {
       d.items.forEach((it, ii) => {
@@ -477,7 +514,7 @@
   }
   function editorBar() {
     if (!S.editor) return '';
-    const n = S.editor.days.filter(d => d.on).length;
+    const n = S.editor.days.filter(d => edLive(S.editor, d)).length;
     return `<div class="fb-bar"><div class="fb-bar-in"><button class="btn-tonal" type="button" data-act="ed-cancel" title="Отменить загрузку">${icon('close')}</button>
       <button class="btn-filled" type="button" data-act="ed-publish" ${n ? '' : 'disabled'}>Опубликовать ${n} дн.</button></div></div>`;
   }
@@ -495,20 +532,27 @@
   }
   async function publish(btn) {
     const e = S.editor;
-    const days = e.days.filter(d => d.on).map(d => ({
-      date: addDays(e.monday, d.offset),
-      items: d.items.map(i => ({ category: i.category.trim(), options: i.options.map(o => o.trim()).filter(Boolean) })).filter(i => i.category && i.options.length),
-    }));
+    const days = e.days.filter(d => edLive(e, d)).map(d => ({ date: edDate(e, d), items: cleanDay(d) }));
     const dates = days.map(d => d.date);
     if (new Set(dates).size !== dates.length) { snack('Два дня попадают на одну дату', true); return; }
     const empty = days.find(d => !d.items.length);
     if (empty) { snack(`В меню на ${dayShort(empty.date)} нет блюд`, true); return; }
+    const hit = changedWithOrders(e);
+    if (hit.length) {
+      haptic('warning');
+      const ok = await confirmBox({
+        title: 'Уже есть заказы',
+        text: `${hit.map(x => `${dayLong(x.date)} — ${ordersText(e.orders[x.date])}`).join('\n')}\n\nЗаказы останутся как есть, заказавшим придёт «Меню обновлено» с кнопкой «Проверить заказ». Убранное блюдо останется в их заказе, пока его не поменяют.`,
+        ok: 'Всё равно опубликовать',
+      });
+      if (!ok) return;
+    }
     await busy(btn, async () => {
-      await api('PUT', 'api/menu', { days });
+      const r = await api('PUT', 'api/menu', { days });
       S.editor = null;
       S.menuWeek = mondayOf(dates[0]);
       haptic('success');
-      snack(`Меню опубликовано: ${days.length} дн.`);
+      snack(`Меню опубликовано: ${days.length} дн.${r.notifyIn ? ` Сообщение сотрудникам — через ${r.notifyIn >= 60 ? Math.round(r.notifyIn / 6) / 10 + ' мин' : r.notifyIn + ' с'}` : ''}`);
       await load();
       await loadMenuWeek();
       render();
@@ -829,7 +873,9 @@
       }
       case 'pick-file': document.getElementById('menuFile').click(); break;
       case 'ed-cancel': S.editor = null; render(); break;
-      case 'eweek-prev': case 'eweek-next': ed.monday = addDays(ed.monday, act === 'eweek-prev' ? -7 : 7); render(); break;
+      case 'eweek-prev': case 'eweek-next':
+        if (act === 'eweek-prev' && !weekOpen(addDays(ed.monday, -7))) break;
+        ed.monday = addDays(ed.monday, act === 'eweek-prev' ? -7 : 7); ed.pub = {}; ed.orders = {}; render(); loadEditorWeek(); break;
       case 'cx-on': S.sel = mainSel(today().items); S.expanded.clear(); haptic(); render(); break;
       case 'cx-own': for (const i of today().items) if (i.options.length > 1 || today().items.length) S.expanded.add(i.category); haptic(); render(); break;
       case 'ed-day': ed.cur = n[0]; haptic(); render(); break;

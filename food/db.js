@@ -94,6 +94,13 @@ async function listOrders(day) {
   return r.rows.map(x => ({ userId: Number(x.user_id), name: x.name, choices: x.choices, skip: x.skip, updatedAt: Math.round(x.at) }));
 }
 
+// Сколько заказов (без «не буду») по дням: { 'YYYY-MM-DD': n } — только дни, где они есть
+async function countOrders(from, to) {
+  const r = await pool.query(`select to_char(o.day, 'YYYY-MM-DD') as day, count(*)::int as n from food_orders o
+    join users u on u.id = o.user_id where o.day between $1 and $2 and not o.skip and u.status <> 'blocked' group by o.day`, [from, to]);
+  return Object.fromEntries(r.rows.map(x => [x.day, x.n]));
+}
+
 // Пользователи Foodbook (не заблокированные в Переговорке), которые ещё ничего не ответили на этот день
 async function silentUsers(day, { notifyOnly = false } = {}) {
   const r = await pool.query(`select u.id, ${NAME} as name from food_users f join users u on u.id = f.user_id
@@ -144,6 +151,6 @@ async function getDraft(userId) {
 const dropDraft = userId => pool.query('delete from food_drafts where user_id = $1', [userId]);
 
 module.exports = {
-  migrate, getMenu, listMenus, saveMenus, getOrder, saveOrder, dropOrder, listOrders, silentUsers, notifyUsers,
+  migrate, getMenu, listMenus, saveMenus, getOrder, saveOrder, dropOrder, listOrders, countOrders, silentUsers, notifyUsers,
   touchFoodUser, getFoodUser, setFoodNotify, listPeople, setDraft, getDraft, dropDraft, ymd,
 };

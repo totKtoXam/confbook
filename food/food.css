@@ -232,3 +232,8 @@ details.wk-day .dm { padding: 0 0 4px; }
 
 /* окно подтверждения (своё, не системное) */
 .fb-confirm .btn-filled.danger { background: var(--err); color: var(--surface); }
+.banner.warn { background: color-mix(in srgb, var(--err) 14%, var(--surface)); }
+.banner.warn .ic { color: var(--err); }
+.ed-head-t em.warn { color: var(--err); font-style: normal; font-weight: 600; }
+.dchip.past { opacity: .35; }
+.fb-confirm #fcD { white-space: pre-line; }
