@@ -2525,8 +2525,10 @@
         <h3>${icon('video', 20)}Google Meet</h3>
         <p class="f-hint">В брони с галочкой «Google Meet» Переговорка сама создаёт встречу Google от имени подключённого аккаунта.
           Ссылку получают только участники брони, их Google-адреса Meet пускает без ожидания; когда бронь заканчивается, созвон завершается у всех.</p>
-        <div class="adm-kv"><span>Аккаунт</span><b>${g.connected ? esc(g.account || 'подключён') : 'не подключён'}</b>
-          ${g.connected ? `<button type="button" class="icon-btn sm" data-act="g-off" aria-label="Отключить Google" title="Отключить Google">${icon('logout', 18)}</button>` : ''}</div>
+        <div class="adm-kv"><span>Статус</span><span class="adm-st g-st ${g.error ? 'is-err' : g.connected ? 'is-ok' : 'is-off'}"><span class="st-dot"></span>${
+          g.error ? 'Отключился — подключите заново' : g.connected ? 'Подключено — встречи создаются' : 'Не подключено — встречи не создаются'}</span></div>
+        ${g.connected ? `<div class="adm-kv"><span>Аккаунт</span><b>${esc(g.account || '—')}</b>
+          <button type="button" class="icon-btn sm" data-act="g-off" aria-label="Отключить Google" title="Отключить Google">${icon('logout', 18)}</button></div>` : ''}
         ${g.error ? `<div class="auth-err" role="alert">${esc(g.error)}</div>` : ''}
         <div class="adm-kv"><span>Возврат</span><code>${esc(g.redirect) || 'не задан PUBLIC_URL'}</code>
           ${g.redirect ? `<button type="button" class="icon-btn sm" data-act="g-copy" aria-label="Скопировать адрес возврата" title="Скопировать адрес возврата">${icon('copy', 18)}</button>` : ''}</div>

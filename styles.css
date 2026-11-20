@@ -774,6 +774,11 @@ button.join-btn { border: 0; font: inherit; font-weight: 700; cursor: pointer; }
 .gm-acts { margin-top: 12px; }
 .gm-acts .btn-filled { display: inline-flex; align-items: center; gap: 8px; }
 .adm-kv code { overflow-wrap: anywhere; min-width: 0; }
+.adm-kv > .g-st { width: auto; font-size: 13px; }
+.g-st.is-ok { color: var(--ok); }
+.g-st.is-err { color: var(--err); }
+.g-st.is-err .st-dot { background: var(--err); }
+.g-st.is-off .st-dot { background: var(--text3); }
 .meet-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .meet-joins { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text2); }
 .meet-joins b { color: var(--text); font-weight: 600; }
