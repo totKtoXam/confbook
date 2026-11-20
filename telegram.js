@@ -137,13 +137,14 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
       });
       return;
     }
-    if (!isPending(code)) {
-      await send(m.chat.id, LOGIN_STALE, { rich: `<h3>Вход в Переговорку</h3><p>${LOGIN_STALE}</p>` });
+    const where = isPending(code); // «Переговорку» или «Foodbook»
+    if (!where) {
+      await send(m.chat.id, LOGIN_STALE, { rich: `<h3>Вход через Telegram</h3><p>${LOGIN_STALE}</p>` });
       return;
     }
     const ask = 'Подтвердите, если это вы только что нажали «Войти через Telegram» в браузере.';
-    await send(m.chat.id, `Вход в Переговорку.\n${ask}`, {
-      rich: `<h3>Вход в Переговорку</h3><p>${ask}</p>`,
+    await send(m.chat.id, `Вход в ${where}.\n${ask}`, {
+      rich: `<h3>Вход в ${where}</h3><p>${ask}</p>`,
       keyboard: [[{ text: 'Подтвердить вход', data: 'login:' + code, style: 'success' }, { text: 'Отмена', data: 'cancel' }]],
     });
   }
@@ -151,7 +152,7 @@ function createBot(token, { isPending, onConfirm, onAction, onText, onMember, on
   async function onCallback(q) {
     const msg = q.message, data = q.data || '';
     let res;
-    const login = html => ({ html, rich: `<h3>Вход в Переговорку</h3><p>${html}</p>` });
+    const login = html => ({ html, rich: `<h3>Вход через Telegram</h3><p>${html}</p>` });
     if (data === 'cancel') res = login('Вход отменён.');
     else if (data.startsWith('login:')) {
       const r = await onConfirm(data.slice(6), q.from);

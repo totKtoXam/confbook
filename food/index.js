@@ -24,6 +24,8 @@ const STATIC = {
   '/food/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/food/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/food/food.css': ['food.css', 'text/css; charset=utf-8'],
+  // общие стили Переговорки — отсюда же, чтобы Foodbook работал и на своём адресе (portal…/foodbook/)
+  '/food/base.css': ['../styles.css', 'text/css; charset=utf-8'],
 };
 
 // ============ Время (часовой пояс офиса — как у залов) ============
@@ -129,10 +131,12 @@ async function summaryXlsx(s) {
 
 function createFood(ctx) {
   // ctx от сервера Переговорки:
-  //   token — токен бота Foodbook; appUrl — https-адрес Mini App (…/food/) или ''; webhookOn, forcePolling
+  //   token — токен бота Foodbook; appUrl — https-адрес Mini App (…/food/ или свой …/foodbook/) или '';
+  //   hookBase — https-адрес Переговорки для вебхука; webhookOn, forcePolling
+  //   loginStart(res), loginPoll(req, res) — вход в браузере кодом через бота Переговорки
   //   guard(req, initToken) → { user } | { status, body } — вход и доступ, как в Переговорке
   //   access(from) → { user } | { denied } — то же для сообщений в боте; canUse(userId) → bool — для рассылок
-  //   isAdmin(id), allAdmins(), mainBot() — бот Переговорки (запасной путь, если Foodbook не запускали)
+  //   isAdmin(id), allAdmins(), mainBot() — бот Переговорки (запасной путь, если человек не запускал бота Foodbook)
   const { token, appUrl } = ctx;
   let cfg = { ...DEFAULTS }, sent = {}, bot = null, ticking = false, timer = null;
 
@@ -164,15 +168,15 @@ function createFood(ctx) {
   }
 
   // ============ Доставка сообщений ============
-  // Сначала ботом Foodbook; не запускал его — ботом Переговорки с подсказкой открыть Foodbook
+  // Только ботом Foodbook; человек его не запускал — ботом Переговорки с подсказкой открыть Foodbook.
+  // Бота Foodbook нет (FOOD_BOT_TOKEN не задан) — не пишем вовсе: в чат Переговорки сообщения Foodbook не идут.
   async function deliver(userId, html, opts = {}, file = null) {
-    if (bot) {
-      try {
-        await bot.send(userId, html, opts);
-        if (file) await bot.sendDocument(userId, file.name, file.buffer, { type: file.type });
-        return true;
-      } catch (e) { if (e.code !== 403 && e.code !== 400) console.error('Foodbook: сообщение —', e.message); }
-    }
+    if (!bot) return false;
+    try {
+      await bot.send(userId, html, opts);
+      if (file) await bot.sendDocument(userId, file.name, file.buffer, { type: file.type });
+      return true;
+    } catch (e) { if (e.code !== 403 && e.code !== 400) console.error('Foodbook: сообщение —', e.message); }
     const main = ctx.mainBot();
     if (!main) return false;
     // кнопки Mini App Foodbook из чужого бота не откроются (подпись другого бота) — вместо них ссылка на Foodbook
@@ -591,7 +595,8 @@ function createFood(ctx) {
       const b = await readBody(req, 4096);
       const date = validDate(b.date) ? b.date : localNow().date;
       const ok = await sendSummary(date, [u.id]);
-      if (!ok) throw bad('Не получилось отправить: откройте бота Foodbook и нажмите «Запустить»');
+      if (!ok) throw bad(bot ? 'Не получилось отправить: откройте бота Foodbook и нажмите «Запустить»'
+        : 'Бот Foodbook не подключён — сводку можно скачать файлом');
       return send(res, 200, { ok: true });
     }
 
@@ -700,6 +705,9 @@ function createFood(ctx) {
     }
     if (p === '/food') { res.writeHead(301, { Location: 'food/' }); return res.end(); }
     if (p === '/food/api/file' && req.method === 'GET') return sendFile(res, url);
+    // вход в браузере (Foodbook на своём адресе, где cookie Переговорки не видна)
+    if (p === '/food/api/auth/start' && req.method === 'POST') return ctx.loginStart(res);
+    if (p === '/food/api/auth/poll' && req.method === 'POST') return ctx.loginPoll(req, res);
     if (p.startsWith('/food/api/')) {
       const g = await ctx.guard(req, token);
       if (!g.user) return send(res, g.status, g.body);
@@ -728,7 +736,7 @@ function createFood(ctx) {
       if (!token) { console.warn('FOOD_BOT_TOKEN не задан: Foodbook работает без бота (без напоминаний и сводки в Telegram)'); return; }
       bot = createBot(token, {
         ...handlers, webAppUrl: appUrl, menuButton: 'Ужин', groupCommands: false, updates: ['message', 'callback_query'],
-        webhook: ctx.webhookOn ? { url: appUrl.replace(/food\/$/, '') + HOOK_PATH.slice(1), secret: hookSecret() } : null,
+        webhook: ctx.webhookOn && ctx.hookBase ? { url: ctx.hookBase + HOOK_PATH.slice(1), secret: hookSecret() } : null,
         forcePolling: ctx.forcePolling,
       });
       bot.start()

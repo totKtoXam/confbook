@@ -36,6 +36,8 @@ const REMIND_MIN = [0, 5, 10, 15, 30, 60]; // за сколько минут н�
 const COOKIE = 'cb_sid';
 // под префиксом (portal.devexpert.kz/confbook/) cookie не должна уходить соседним приложениям
 const COOKIE_PATH = /^https?:\/\//.test(PUBLIC_URL) ? new URL(PUBLIC_URL).pathname : '/';
+// Свой адрес Foodbook (portal.devexpert.kz/foodbook/), если nginx отдаёт его отдельно от Переговорки; иначе — <PUBLIC_URL>food/
+const FOOD_URL = (process.env.FOOD_PUBLIC_URL || '').replace(/\/*$/, '/');
 
 const COLORS = ['tomato', 'flamingo', 'tangerine', 'banana', 'sage', 'basil', 'peacock', 'blueberry', 'lavender', 'grape', 'graphite'];
 const STATIC = {
@@ -320,7 +322,8 @@ const teamSeen = new Map(); // 'чат:id' писавшего в группе к
 const pendingBlock = new Map(); // id администратора -> { userId, exp }
 
 const botHandlers = {
-  isPending: code => { const l = logins.get(code); return !!l && l.exp > Date.now() && !l.userId; },
+  // куда входят по коду: «Переговорку» или «Foodbook»; '' — кода нет или он устарел
+  isPending: code => { const l = logins.get(code); return l && l.exp > Date.now() && !l.userId ? l.app || 'Переговорку' : ''; },
   async onConfirm(code, from) {
     const l = logins.get(code);
     if (!l || l.exp < Date.now() || l.userId) return null;
@@ -1525,10 +1528,10 @@ function cookies(req) {
   }
   return out;
 }
-function setSessionCookie(req, res, token, maxAge) {
+function setSessionCookie(req, res, token, maxAge, cookiePath = COOKIE_PATH) {
   const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
   res.setHeader('Set-Cookie',
-    `${COOKIE}=${token}; Path=${COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
+    `${COOKIE}=${token}; Path=${cookiePath}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
 }
 
 async function currentUser(req, token = botToken) {
@@ -1634,7 +1637,8 @@ const forFood = text => text.replace(/Переговорк[аеиуой]+/g, 'Fo
 function foodContext() {
   return {
     token: process.env.FOOD_BOT_TOKEN || '',
-    appUrl: WEBAPP_URL ? WEBAPP_URL + 'food/' : '',
+    appUrl: FOOD_URL.startsWith('https://') ? FOOD_URL : WEBAPP_URL ? WEBAPP_URL + 'food/' : '',
+    hookBase: WEBAPP_URL, // вебхук бота Foodbook — на адресе Переговорки (<PUBLIC_URL>food-hook)
     webhookOn: webhookOn(), forcePolling: process.env.BOT_WEBHOOK === 'off',
     isAdmin, allAdmins, mainBot: () => bot,
     // запрос из приложения Foodbook: Mini App (подпись его бота) или cookie Переговорки
@@ -1646,6 +1650,9 @@ function foodContext() {
       if (!(await hasAccess(user))) return { status: 403, body: { error: forFood(NOT_MEMBER_TEXT), blocked: true } };
       return { user };
     },
+    // вход в браузере через бота Переговорки; cookie — на адрес, с которого открыт Foodbook
+    loginStart: res => loginStart(res, 'Foodbook'),
+    loginPoll: (req, res) => loginPoll(req, res, foodCookiePath(req)),
     // сообщение боту Foodbook
     async access(from) {
       const r = await touchUser(from);
@@ -1687,23 +1694,35 @@ function readBody(req) {
 
 const BLOCKED = { error: 'Доступ закрыт администратором', blocked: true };
 
+// Вход по одноразовому коду: сайт берёт код, человек подтверждает его в боте Переговорки, сайт опрашивает сервер
+function loginStart(res, app) {
+  if (!bot || !bot.username) return send(res, 503, { error: 'Вход через Telegram не настроен' });
+  const code = crypto.randomBytes(16).toString('base64url');
+  logins.set(code, { exp: Date.now() + LOGIN_TTL, userId: null, app });
+  return send(res, 200, { code, url: `https://t.me/${bot.username}?start=login_${code}`, bot: bot.username, ttl: LOGIN_TTL });
+}
+
+async function loginPoll(req, res, cookiePath) {
+  const { code } = (await readBody(req)) || {};
+  const l = logins.get(String(code || ''));
+  if (!l || l.exp < Date.now()) return send(res, 410, { error: 'Ссылка для входа устарела' });
+  if (!l.userId) return send(res, 202, { pending: true });
+  logins.delete(code);
+  const s = await db.createSession(l.userId);
+  setSessionCookie(req, res, s.token, s.maxAge, cookiePath);
+  return send(res, 200, { user: setRoles(await db.getUser(l.userId)) });
+}
+
+// Foodbook на своём адресе: nginx передаёт его префикс (X-Forwarded-Prefix: /foodbook/) — cookie нужна там;
+// под Переговоркой (…/confbook/food/) хватает её cookie
+function foodCookiePath(req) {
+  const p = String(req.headers['x-forwarded-prefix'] || '');
+  return /^\/[\w-]+(\/[\w-]+)*\/$/.test(p) ? p : COOKIE_PATH;
+}
+
 async function handleAuth(req, res, url) {
-  if (url.pathname === '/api/auth/start' && req.method === 'POST') {
-    if (!bot || !bot.username) return send(res, 503, { error: 'Вход через Telegram не настроен' });
-    const code = crypto.randomBytes(16).toString('base64url');
-    logins.set(code, { exp: Date.now() + LOGIN_TTL, userId: null });
-    return send(res, 200, { code, url: `https://t.me/${bot.username}?start=login_${code}`, bot: bot.username, ttl: LOGIN_TTL });
-  }
-  if (url.pathname === '/api/auth/poll' && req.method === 'POST') {
-    const { code } = (await readBody(req)) || {};
-    const l = logins.get(String(code || ''));
-    if (!l || l.exp < Date.now()) return send(res, 410, { error: 'Ссылка для входа устарела' });
-    if (!l.userId) return send(res, 202, { pending: true });
-    logins.delete(code);
-    const s = await db.createSession(l.userId);
-    setSessionCookie(req, res, s.token, s.maxAge);
-    return send(res, 200, { user: setRoles(await db.getUser(l.userId)) });
-  }
+  if (url.pathname === '/api/auth/start' && req.method === 'POST') return loginStart(res);
+  if (url.pathname === '/api/auth/poll' && req.method === 'POST') return loginPoll(req, res, COOKIE_PATH);
   if (url.pathname === '/api/auth/webapp' && req.method === 'POST') {
     const { initData } = (await readBody(req)) || {};
     const u = verifyInitData(botToken, String(initData || ''));

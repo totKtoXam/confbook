@@ -592,6 +592,52 @@
     }
   });
 
+  // ============ Вход в браузере ============
+  // Одноразовый код: кнопка открывает бота Переговорки, человек подтверждает вход, страница опрашивает сервер.
+  // Сессия — cookie на адрес Foodbook (работает и на своём адресе …/foodbook/, где cookie Переговорки не видна).
+  function browserLogin() {
+    message('Foodbook', 'Войдите через Telegram: откроется бот Переговорки — подтвердите вход кнопкой и возвращайтесь сюда.',
+      '<a class="btn-filled" id="fbLogin" target="_blank" rel="noopener" aria-disabled="true" style="text-decoration:none">Войти через Telegram</a>'
+      + '<p id="fbWait" hidden style="margin:12px 0 0;opacity:.7">Ждём подтверждения в Telegram…</p>');
+    const btn = root.querySelector('#fbLogin');
+    const wait = root.querySelector('#fbWait');
+    let code = '', poller = 0, refresh = 0;
+    async function fresh() {
+      code = '';
+      btn.setAttribute('aria-disabled', 'true');
+      try {
+        const r = await api('POST', 'api/auth/start');
+        code = r.code;
+        btn.href = r.url;
+        btn.removeAttribute('aria-disabled');
+        clearTimeout(refresh);
+        refresh = setTimeout(() => { if (!poller) fresh(); }, r.ttl - 30000);
+      } catch (e) { snack(e.message, true); }
+    }
+    async function poll() {
+      try {
+        const r = await fetch('api/auth/poll', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+        });
+        if (r.status === 202) return;
+        clearInterval(poller);
+        poller = 0;
+        if (r.ok) { location.reload(); return; }
+        wait.hidden = true;
+        snack('Ссылка для входа устарела — нажмите кнопку ещё раз', true);
+        fresh();
+      } catch { /* сеть моргнула — следующая попытка через пару секунд */ }
+    }
+    btn.addEventListener('click', e => {
+      if (!code) { e.preventDefault(); return; }
+      wait.hidden = false;
+      clearInterval(poller);
+      poller = setInterval(poll, 2000);
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && poller) poll(); });
+    fresh();
+  }
+
   // ============ Запуск ============
   async function start() {
     applyTheme();
@@ -602,8 +648,8 @@
     }
     try { await load(); } catch (e) {
       if (e.status === 401) {
-        message('Foodbook', inTg ? 'Не удалось проверить вход. Закройте и откройте Foodbook заново.' : 'Откройте Foodbook в Telegram или сначала войдите в Переговорку в этом браузере.',
-          inTg ? '' : '<a class="btn-filled" href="../" style="text-decoration:none">Войти через Переговорку</a>');
+        if (inTg) message('Foodbook', 'Не удалось проверить вход. Закройте и откройте Foodbook заново.');
+        else browserLogin();
       } else if (e.status === 403) message('Доступ закрыт', e.message);
       else message('Нет связи', e.message, '<button class="btn-filled" type="button" onclick="location.reload()">Повторить</button>');
       return;
