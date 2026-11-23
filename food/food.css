@@ -261,3 +261,9 @@ details.wk-day .dm { padding: 0 0 4px; }
 .sch-free .ic { flex: none; margin-top: 1px; color: var(--text3); }
 .sch-addbtn { width: 100%; justify-content: center; margin-bottom: 4px; }
 .fb-sub:first-child { margin-top: 4px; }
+
+/* строка с несколькими полями справа: на узком экране поля уходят под подпись, к правому краю */
+.row-wrap { flex-wrap: wrap; row-gap: 6px; padding: 4px 0; }
+.row-wrap label { min-width: 170px; }
+.row-ctl { display: flex; gap: 8px; margin-left: auto; }
+.row-ctl .f-chip.f-sel { min-width: 0; }

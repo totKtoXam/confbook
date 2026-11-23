@@ -738,8 +738,8 @@
     const names = S.respSel.map(id => s.people.find(p => p.id === id)).filter(Boolean).map(p => p.name);
     return `${schedulesBlock()}
       <section class="card"><h2>${icon('menu_book', 16)} Загрузка меню</h2>
-      <div class="row"><label for="sMenuDay">Напомнить ответственному<span class="hint">если меню на следующую неделю ещё нет; дальше — каждый день, пока не загрузят</span></label></div>
-      <div class="row">${daySelect('sMenuDay', S.sd.menuDay, 'menuDay')}<span class="muted">в</span>${timeSelect('sMenuTime', S.sd.menuTime, false, 'menuTime')}</div>
+      <div class="row row-wrap"><label for="sMenuDay">Напомнить ответственному<span class="hint">если меню на следующую неделю ещё нет; дальше — каждый день, пока не загрузят</span></label>
+        <span class="row-ctl">${daySelect('sMenuDay', S.sd.menuDay, 'menuDay')}${timeSelect('sMenuTime', S.sd.menuTime, false, 'menuTime')}</span></div>
       </section>
       <section class="card"><h2>${icon('receipt', 16)} Ответственные за ужин</h2>
       ${s.canAssign ? `<div class="rp" id="rp">
