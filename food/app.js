@@ -105,6 +105,7 @@
   // ============ Состояние ============
   const S = {
     data: null, tab: 'order', sel: {},
+    editing: null, // дата ужина, заказ на который сейчас меняют («Изменить заказ»); сделанный заказ без этого — только просмотр
     ordersDate: null, orders: null,
     settings: null,
     menuWeek: null, menuDays: null, // опубликованное меню выбранной недели
@@ -171,15 +172,20 @@
   function header() {
     const d = S.data;
     const notifyTitle = d.me.notify ? 'Напоминать о заказе — включено' : 'Напоминать о заказе — выключено';
-    return `<header class="fb-top">
+    // на телефоне — шапка и вкладки сверху; на компьютере (≥ 1024 px) у ответственного — боковая панель (.fb-side)
+    return `<aside class="fb-side"><header class="fb-top">
       ${logo(36)}
       <div class="fb-title" title="${esc(d.me.name)}"><b>Foodbook</b><span>${esc(dayLong(d.now.date))}</span></div>
-      ${btnIcon('theme', THEMES[themePref][1], THEMES[themePref][2] + ' — нажмите, чтобы сменить')}
+      <div class="fb-acts">${btnIcon('theme', THEMES[themePref][1], THEMES[themePref][2] + ' — нажмите, чтобы сменить')}
       ${btnIcon('notify', d.me.notify ? 'bell' : 'bell_off', notifyTitle, d.me.notify ? 'on' : '')}
-      ${btnIcon('reload', 'refresh', 'Обновить')}
+      ${btnIcon('reload', 'refresh', 'Обновить')}</div>
     </header>` + (manager() ? `<nav class="fb-tabs">${TABS.map(([id, ic, label]) =>
-      `<button class="fb-tab ${S.tab === id ? 'on' : ''}" type="button" data-tab="${id}" title="${label}">${icon(ic, 18)}<span>${label}</span></button>`).join('')}</nav>` : '');
+      `<button class="fb-tab ${S.tab === id ? 'on' : ''}" type="button" data-tab="${id}" title="${label}">${icon(ic, 18)}<span>${label}</span></button>`).join('')}</nav>
+      <div class="fb-me" title="Вы вошли как ${esc(d.me.name)}">${esc(d.me.name)}</div>` : '') + '</aside>';
   }
+  // компьютер: широкий экран — несколько колонок, неделя меню сеткой; смена ширины окна перерисовывает экран
+  const deskMq = matchMedia('(min-width: 1024px)');
+  const desk = () => deskMq.matches;
 
   // ============ Заказ ============
   const toMin = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(s || ''); return m ? +m[1] * 60 + +m[2] : 0; };
@@ -240,11 +246,13 @@
     const t = today();
     let html = dayTabs() + banner();
     if (t.items) {
-      const open = t.state === 'open';
       const saved = savedChoices();
+      const open = t.state === 'open' && (!saved || S.editing === t.date);
       const shown = open ? S.sel : saved;
       // «Комплекс» — основное блюдо в каждой категории одним нажатием; «Свой выбор» — раскрывает категории для замен
-      if (open && t.items.some(i => i.options.length > 1 || t.items.length > 1)) {
+      // на компьютере варианты всех категорий видны сразу (плашками) — переключатель не нужен
+      const flat = open && desk();
+      if (open && !flat && t.items.some(i => i.options.length > 1 || t.items.length > 1)) {
         const cx = same(S.sel, mainSel(t.items));
         html += `<div class="cx" role="radiogroup" aria-label="Состав ужина">
           <button class="cx-b ${cx ? 'on' : ''}" type="button" role="radio" aria-checked="${cx}" data-act="cx-on" title="Основное блюдо в каждой категории">${icon('restaurant', 18)}Комплекс</button>
@@ -254,16 +262,16 @@
         const cat = it.category, main = it.options[0];
         // приём закрыт и заказа нет — просто меню дня (основное блюдо), без отметок
         const cur = shown ? shown[cat] : main;
-        const can = open || it.options.length > 1;
-        const exp = can && S.expanded.has(cat);
+        const can = open || (t.state !== 'open' && it.options.length > 1);
+        const exp = can && (flat || S.expanded.has(cat));
         const tag = !shown ? '' : cur == null ? '<span class="cat-tag none">не нужно</span>'
           : cur === main ? (it.options.length > 1 ? '<span class="cat-tag">основное</span>' : '') : '<span class="cat-tag alt">замена</span>';
         const more = it.options.length > 1 ? `${it.options.length - 1} ${plural(it.options.length - 1, 'замена', 'замены', 'замен')}` : open ? 'можно убрать' : '';
         html += `<section class="card cat ${exp ? 'exp' : ''}">
-          <button class="cat-head" type="button" ${can ? `data-expand="${esc(cat)}" aria-expanded="${exp}"` : 'disabled'}>
+          <button class="cat-head" type="button" ${can && !flat ? `data-expand="${esc(cat)}" aria-expanded="${exp}"` : 'disabled'}>
             <span class="cat-txt"><span class="cat-name">${esc(cat)}</span>
               <span class="cat-pick ${cur == null ? 'none' : ''}">${cur == null ? 'Не нужно' : esc(cur)}</span></span>
-            ${tag}${can ? `<span class="cat-more">${exp ? '' : more}${icon('expand', 20)}</span>` : ''}
+            ${tag}${can && !flat ? `<span class="cat-more">${exp ? '' : more}${icon('expand', 20)}</span>` : ''}
           </button>`;
         if (exp) {
           html += '<div class="cat-opts">' + it.options.map((op, n) => `
@@ -276,7 +284,7 @@
         html += '</section>';
       }
     }
-    return html + weekCard();
+    return `<div class="ord-grid"><div class="ord-main">${html}${orderBar()}</div><div class="ord-side">${weekCard()}</div></div>`;
   }
 
   // дальше в меню: следующие дни, каждый раскрывается
@@ -295,12 +303,18 @@
     const saved = savedChoices();
     const changed = !saved || !same(saved, S.sel);
     const any = Object.values(S.sel).some(Boolean);
-    let left = '';
-    if (!o) left = `<button class="btn-tonal" type="button" data-act="skip" title="Не буду ужинать ${esc(onDay(t.date))}">${icon('cancel')}<span>Не буду</span></button>`;
-    else if (!o.skip) left = `<button class="btn-tonal" type="button" data-act="unorder" title="Отменить заказ">${icon('delete')}</button>`;
-    const label = !o ? 'Заказать' : o.skip ? 'Заказать' : changed ? 'Сохранить изменения' : 'Заказано';
-    return `<div class="fb-bar"><div class="fb-bar-in">${left}
-      <button class="btn-filled" type="button" data-act="order" ${(!changed || !any) ? 'disabled' : ''}>${!changed ? icon('check') : ''}${label}</button></div></div>`;
+    const bar = inner => `<div class="fb-bar"><div class="fb-bar-in">${inner}</div></div>`;
+    // заказ сделан — просмотр: отменить или «Изменить заказ»; в режиме правки — «Отмена» и «Сохранить изменения»
+    if (saved && S.editing !== t.date) {
+      return bar(`<button class="btn-tonal" type="button" data-act="unorder" title="Отменить заказ">${icon('delete')}</button>
+        <button class="btn-filled" type="button" data-act="edit-order" title="Поменять блюда в заказе">${icon('edit')}Изменить заказ</button>`);
+    }
+    if (saved) {
+      return bar(`<button class="btn-tonal" type="button" data-act="edit-cancel" title="Не менять заказ">${icon('close')}<span>Отмена</span></button>
+        <button class="btn-filled" type="button" data-act="order" ${(!changed || !any) ? 'disabled' : ''}>Сохранить изменения</button>`);
+    }
+    const left = !o ? `<button class="btn-tonal" type="button" data-act="skip" title="Не буду ужинать ${esc(onDay(t.date))}">${icon('cancel')}<span>Не буду</span></button>` : '';
+    return bar(`${left}<button class="btn-filled" type="button" data-act="order" ${!any ? 'disabled' : ''}>Заказать</button>`);
   }
 
 
@@ -308,6 +322,7 @@
     await busy(btn, async () => {
       const date = today().date;
       const r = await api('PUT', 'api/order', { date, ...body });
+      S.editing = null;
       S.data.orders[date] = r.order;
       if (date === S.data.today.date) S.data.order = r.order;
       S.expanded.clear();
@@ -331,7 +346,7 @@
     const st = dd.state === 'noorder' ? 'На этот день заказ не принимают' + (dd.schedule ? ` (расписание «${esc(dd.schedule)}»)` : ' — нет расписания')
       : dd.state === 'open' ? `Приём идёт до ${esc(dd.close)}` : dd.state === 'soon' ? `Приём с ${esc(dd.open)} до ${esc(dd.close)}`
         : dd.state === 'later' ? `Приём${on}, с ${esc(dd.open)} до ${esc(dd.close)}` : `Приём закрыт${on ? ` (был${on})` : ''}`;
-    let html = nav + `<div class="stat"><div><b>${s.orders.length}</b><span>заказали</span></div><div><b>${s.skipped.length}</b><span>не будут</span></div><div><b>${s.silent.length}</b><span>не ответили</span></div></div>`;
+    let html = nav + `<div class="ords-grid"><div class="ords-col"><div class="stat"><div><b>${s.orders.length}</b><span>заказали</span></div><div><b>${s.skipped.length}</b><span>не будут</span></div><div><b>${s.silent.length}</b><span>не ответили</span></div></div>`;
     // сводка уходит сама в момент закрытия приёма — показываем кому и когда
     const a = s.auto || {};
     const who = a.to ? `${a.toCount > 1 ? 'ответственным' : 'ответственному'} — ${esc(a.to)}` : 'администраторам';
@@ -345,7 +360,7 @@
     const rows = s.totals.filter(t => t.dishes.length);
     html += rows.length ? `<table class="tot">${rows.map(t => `<tr><th colspan="2">${esc(t.category)}</th></tr>` +
       t.dishes.map(d => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td></tr>`).join('')).join('')}</table>` : '<div class="empty">Заказов пока нет.</div>';
-    html += '</section>';
+    html += '</section></div><div class="ords-col">';
     if (s.orders.length) {
       html += `<section class="card"><h2>По сотрудникам · ${s.orders.length}</h2>` + s.orders.map(o => `<div class="person"><b>${esc(o.name)}</b>
         <span>${personLine(s.items, o.choices)}</span></div>`).join('') + '</section>';
@@ -355,7 +370,7 @@
       html += `<section class="card"><h2>Не ответили · ${s.silent.length}</h2><div class="wk-line">${esc(s.silent.map(u => u.name).join(', '))}</div>
         <div class="small muted" style="margin-top:6px">Те, кто хоть раз открывал Foodbook.</div></section>`;
     }
-    return html;
+    return html + '</div></div>';
   }
 
   // заказ одной строкой: всё основное — «Основное меню», иначе замены выделены, пропущенное — «без …»
@@ -497,6 +512,15 @@
       const ds = [0, 1, 2, 3, 4, 5, 6].map(n => addDays(S.menuWeek, n)).map(date => S.menuDays.find(d => d.date === date) || { date, items: null });
       const has = ds.filter(d => d.items);
       const cur = ds.find(d => d.date === S.menuDay) || has.find(d => d.date === now) || has.find(d => d.date > now) || has[0];
+      if (desk()) {
+        // таблица как в файле меню: День (на все его строки) · Категория · Блюдо · Варианты
+        return html + `<div class="wt-wrap"><table class="wt"><thead><tr><th>День</th><th>Категория</th><th>Наименование блюда</th><th>Вариант</th></tr></thead>${ds.map(d => {
+          const n = (S.menuOrders || {})[d.date], rows = d.items || [null];
+          const day = `<th class="wt-day" scope="rowgroup" rowspan="${rows.length}"><b>${esc(dayShort(d.date))}</b>${d.date === now ? '<span class="cat-tag">сегодня</span>' : ''}${n ? `<div class="muted small">${ordersText(n)}</div>` : ''}</th>`;
+          return `<tbody class="${d.items ? '' : 'none'}${d.date === now ? ' today' : ''}${isPast(d.date) ? ' past' : ''}">${rows.map((it, i) => `<tr class="${it && it.options.length > 1 ? 'alt' : ''}">${i ? '' : day}${it
+            ? `<td>${esc(it.category)}</td><td>${esc(it.options[0])}</td><td>${it.options.length > 1 ? it.options.slice(1).map(esc).join(', ') : '—'}</td>`
+            : '<td class="wt-none" colspan="3">Меню нет</td>'}</tr>`).join('')}</tbody>`; }).join('')}</table></div></section>`;
+      }
       html += `<div class="dchips" role="tablist">${ds.map(d => `<button class="dchip ${d === cur ? 'on' : ''} ${d.items ? '' : 'none'}" type="button" role="tab"
         aria-selected="${d === cur}" data-act="mday:${d.date}" title="${esc(dayLong(d.date))}${d.items ? '' : ' — меню нет'}"><span>${WD2[weekday(d.date) - 1]}</span><b>${Number(d.date.slice(8))}</b></button>`).join('')}</div>
         <div class="dm-day">${esc(dayLong(cur.date))}${cur.date === now ? ' · сегодня' : ''}${(S.menuOrders || {})[cur.date] ? ' · ' + ordersText(S.menuOrders[cur.date]) : ''}</div>` +
@@ -510,10 +534,11 @@
     const pub = e.pub || {}, orders = e.orders || {};
     const hit = changedWithOrders(e);
     let html = `<section class="card"><h2>${icon('edit', 16)} Проверка перед публикацией<span class="spacer"></span>${btnIcon('ed-cancel', 'close', 'Отменить загрузку')}</h2>
-      <div class="small muted" style="margin-bottom:10px">Источник: ${esc(e.source)}. Звёздочка — основное блюдо (оно отмечено у сотрудников заранее). Неверно разделённые варианты исправьте прямо здесь.</div>
+      <div class="small muted" style="margin-bottom:10px">Источник: ${esc(e.source)}. ${desk() ? 'Наименование блюда — основное (оно отмечено у сотрудников заранее), варианты — плашками: текст правится прямо в плашке, × убирает, в «+ вариант» Enter добавляет.' : 'Звёздочка — основное блюдо (оно отмечено у сотрудников заранее).'} Неверно разделённые варианты исправьте прямо здесь.</div>
       <div class="week-nav">${weekOpen(addDays(e.monday, -7)) ? btnIcon('eweek-prev', 'left', 'На неделю раньше') : '<span class="icon-btn" aria-hidden="true"></span>'}<b>Неделя ${esc(weekLabel(e.monday))}</b>${btnIcon('eweek-next', 'right', 'На неделю позже')}</div>` +
       (hit.length ? `<div class="banner warn">${icon('info')}<div><div>Уже есть заказы: ${hit.map(x => `${esc(dayShort(x.date))} — ${ordersText(orders[x.date])}`).join(', ')}</div>
         <div class="sub">Заказы останутся как есть, заказавшим придёт «Меню обновлено» с кнопкой «Проверить заказ». Убранное блюдо останется в их заказе, пока его не поменяют.</div></div></div>` : '');
+    if (desk()) return html + editorTable(e) + '</section>';
     // дни — вкладками, на экране один день; категории свёрнуты в строку «название · основное · сколько вариантов»
     const di = Math.min(e.cur || 0, e.days.length - 1);
     html += `<div class="dchips" role="tablist">${e.days.map((d, i) => {
@@ -555,6 +580,38 @@
       : 'Меню на этот день нет. Чтобы добавить — включите переключатель и заполните категории.'}</div>`;
     html += '</div>';
     return html + '</section>';
+  }
+  // десктоп: та же таблица, что у опубликованного меню, только ячейки — поля ввода; варианты — плашки (каждую можно
+  // поправить или убрать) и поле «+ вариант»: Enter или уход из поля добавляет; вставка «А, Б; В» — сразу несколько
+  // (запятая перед цифрой — как в «0,300» — не делит, как и при загрузке таблицы)
+  const splitAlts = v => v.split(/;|,(?!\d)/).map(x => x.trim()).filter(Boolean);
+  const chipSize = v => Math.max(3, v.length + 1);
+  function addAlts(t, refocus) {
+    const [d, i] = t.dataset.edAdd.split(':').map(Number), add = splitAlts(t.value);
+    if (!add.length || !S.editor) return;
+    t.value = ''; // после Enter браузер шлёт ещё и change — пустое поле второй раз не добавит
+    S.editor.days[d].items[i].options.push(...add);
+    render();
+    if (refocus) root.querySelector(`[data-ed-add="${d}:${i}"]`)?.focus();
+  }
+  function editorTable(e) {
+    const orders = e.orders || {}, now = S.data.now.date;
+    return `<div class="wt-wrap"><table class="wt wt-ed"><thead><tr><th>День</th><th>Категория</th><th>Наименование блюда</th><th>Вариант</th><th aria-label="Действия"></th></tr></thead>${e.days.map((d, di) => {
+      const date = edDate(e, d), past = isPast(date), live = d.on && !past;
+      const rows = live && d.items.length ? d.items : [null];
+      const day = `<th class="wt-day" scope="rowgroup" rowspan="${rows.length}">
+        <div class="wt-day-h">${past ? '' : `<input type="checkbox" class="switch sm" data-ed-on="${di}" ${d.on ? 'checked' : ''} title="Публиковать этот день" aria-label="Публиковать ${esc(dayShort(date))}">`}<b>${esc(dayShort(date))}</b></div>
+        ${date === now ? '<span class="cat-tag">сегодня</span>' : ''}
+        ${orders[date] ? `<div class="small warn-text">${ordersText(orders[date])}</div>` : ''}
+        ${live ? `<button class="btn-text sm" type="button" data-act="ed-addcat:${di}" title="Добавить категорию">${icon('add', 16)}Категория</button>` : ''}</th>`;
+      const row = (it, ii) => !it
+        ? `<td class="wt-none" colspan="4">${past ? 'День прошёл — меню не меняется' + (d.on && d.items.length ? ', не опубликуется' : '') : d.items.length ? 'Не публикуется — включите переключатель' : 'Меню нет — включите переключатель, чтобы добавить'}</td>`
+        : `<td><input class="cell" data-ed-cat="${di}:${ii}" value="${esc(it.category)}" placeholder="Категория" aria-label="Категория"></td>
+          <td><input class="cell" data-ed-opt="${di}:${ii}:0" value="${esc(it.options[0] || '')}" placeholder="Основное блюдо" aria-label="Основное блюдо"></td>
+          <td><div class="vchips">${it.options.map((op, oi) => oi ? `<span class="vchip"><input class="vchip-in" data-ed-opt="${di}:${ii}:${oi}" value="${esc(op)}" size="${chipSize(op)}" aria-label="Вариант"><button class="vchip-x" type="button" data-act="ed-delopt:${di}:${ii}:${oi}" title="Убрать «${esc(op)}»" aria-label="Убрать вариант">${icon('close', 14)}</button></span>` : '').join('')}<input class="vchip-add" data-ed-add="${di}:${ii}" placeholder="+ вариант" aria-label="Добавить вариант"></div></td>
+          <td class="wt-act">${btnIcon(`ed-delcat:${di}:${ii}`, 'delete', 'Убрать категорию', 'sm')}</td>`;
+      return `<tbody class="${live ? '' : 'none'}${date === now ? ' today' : ''}">${rows.map((it, ii) => `<tr>${ii ? '' : day}${row(it, ii)}</tr>`).join('')}</tbody>`;
+    }).join('')}</table></div>`;
   }
   function editorBar() {
     if (!S.editor) return '';
@@ -724,7 +781,7 @@
     const list = S.sd.list;
     const free = [1, 2, 3, 4, 5, 6, 7].filter(d => !list.some(x => x.days.includes(d)));
     return `<h3 class="fb-sub">${icon('time', 16)} Приём заказов</h3>
-      ${list.map(scheduleCard).join('')}
+      <div class="sch-grid">${list.map(scheduleCard).join('')}</div>
       ${free.length ? `<div class="sch-free">${icon('info', 16)}<span>${list.length ? `${esc(wdList(free))} — без расписания: в эти дни ужин не заказывают`
         : 'Расписаний нет — ужин не заказывают ни в какой день'}</span></div>` : ''}
       <button class="btn-tonal sch-addbtn" type="button" data-act="sch-add" title="Добавить расписание приёма">${icon('add')}<span>Расписание</span></button>`;
@@ -737,7 +794,7 @@
     if (!S.sd) S.sd = sdFrom(c);
     const names = S.respSel.map(id => s.people.find(p => p.id === id)).filter(Boolean).map(p => p.name);
     return `${schedulesBlock()}
-      <section class="card"><h2>${icon('menu_book', 16)} Загрузка меню</h2>
+      <div class="set-grid"><section class="card"><h2>${icon('menu_book', 16)} Загрузка меню</h2>
       <div class="row row-wrap"><label for="sMenuDay">Напомнить ответственному<span class="hint">если меню на следующую неделю ещё нет; дальше — каждый день, пока не загрузят</span></label>
         <span class="row-ctl">${daySelect('sMenuDay', S.sd.menuDay, 'menuDay')}${timeSelect('sMenuTime', S.sd.menuTime, false, 'menuTime')}</span></div>
       </section>
@@ -751,7 +808,7 @@
         <div class="small muted" style="margin-top:8px">Загружают меню, получают сводку и меняют эти настройки. Назначает администратор.</div>`
         : `<div class="row">${esc(names.length ? names.join(', ') : 'Не назначены — сводку получают администраторы')}</div>`}
       </section>
-      <button class="btn-filled" type="button" data-act="save-settings" style="width:100%;height:46px;background:var(--food);color:#fff">${icon('check')}Сохранить</button>`;
+      </div><button class="btn-filled set-save" type="button" data-act="save-settings">${icon('check')}Сохранить</button>`;
   }
   async function saveSettings(btn) {
     const d = S.sd;
@@ -815,6 +872,11 @@
   }
   root.addEventListener('focusin', ev => { if (ev.target.id === 'rpQ') { rp.open = true; rpRender(); } });
   root.addEventListener('input', ev => { if (ev.target.id === 'rpQ') { rp.open = true; rp.active = 0; rpRender(); } });
+  // варианты в таблице редактора: Enter в «+ вариант» — добавить и остаться в поле; уход из поля — тоже добавить
+  root.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' && ev.target.dataset.edAdd) { ev.preventDefault(); addAlts(ev.target, true); }
+  });
+  root.addEventListener('change', ev => { if (ev.target.dataset.edAdd) addAlts(ev.target, false); });
   root.addEventListener('keydown', ev => {
     if (ev.target.id !== 'rpQ') return;
     const k = ev.key;
@@ -890,12 +952,12 @@
     closeMenu();
     if (!S.data.me.fullName) { root.innerHTML = nameView(); return; }
     const tab = manager() ? S.tab : 'order';
-    let body = '', bar = '';
-    if (tab === 'order') { body = orderView(); bar = orderBar(); }
+    let body = '';
+    if (tab === 'order') body = orderView();
     else if (tab === 'orders') body = ordersView();
-    else if (tab === 'menu') { body = menuView(); bar = editorBar(); }
+    else if (tab === 'menu') body = menuView() + editorBar();
     else body = settingsView();
-    root.innerHTML = header() + body + bar;
+    root.innerHTML = `<div class="fb-shell${manager() ? '' : ' solo'}">${header()}<main class="fb-main fb-${tab}">${body}</main></div>`;
   }
   function message(title, text, link) {
     root.innerHTML = `<div class="fb-center"><div>${logo(56, 'margin:0 auto 12px')}
@@ -952,10 +1014,12 @@
       case 'unorder': await busy(b, async () => {
         const date = today().date;
         await api('DELETE', 'api/order?date=' + date);
-        S.data.orders[date] = null; if (date === S.data.today.date) S.data.order = null;
+        S.data.orders[date] = null; S.editing = null; if (date === S.data.today.date) S.data.order = null;
         S.sel = mainSel(today().items); snack('Заказ отменён'); render();
       }); break;
-      case 'oday': if (a[0] !== S.cur) { S.cur = a[0]; resetSel(); S.expanded.clear(); haptic(); render(); } break;
+      case 'edit-order': S.editing = today().date; resetSel(); S.expanded.clear(); haptic(); render(); break;
+      case 'edit-cancel': S.editing = null; resetSel(); S.expanded.clear(); haptic(); render(); break;
+      case 'oday': if (a[0] !== S.cur) { S.cur = a[0]; S.editing = null; resetSel(); S.expanded.clear(); haptic(); render(); } break;
       case 'day-prev': case 'day-next':
         S.ordersDate = addDays(S.ordersDate, act === 'day-prev' ? -1 : 1); S.orders = null; render();
         await busy(null, loadOrders); render(); break;
@@ -1032,6 +1096,7 @@
     const t = ev.target, ed = S.editor;
     if (t.dataset.edCat && ed) { const [d, i] = t.dataset.edCat.split(':').map(Number); ed.days[d].items[i].category = t.value; }
     if (t.dataset.edOpt && ed) { const [d, i, o] = t.dataset.edOpt.split(':').map(Number); ed.days[d].items[i].options[o] = t.value; }
+    if (t.classList.contains('vchip-in')) t.size = chipSize(t.value);
     if (t.dataset.sd && t.dataset.sd.startsWith('name:')) sdSet(t.dataset.sd, t.value);
   });
   root.addEventListener('change', async ev => {
@@ -1154,5 +1219,6 @@
       for (const el of root.querySelectorAll('.dl')) el.textContent = leftText(toMin(t.close) - nowMin());
     }, 20000);
   }
+  deskMq.addEventListener('change', () => { if (S.data && !menuEl) render(); });
   start();
 })();

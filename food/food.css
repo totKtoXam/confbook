@@ -267,3 +267,100 @@ details.wk-day .dm { padding: 0 0 4px; }
 .row-wrap label { min-width: 170px; }
 .row-ctl { display: flex; gap: 8px; margin-left: auto; }
 .row-ctl .f-chip.f-sel { min-width: 0; }
+
+/* ============ Раскладка: телефон по умолчанию, компьютер — от 1024 px ============ */
+.fb-side, .fb-acts { display: contents; }
+.fb-me { display: none; }
+.set-grid { margin-top: 12px; }
+.set-save { width: 100%; height: 46px; background: var(--food); color: #fff; }
+
+@media (min-width: 1024px) {
+  .fb { max-width: 1320px; padding: 0 28px 32px; }
+  .fb-main { min-width: 0; padding-top: 4px; }
+
+  /* у ответственного — боковая панель: логотип, вкладки списком, кнопки темы и уведомлений, кто вошёл */
+  .fb-shell:not(.solo) { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 32px; align-items: start; }
+  .fb-shell:not(.solo) .fb-side { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh; padding: 20px 0; }
+  .fb-shell:not(.solo) .fb-main { padding-top: 20px; }
+  .fb-shell:not(.solo) .fb-top { position: static; flex-wrap: wrap; padding: 0 4px 16px; }
+  .fb-shell:not(.solo) .fb-title { flex: 1 1 calc(100% - 48px); }
+  .fb-shell:not(.solo) .fb-acts { display: flex; gap: 4px; width: 100%; margin-top: 10px; }
+  .fb-shell:not(.solo) .fb-tabs { position: static; flex-direction: column; gap: 2px; padding: 0; }
+  .fb-shell:not(.solo) .fb-tab { flex: none; height: 44px; justify-content: flex-start; padding: 0 14px; gap: 12px; font-size: 14px; }
+  .fb-shell:not(.solo) .fb-me { display: block; margin-top: auto; padding: 12px 14px 0; border-top: 1px solid var(--line-soft); font-size: 13px; color: var(--text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* у сотрудника — без панели: шапка сверху, содержимое по центру */
+  .fb-shell.solo { max-width: 1080px; margin: 0 auto; }
+
+  /* нижняя панель с кнопкой — внутри колонки, прилипает к низу окна */
+  .fb-bar { position: sticky; left: auto; right: auto; bottom: 16px; margin-top: 8px; border: 1px solid var(--line-soft); border-radius: 14px; padding: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .12); }
+  .fb-bar-in { max-width: none; }
+  .fb-bar .btn-filled { flex: none; min-width: 240px; margin-left: auto; }
+  body:has(.fb-bar) .snackbar { bottom: 24px; }
+
+  /* ужин: слева выбор, справа — дальше в меню */
+  .ord-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; align-items: start; }
+  .ord-side { position: sticky; top: 20px; }
+  .ord-side .fb-sub:first-child { margin-top: 0; }
+
+  /* заказы: слева итог, справа люди */
+  .ords-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .fb-orders .datebar { max-width: 520px; margin: 0 auto 16px; }
+
+  /* меню: неделя сеткой */
+  .load-row { max-width: 760px; }
+  .wt-wrap { overflow-x: auto; margin-top: 12px; border: 1px solid var(--line-soft); border-radius: 12px; }
+  .wt { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .wt th, .wt td { text-align: left; vertical-align: middle; padding: 6px 12px; border-top: 1px solid var(--line-soft); }
+  .wt td, .wt th + th { border-left: 1px solid var(--line-soft); }
+  .wt thead th { border-top: 0; font-size: 12px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .04em; background: var(--bg); }
+  .wt tbody { border-top: 2px solid var(--outline); }
+  .wt tbody td:nth-child(2) { white-space: nowrap; }
+  .wt tr.alt td { font-weight: 700; }
+  .wt tr:not(.alt) td:last-child { color: var(--text3); }
+  .wt-day { width: 130px; white-space: nowrap; font-weight: 400; text-align: center !important; background: var(--bg); }
+  .wt-day .cat-tag { display: inline-block; margin-top: 4px; }
+  .wt-day b { display: block; }
+  .wt-none { color: var(--text3); }
+  .wt tbody.today .wt-day { box-shadow: inset 3px 0 0 var(--food); color: var(--food); }
+  .wt tbody.none, .wt tbody.past { opacity: .6; }
+  .wt-ed td { padding: 2px 4px; }
+  .wt-ed td.wt-none { padding: 10px 12px; }
+  .wt-ed .cell { width: 100%; min-width: 0; font: inherit; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 6px 8px; }
+  .wt-ed .cell:hover { border-color: var(--line); }
+  .wt-ed .cell:focus { outline: none; border-color: var(--food); background: var(--field); }
+  .wt-ed .wt-act { width: 44px; text-align: center; }
+  .vchips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 4px; }
+  .vchip { display: inline-flex; align-items: center; background: var(--field); border: 1px solid transparent; border-radius: 999px; padding: 0 2px 0 10px; }
+  .vchip:focus-within { border-color: var(--food); }
+  .vchip-in { font: inherit; font-size: 13px; color: var(--text); background: none; border: 0; outline: none; padding: 4px 0; min-width: 2ch; }
+  .vchip-x { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: none; color: var(--text3); cursor: pointer; }
+  .vchip-x:hover { background: var(--line); color: var(--text); }
+  .vchip-add { font: inherit; font-size: 13px; color: var(--text); background: none; border: 1px dashed var(--line); border-radius: 999px; padding: 4px 10px; width: 110px; outline: none; }
+  .vchip-add:focus { border-style: solid; border-color: var(--food); width: 180px; }
+  .wt-ed .wt-day { vertical-align: top; padding-top: 10px; }
+  .wt-ed .warn-text { color: var(--err); font-weight: 600; }
+  .wt-day-h { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .wt-ed .wt-day .btn-text { margin-top: 6px; }
+  .wt-ed tbody.none { opacity: 1; }
+  .wt-ed tbody.none td { color: var(--text3); }
+  .fb-menu .week-nav { max-width: 520px; margin: 0 auto; }
+  .fb-menu .dchips { max-width: 760px; }
+
+  /* настройки: карточки в две колонки, «Сохранить» прилипает к низу */
+  .sch-grid, .set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; align-items: start; }
+  .sch-grid .card, .set-grid .card { margin: 0; }
+  .sch-addbtn { width: auto; padding: 0 18px; }
+  .set-grid { margin: 20px 0 16px; }
+  .set-save { position: sticky; bottom: 16px; width: auto; min-width: 240px; padding: 0 24px; display: flex; margin-left: auto; box-shadow: 0 6px 24px rgb(0 0 0 / .15); }
+}
+@media (min-width: 1024px) {
+  /* ужин на компьютере: варианты — плашками в строку под названием категории */
+  .fb-order .cat.exp .cat-head { min-height: 0; padding-bottom: 6px; }
+  .fb-order .cat.exp .cat-opts { display: flex; flex-wrap: wrap; gap: 6px; border-top: 0; padding: 0 12px 12px; }
+  .fb-order .cat.exp .opt { width: auto; min-height: 38px; padding: 6px 12px 6px 8px; border: 1px solid var(--line); font-size: 14px; }
+  .fb-order .cat.exp .opt + .opt { margin-top: 0; }
+  .fb-order .cat.exp .opt.on { border-color: var(--food); }
+  .fb-order .cat.exp .opt .mark { width: 18px; height: 18px; }
+  .fb-order .cat.exp .opt .tag { margin-left: 4px; }
+}
