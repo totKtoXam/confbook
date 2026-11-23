@@ -114,8 +114,11 @@
     parseErr: '',
   };
   const manager = () => !!(S.data && S.data.me.manager);
-  const today = () => S.data.today;
-  const savedChoices = () => (S.data.order && !S.data.order.skip ? S.data.order.choices : null);
+  // выбранный на экране заказа ужин: сегодняшний или любой, заказ на который принимают сегодня (в пятницу — и на выходные)
+  const today = () => (S.data.days || []).find(d => d.date === S.cur) || S.data.today;
+  const curOrder = () => (S.data.orders || {})[today().date] || null;
+  const savedChoices = () => { const o = curOrder(); return o && !o.skip ? o.choices : null; };
+  const orderTabs = () => (S.data.days || []).filter(d => d.items);
   const mainSel = items => Object.fromEntries(items.map(i => [i.category, i.options[0]]));
   // сравнение по категориям меню: база (jsonb) возвращает ключи в своём порядке
   const same = (a, b) => (today().items || []).every(i => ((a || {})[i.category] || null) === ((b || {})[i.category] || null));
@@ -123,6 +126,16 @@
   async function load() {
     S.data = await api('GET', 'api/state');
     S.loadedAt = Date.now();
+    S.data.orders = S.data.orders || { [S.data.today.date]: S.data.order };
+    // день остаётся прежним, пока он в списке; иначе — первый открытый без заказа, первый открытый, первый с меню
+    const tabs = orderTabs();
+    if (!tabs.some(d => d.date === S.cur)) {
+      const open = tabs.filter(d => d.state === 'open');
+      S.cur = (open.find(d => !S.data.orders[d.date]) || open[0] || tabs[0] || S.data.today).date;
+    }
+    resetSel();
+  }
+  function resetSel() {
     const t = today();
     S.sel = t.items ? { ...(savedChoices() || mainSel(t.items)) } : {};
     if (t.items) for (const i of t.items) if (!(i.category in S.sel)) S.sel[i.category] = null;
@@ -183,25 +196,49 @@
     ? `<div class="dm-alts">${i.options.slice(1).map(o => `<span>${esc(o)}</span>`).join('')}</div>` : ''}</div></div>`).join('') + '</div>';
   const WD2 = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
+  // день словами: «сегодня», «завтра», «в субботу, 28 ноября» / «на сегодня», «на субботу, 28 ноября»
+  const WD_ACC = ['понедельник', 'вторник', 'среду', 'четверг', 'пятницу', 'субботу', 'воскресенье'];
+  const relDay = ymd => { const n = S.data.now.date; return ymd === n ? 'сегодня' : ymd === addDays(n, 1) ? 'завтра' : ymd === addDays(n, -1) ? 'вчера' : ''; };
+  const wdDate = ymd => `${WD_ACC[weekday(ymd) - 1]}, ${fmt(ymd, { day: 'numeric', month: 'long' })}`;
+  const onDay = ymd => relDay(ymd) || `в${weekday(ymd) === 2 ? 'о' : ''} ${wdDate(ymd)}`;
+  const forDay = ymd => (relDay(ymd) && relDay(ymd) !== 'вчера' ? 'на ' + relDay(ymd) : 'на ' + wdDate(ymd));
+
   function banner() {
-    const t = today(), o = S.data.order;
+    const t = today(), o = curOrder(), now = S.data.now.date;
     const ordered = o && !o.skip;
+    const fd = forDay(t.date), od = onDay(t.date);
     const b = (cls, ic, title, sub = '') => `<div class="banner ${cls}">${icon(ic)}<div><div>${title}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div>`;
     const left = `<span class="dl">${leftText(toMin(t.close) - nowMin())}</span>`;
-    if (t.state === 'nomenu') return b('nomenu', 'info', 'На сегодня меню нет', 'Ужин не заказывают. Меню появится здесь, когда его загрузят.');
-    if (t.state === 'soon') return b('soon', 'time', `Приём заказов — с ${esc(t.open)} до ${esc(t.close)}`, 'Меню на сегодня — ниже.');
+    if (t.state === 'nomenu') return b('nomenu', 'info', `${cap(fd)} меню нет`, 'Ужин не заказывают. Меню появится здесь, когда его загрузят.');
+    if (t.state === 'noorder') return b('nomenu', 'info', `${cap(od)} ужин не заказывают`, 'Меню — ниже.');
+    if (t.state === 'later') return b('soon', 'time', `Заказ ${fd} — ${onDay(t.orderDate)}, с ${esc(t.open)} до ${esc(t.close)}`, 'Меню — ниже.');
+    if (t.state === 'soon') return b('soon', 'time', `Приём заказов ${fd} — с ${esc(t.open)} до ${esc(t.close)}`, 'Меню — ниже.');
     if (t.state === 'closed') {
-      return b('closed', 'time', `Приём заказов закрыт в ${esc(t.close)}`,
-        ordered ? 'Ваш заказ — ниже.' : o && o.skip ? 'Вы отметили, что не будете ужинать.' : 'Вы сегодня не заказывали.');
+      return b('closed', 'time', t.orderDate && t.orderDate !== now ? `Заказ ${fd} принимали ${onDay(t.orderDate)} до ${esc(t.close)}` : `Приём заказов закрыт в ${esc(t.close)}`,
+        ordered ? 'Ваш заказ — ниже.' : o && o.skip ? 'Вы отметили, что не будете ужинать.' : t.date === now ? 'Вы сегодня не заказывали.' : `Вы не заказывали ужин ${fd}.`);
     }
-    if (ordered) return b('ok', 'check', 'Заказ принят', `Изменить можно до ${esc(t.close)} · осталось ${left}`);
-    if (o && o.skip) return b('closed', 'cancel', 'Вы не будете ужинать', `Передумаете — выберите блюда до ${esc(t.close)}`);
-    return b('open', 'time', `Закажите ужин до ${esc(t.close)} · осталось ${left}`, 'Основное меню уже отмечено — нажмите «Заказать» или замените блюдо.');
+    if (ordered) return b('ok', 'check', t.date === now ? 'Заказ принят' : `Ужин ${fd} заказан`, `Изменить можно до ${esc(t.close)} · осталось ${left}`);
+    if (o && o.skip) return b('closed', 'cancel', `Вы не будете ужинать ${od}`, `Передумаете — выберите блюда до ${esc(t.close)}`);
+    return b('open', 'time', `Закажите ужин ${fd} до ${esc(t.close)} · осталось ${left}`, 'Основное меню уже отмечено — нажмите «Заказать» или замените блюдо.');
+  }
+
+  // несколько ужинов с приёмом сегодня (в пятницу — пятница, суббота, воскресенье) — вкладками по дням
+  function dayTabs() {
+    const tabs = orderTabs();
+    if (tabs.length < 2) return '';
+    const cur = today().date;
+    return `<div class="dchips" role="tablist" aria-label="День ужина">${tabs.map(d => {
+      const o = S.data.orders[d.date], on = d.date === cur;
+      const live = d.state === 'open' || d.state === 'soon';
+      const what = o ? (o.skip ? ' — не буду ужинать' : ' — заказано') : live ? '' : ' — приём закрыт';
+      return `<button class="dchip ${on ? 'on' : ''} ${live || o ? '' : 'none'}" type="button" role="tab" aria-selected="${on}" data-act="oday:${d.date}"
+        title="${esc(dayLong(d.date) + what)}"><span>${WD2[weekday(d.date) - 1]}</span><b>${Number(d.date.slice(8))}</b>${o ? `<i class="dchip-ok">${icon(o.skip ? 'cancel' : 'check', 12)}</i>` : ''}</button>`;
+    }).join('')}</div>`;
   }
 
   function orderView() {
     const t = today();
-    let html = banner();
+    let html = dayTabs() + banner();
     if (t.items) {
       const open = t.state === 'open';
       const saved = savedChoices();
@@ -244,7 +281,8 @@
 
   // дальше в меню: следующие дни, каждый раскрывается
   function weekCard() {
-    const days = (S.data.week || []).filter(d => d.date > S.data.now.date);
+    const tabs = new Set(orderTabs().map(d => d.date));
+    const days = (S.data.week || []).filter(d => d.date > S.data.now.date && !tabs.has(d.date));
     if (!days.length) return '';
     return `<h3 class="fb-sub">${icon('menu_book', 16)} Дальше в меню</h3><section class="card wk">` + days.map(d => `
       <details class="wk-day"><summary><b>${esc(dayShort(d.date))}</b><span>${esc(d.items.map(i => i.options[0]).join(' · '))}</span>${icon('expand', 18)}</summary>
@@ -252,13 +290,13 @@
   }
 
   function orderBar() {
-    const t = today(), o = S.data.order;
+    const t = today(), o = curOrder();
     if (!t.items || t.state !== 'open') return '';
     const saved = savedChoices();
     const changed = !saved || !same(saved, S.sel);
     const any = Object.values(S.sel).some(Boolean);
     let left = '';
-    if (!o) left = `<button class="btn-tonal" type="button" data-act="skip" title="Не буду ужинать сегодня">${icon('cancel')}<span>Не буду</span></button>`;
+    if (!o) left = `<button class="btn-tonal" type="button" data-act="skip" title="Не буду ужинать ${esc(onDay(t.date))}">${icon('cancel')}<span>Не буду</span></button>`;
     else if (!o.skip) left = `<button class="btn-tonal" type="button" data-act="unorder" title="Отменить заказ">${icon('delete')}</button>`;
     const label = !o ? 'Заказать' : o.skip ? 'Заказать' : changed ? 'Сохранить изменения' : 'Заказано';
     return `<div class="fb-bar"><div class="fb-bar-in">${left}
@@ -268,8 +306,10 @@
 
   async function saveOrder(btn, body) {
     await busy(btn, async () => {
-      const r = await api('PUT', 'api/order', { date: today().date, ...body });
-      S.data.order = r.order;
+      const date = today().date;
+      const r = await api('PUT', 'api/order', { date, ...body });
+      S.data.orders[date] = r.order;
+      if (date === S.data.today.date) S.data.order = r.order;
       S.expanded.clear();
       haptic('success');
       snack(body.skip ? 'Отметил: не будете ужинать' : 'Заказ принят');
@@ -287,12 +327,16 @@
     const nav = `<div class="datebar">${btnIcon('day-prev', 'left', 'Предыдущий день')}<b>${esc(dayLong(S.ordersDate))}</b>${btnIcon('day-next', 'right', 'Следующий день')}</div>`;
     if (!s) return nav + '<div class="fb-center"><span class="spinner"></span></div>';
     if (!s.items.length) return nav + '<div class="card empty">На этот день меню нет.</div>';
-    const st = s.day.state === 'open' ? `Приём идёт до ${esc(s.day.close)}` : s.day.state === 'soon' ? `Приём с ${esc(s.day.open)}` : s.day.state === 'later' ? 'Приём ещё не начался' : 'Приём закрыт';
+    const dd = s.day, on = dd.orderDate && dd.orderDate !== S.data.now.date ? ` ${onDay(dd.orderDate)}` : '';
+    const st = dd.state === 'noorder' ? 'На этот день заказ не принимают' + (dd.schedule ? ` (расписание «${esc(dd.schedule)}»)` : ' — нет расписания')
+      : dd.state === 'open' ? `Приём идёт до ${esc(dd.close)}` : dd.state === 'soon' ? `Приём с ${esc(dd.open)} до ${esc(dd.close)}`
+        : dd.state === 'later' ? `Приём${on}, с ${esc(dd.open)} до ${esc(dd.close)}` : `Приём закрыт${on ? ` (был${on})` : ''}`;
     let html = nav + `<div class="stat"><div><b>${s.orders.length}</b><span>заказали</span></div><div><b>${s.skipped.length}</b><span>не будут</span></div><div><b>${s.silent.length}</b><span>не ответили</span></div></div>`;
     // сводка уходит сама в момент закрытия приёма — показываем кому и когда
-    const a = s.auto || {}, isToday = S.ordersDate === S.data.now.date;
+    const a = s.auto || {};
     const who = a.to ? `${a.toCount > 1 ? 'ответственным' : 'ответственному'} — ${esc(a.to)}` : 'администраторам';
-    const note = isToday && (s.day.state === 'open' || s.day.state === 'soon') ? `В ${esc(a.at)} приём закроется, и сводка с файлом сама уйдёт в бот ${who}`
+    const live = dd.state === 'open' || dd.state === 'soon' || dd.state === 'later';
+    const note = live ? `${on ? cap(on.trim()) + ' в' : 'В'} ${esc(a.at)} приём закроется, и сводка с файлом сама уйдёт в бот ${who}`
       : a.sent ? `Сводка с файлом ушла в бот ${who}` : st;
     html += `<section class="card"><h2>Итого <span class="spacer"></span>
       ${btnIcon('download-summary', 'download', 'Скачать сводку — файл xlsx')}
@@ -565,14 +609,28 @@
   const TIMES = [];
   for (let m = 0; m < 1440; m += 15) TIMES.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
   const MENU_DAYS = WEEKDAYS.map((w, i) => ({ value: String(i + 1), label: 'в ' + (w === 'среда' ? 'среду' : w === 'пятница' ? 'пятницу' : w === 'суббота' ? 'субботу' : w) }));
-  function timeSelect(id, value, disabled = false) {
-    return `<button type="button" class="f-chip f-time" id="${id}" data-menu="time" data-value="${esc(value)}" aria-haspopup="listbox"
+  // bind — куда записать выбранное в черновике настроек (S.sd): «menuTime» или «open:0» (поле расписания №0)
+  function timeSelect(id, value, disabled = false, bind = '') {
+    return `<button type="button" class="f-chip f-time" id="${id}" data-menu="time" data-value="${esc(value)}" data-bind="${bind}" aria-haspopup="listbox"
       ${disabled ? 'disabled' : ''}>${esc(value)}</button>`;
   }
-  function daySelect(id, value) {
+  function daySelect(id, value, bind = '') {
     const cur = MENU_DAYS.find(d => d.value === String(value)) || MENU_DAYS[4];
-    return `<button type="button" class="f-chip f-sel" id="${id}" data-menu="day" data-value="${cur.value}" aria-haspopup="listbox">
+    return `<button type="button" class="f-chip f-sel" id="${id}" data-menu="day" data-value="${cur.value}" data-bind="${bind}" aria-haspopup="listbox">
       <span>${esc(cur.label)}</span>${icon('expand', 18)}</button>`;
+  }
+  // когда принимают заказ на ужин расписания: в тот же день, накануне или в ближайший такой-то день недели до ужина
+  const ORDER_ON = [{ value: 'same', label: 'В день ужина' }, { value: 'prev', label: 'Накануне' },
+    ...MENU_DAYS.map(d => ({ value: 'w' + d.value, label: cap(d.label) }))];
+  function orderOnSelect(id, value, bind) {
+    const cur = ORDER_ON.find(d => d.value === value) || ORDER_ON[0];
+    return `<button type="button" class="f-chip f-sel" id="${id}" data-menu="orderon" data-value="${cur.value}" data-bind="${bind}" aria-haspopup="listbox">
+      <span>${esc(cur.label)}</span>${icon('expand', 18)}</button>`;
+  }
+  function sdSet(bind, value) {
+    if (!bind || !S.sd) return;
+    const [k, i] = bind.split(':');
+    if (i === undefined) S.sd[k] = value; else S.sd.list[Number(i)][k] = value;
   }
   let menuEl = null;
   function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } }
@@ -613,29 +671,75 @@
   addEventListener('scroll', e => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); }, true);
   function pickFromMenu(b) {
     if (menuEl) { closeMenu(); return; }
+    const done = it => { b.dataset.value = it.value; sdSet(b.dataset.bind, it.value); };
     if (b.dataset.menu === 'time') {
-      openMenu(b, TIMES.map(t => ({ value: t, label: t })), it => { b.dataset.value = it.value; b.textContent = it.label; });
+      openMenu(b, TIMES.map(t => ({ value: t, label: t })), it => { done(it); b.textContent = it.label; });
+    } else if (b.dataset.menu === 'orderon') {
+      openMenu(b, ORDER_ON, it => { done(it); render(); });
     } else {
-      openMenu(b, MENU_DAYS, it => { b.dataset.value = it.value; b.querySelector('span').textContent = it.label; });
+      openMenu(b, MENU_DAYS, it => { done(it); b.querySelector('span').textContent = it.label; });
     }
+  }
+
+  // ============ Расписания приёма ============
+  // Черновик S.sd: правки копятся до «Сохранить» и не теряются при перерисовке. Расписание — часы приёма и дни ужина,
+  // к которым оно относится (дни недели и/или даты; дата важнее дня недели). День без расписания — заказа нет.
+  const sdFrom = c => ({
+    menuDay: String(c.menuDay), menuTime: c.menuTime,
+    list: (c.schedules || []).map(x => ({ ...x, days: [...x.days], dates: [...x.dates], nudgeOn: !!x.nudge, nudge: x.nudge || '11:00' })),
+  });
+  const newSchedule = n => ({ id: '', name: `Расписание ${n}`, days: [], dates: [], closed: false, open: '08:00', close: '12:00', nudge: '11:00', nudgeOn: true, openNotify: true, orderOn: 'same' });
+  const wdList = days => days.map(d => WD2[d - 1]).join(', ');
+  function scheduleCard(x, i) {
+    const list = S.sd.list;
+    const owner = d => list.find((y, j) => j !== i && y.days.includes(d));
+    const sub = !x.days.length && !x.dates.length ? 'Не применено: выберите дни недели или даты'
+      : x.closed ? 'Заказа нет' : `${ORDER_ON.find(o => o.value === x.orderOn).label.toLowerCase()}, с ${x.open} до ${x.close}`;
+    return `<section class="card sch${x.closed ? ' sch-off' : ''}">
+      <div class="sch-head">${icon('time', 18)}<input class="field sch-name" type="text" data-sd="name:${i}" value="${esc(x.name)}" maxlength="40"
+        placeholder="Название" aria-label="Название расписания">${btnIcon('sch-del:' + i, 'delete', `Удалить расписание «${x.name}»`)}</div>
+      <div class="sch-sub">${esc(sub)}</div>
+      <div class="sch-lbl">Дни недели</div>
+      <div class="sch-wd" role="group" aria-label="Дни недели">${WD2.map((w, k) => {
+        const d = k + 1, on = x.days.includes(d), o = owner(d);
+        return `<button type="button" class="sch-day${on ? ' on' : ''}${o ? ' busy' : ''}" data-act="sch-wd:${i}:${d}" aria-pressed="${on}"
+          title="${esc(cap(WEEKDAYS[k]) + (o ? ` — сейчас в «${o.name}», нажмите, чтобы перенести сюда` : ''))}">${w}</button>`;
+      }).join('')}</div>
+      <div class="sch-lbl">Отдельные даты<span class="hint">важнее дней недели: например, праздник или рабочая суббота</span></div>
+      <div class="sch-dates">${x.dates.map((dt, k) => `<span class="pchip rp-chip"><span class="pchip-n">${esc(dayShort(dt))}</span>
+        <button type="button" data-act="sch-undate:${i}:${k}" title="Убрать ${esc(dayLong(dt))}" aria-label="Убрать ${esc(dayLong(dt))}">${icon('close', 16)}</button></span>`).join('')}
+        <input class="field sch-date" type="date" data-sd="date:${i}" min="${S.data.now.date}" title="Добавить дату" aria-label="Добавить дату"></div>
+      <div class="row"><label for="scC${i}">Приём закрыт<span class="hint">в эти дни ужин не заказывают</span></label>
+        <input type="checkbox" class="switch" id="scC${i}" data-sd="closed:${i}" ${x.closed ? 'checked' : ''}></div>
+      ${x.closed ? '' : `<div class="row"><label for="scW${i}">Когда принимать<span class="hint">заказ на выходные — например, в пятницу</span></label>${orderOnSelect('scW' + i, x.orderOn, 'orderOn:' + i)}</div>
+      <div class="row"><label for="scO${i}">Открывается</label>${timeSelect('scO' + i, x.open, false, 'open:' + i)}</div>
+      <div class="row"><label for="scZ${i}">Закрывается<span class="hint">в это время ответственным уходит сводка</span></label>${timeSelect('scZ' + i, x.close, false, 'close:' + i)}</div>
+      <div class="row"><label for="scN${i}">Сообщать об открытии<span class="hint">меню и форма заказа — тем, кто не отключил уведомления</span></label>
+        <input type="checkbox" class="switch" id="scN${i}" data-sd="openNotify:${i}" ${x.openNotify ? 'checked' : ''}></div>
+      <div class="row"><label for="scR${i}">Напоминать<span class="hint">тем, кто ещё не заказал и не отказался</span></label>
+        <input type="checkbox" class="switch" id="scR${i}" data-sd="nudgeOn:${i}" ${x.nudgeOn ? 'checked' : ''}>${timeSelect('scRt' + i, x.nudge, !x.nudgeOn, 'nudge:' + i)}</div>`}
+    </section>`;
+  }
+  function schedulesBlock() {
+    const list = S.sd.list;
+    const free = [1, 2, 3, 4, 5, 6, 7].filter(d => !list.some(x => x.days.includes(d)));
+    return `<h3 class="fb-sub">${icon('time', 16)} Приём заказов</h3>
+      ${list.map(scheduleCard).join('')}
+      ${free.length ? `<div class="sch-free">${icon('info', 16)}<span>${list.length ? `${esc(wdList(free))} — без расписания: в эти дни ужин не заказывают`
+        : 'Расписаний нет — ужин не заказывают ни в какой день'}</span></div>` : ''}
+      <button class="btn-tonal sch-addbtn" type="button" data-act="sch-add" title="Добавить расписание приёма">${icon('add')}<span>Расписание</span></button>`;
   }
   function settingsView() {
     const s = S.settings;
     if (!s) return '<div class="fb-center"><span class="spinner"></span></div>';
     const c = s.cfg;
     if (!S.respSel) S.respSel = [...(c.responsible || [])];
+    if (!S.sd) S.sd = sdFrom(c);
     const names = S.respSel.map(id => s.people.find(p => p.id === id)).filter(Boolean).map(p => p.name);
-    return `<section class="card"><h2>${icon('time', 16)} Приём заказов</h2>
-      <div class="row"><label for="sOpen">Открывается<span class="hint">в дни, когда есть меню (и в выходные)</span></label>${timeSelect('sOpen', c.open)}</div>
-      <div class="row"><label for="sClose">Закрывается<span class="hint">в это время ответственным уходит сводка</span></label>${timeSelect('sClose', c.close)}</div>
-      <div class="row"><label for="sOpenNotify">Сообщать об открытии<span class="hint">когда открывается приём — меню дня и форма заказа тем, кто не отключил уведомления</span></label>
-        <input type="checkbox" class="switch" id="sOpenNotify" ${c.openNotify !== false ? 'checked' : ''}></div>
-      <div class="row"><label for="sNudgeOn">Напоминать сотрудникам<span class="hint">тем, кто ещё не заказал и не отказался</span></label>
-        <input type="checkbox" class="switch" id="sNudgeOn" ${c.nudge ? 'checked' : ''}>${timeSelect('sNudge', c.nudge || '11:00', !c.nudge)}</div>
-      </section>
+    return `${schedulesBlock()}
       <section class="card"><h2>${icon('menu_book', 16)} Загрузка меню</h2>
       <div class="row"><label for="sMenuDay">Напомнить ответственному<span class="hint">если меню на следующую неделю ещё нет; дальше — каждый день, пока не загрузят</span></label></div>
-      <div class="row">${daySelect('sMenuDay', c.menuDay)}<span class="muted">в</span>${timeSelect('sMenuTime', c.menuTime)}</div>
+      <div class="row">${daySelect('sMenuDay', S.sd.menuDay, 'menuDay')}<span class="muted">в</span>${timeSelect('sMenuTime', S.sd.menuTime, false, 'menuTime')}</div>
       </section>
       <section class="card"><h2>${icon('receipt', 16)} Ответственные за ужин</h2>
       ${s.canAssign ? `<div class="rp" id="rp">
@@ -650,17 +754,17 @@
       <button class="btn-filled" type="button" data-act="save-settings" style="width:100%;height:46px;background:var(--food);color:#fff">${icon('check')}Сохранить</button>`;
   }
   async function saveSettings(btn) {
-    const v = id => document.getElementById(id);
+    const d = S.sd;
     const body = {
-      open: v('sOpen').dataset.value, close: v('sClose').dataset.value, nudge: v('sNudgeOn').checked ? v('sNudge').dataset.value : '',
-      openNotify: v('sOpenNotify').checked,
-      menuDay: Number(v('sMenuDay').dataset.value), menuTime: v('sMenuTime').dataset.value,
+      schedules: d.list.map(({ nudgeOn, ...x }) => ({ ...x, nudge: nudgeOn ? x.nudge : '' })),
+      menuDay: Number(d.menuDay), menuTime: d.menuTime,
     };
     if (S.settings.canAssign) body.responsible = S.respSel || [];
     await busy(btn, async () => {
       const r = await api('PUT', 'api/settings', body);
       S.settings.cfg = r.cfg;
       S.respSel = null;
+      S.sd = null;
       haptic('success');
       if (r.notReached && r.notReached.length) {
         snack(`Сохранено, но ${r.notReached.join(', ')} не получил${r.notReached.length > 1 ? 'и' : ''} сообщение: ` +
@@ -807,7 +911,7 @@
     try {
       if (t === 'orders') await loadOrders();
       if (t === 'menu' && !S.menuDays) await loadMenuWeek();
-      if (t === 'settings') { S.settings = await api('GET', 'api/settings'); S.respSel = null; }
+      if (t === 'settings') { S.settings = await api('GET', 'api/settings'); S.respSel = null; S.sd = null; }
     } catch (e) { snack(e.message, true); }
     render();
   }
@@ -846,9 +950,12 @@
       case 'order': await saveOrder(b, { choices: S.sel }); break;
       case 'skip': await saveOrder(b, { skip: true }); break;
       case 'unorder': await busy(b, async () => {
-        await api('DELETE', 'api/order?date=' + today().date);
-        S.data.order = null; S.sel = mainSel(today().items); snack('Заказ отменён'); render();
+        const date = today().date;
+        await api('DELETE', 'api/order?date=' + date);
+        S.data.orders[date] = null; if (date === S.data.today.date) S.data.order = null;
+        S.sel = mainSel(today().items); snack('Заказ отменён'); render();
       }); break;
+      case 'oday': if (a[0] !== S.cur) { S.cur = a[0]; resetSel(); S.expanded.clear(); haptic(); render(); } break;
       case 'day-prev': case 'day-next':
         S.ordersDate = addDays(S.ordersDate, act === 'day-prev' ? -1 : 1); S.orders = null; render();
         await busy(null, loadOrders); render(); break;
@@ -898,6 +1005,23 @@
       case 'ed-delopt': { const it = ed.days[n[0]].items[n[1]]; it.options.splice(n[2], 1); if (!it.options.length) ed.days[n[0]].items.splice(n[1], 1); render(); break; }
       case 'ed-publish': await publish(b); break;
       case 'save-settings': await saveSettings(b); break;
+      case 'sch-add': S.sd.list.push(newSchedule(S.sd.list.length + 1)); haptic(); render(); focusLast('.sch-name'); break;
+      case 'sch-del': {
+        const x = S.sd.list[n[0]];
+        if ((x.days.length || x.dates.length) && !await confirmBox({ title: 'Удалить расписание?', text: `«${x.name}»${x.days.length ? ' — ' + wdList(x.days) : ''}. Дни без расписания — без заказа. Изменения вступят в силу после «Сохранить».`, ok: 'Удалить', danger: true })) break;
+        S.sd.list.splice(n[0], 1); render(); break;
+      }
+      case 'sch-wd': {
+        const x = S.sd.list[n[0]], d = n[1];
+        if (x.days.includes(d)) x.days = x.days.filter(v => v !== d);
+        else {
+          const o = S.sd.list.find(y => y !== x && y.days.includes(d));
+          if (o) { o.days = o.days.filter(v => v !== d); snack(`${WD2[d - 1]} перенесён из «${o.name}»`); }
+          x.days = [...x.days, d].sort((p, q) => p - q);
+        }
+        haptic(); render(); break;
+      }
+      case 'sch-undate': S.sd.list[n[0]].dates.splice(n[1], 1); haptic(); render(); break;
       default: break;
     }
   });
@@ -908,6 +1032,7 @@
     const t = ev.target, ed = S.editor;
     if (t.dataset.edCat && ed) { const [d, i] = t.dataset.edCat.split(':').map(Number); ed.days[d].items[i].category = t.value; }
     if (t.dataset.edOpt && ed) { const [d, i, o] = t.dataset.edOpt.split(':').map(Number); ed.days[d].items[i].options[o] = t.value; }
+    if (t.dataset.sd && t.dataset.sd.startsWith('name:')) sdSet(t.dataset.sd, t.value);
   });
   root.addEventListener('change', async ev => {
     const t = ev.target;
@@ -919,7 +1044,18 @@
       render();
       if (d.on && d.items.length === 1 && !d.items[0].category) focusLast(`[data-ed-cat^="${di}:"]`);
     }
-    if (t.id === 'sNudgeOn') document.getElementById('sNudge').disabled = !t.checked;
+    if (t.dataset.sd && S.sd) {
+      const [k, i] = t.dataset.sd.split(':'), x = S.sd.list[Number(i)];
+      if (k === 'date') {
+        const v = t.value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+        if (v < S.data.now.date) { snack('Эта дата уже прошла', true); t.value = ''; return; }
+        const o = S.sd.list.find(y => y !== x && y.dates.includes(v));
+        if (o) { o.dates = o.dates.filter(d => d !== v); snack(`${dayShort(v)} перенесён из «${o.name}»`); }
+        if (!x.dates.includes(v)) x.dates = [...x.dates, v].sort();
+        render();
+      } else if (k !== 'name') { x[k] = t.checked; render(); }
+    }
     if (t.id === 'menuFile' && t.files[0]) {
       const f = t.files[0];
       if (f.size > 5 * 1024 * 1024) { snack('Файл больше 5 МБ', true); return; }
@@ -1012,8 +1148,8 @@
     // отсчёт до закрытия приёма; время вышло или приём открылся — свежее состояние с сервера
     setInterval(async () => {
       if (!S.data || document.hidden || S.editor) return;
-      const t = S.data.today;
-      const due = (t.state === 'open' && nowMin() >= toMin(t.close)) || (t.state === 'soon' && nowMin() >= toMin(t.open));
+      const t = today();
+      const due = [S.data.today, ...(S.data.days || [])].some(d => (d.state === 'open' && nowMin() >= toMin(d.close)) || (d.state === 'soon' && nowMin() >= toMin(d.open)));
       if (due) { try { await load(); if (S.tab !== 'settings') render(); } catch { /* офлайн */ } return; }
       for (const el of root.querySelectorAll('.dl')) el.textContent = leftText(toMin(t.close) - nowMin());
     }, 20000);
