@@ -182,7 +182,10 @@ function tally(items, orders) {
 async function summaryData(date) {
   const items = await fdb.getMenu(date);
   const all = await fdb.listOrders(date);
-  const orders = all.filter(o => !o.skip), skipped = all.filter(o => o.skip);
+  // заказы — по номеру на день (без номера — в конце, по имени)
+  const orders = all.filter(o => !o.skip)
+    .sort((a, b) => (!a.num) - (!b.num) || (a.num || 0) - (b.num || 0) || a.name.localeCompare(b.name, 'ru'));
+  const skipped = all.filter(o => o.skip);
   const silent = await fdb.silentUsers(date);
   return { date, items: items || [], orders, skipped, silent, totals: tally(items || [], orders), teams: byTeam(items || [], orders) };
 }
