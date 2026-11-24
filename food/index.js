@@ -163,6 +163,11 @@ function cleanChoices(items, choices) {
   return Object.values(out).some(Boolean) ? out : null;
 }
 const orderText = (items, choices) => items.map(i => choices && choices[i.category]).filter(Boolean).join(' · ');
+// проект (обязателен) и задача (по желанию): свободный текст, пробелы схлопываются
+const cleanRef = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
+const PROJECT_MAX = 100, TASK_MAX = 200;
+const refText = o => (o.project ? o.project + (o.task ? ' / ' + o.task : '') : '');
+const numText = o => (o.num ? `№ ${o.num}` : '');
 
 // ============ Сводка ============
 function tally(items, orders) {
@@ -188,7 +193,7 @@ function summaryMessage(s) {
   const totalRows = s.totals.filter(t => t.dishes.length);
   const table = totalRows.length ? `<table bordered compact>${totalRows.map(t =>
     `<tr><th>${esc(t.category)}</th><td>${t.dishes.map(d => `${esc(d.name)} — <b>${d.count}</b>`).join('<br/>')}</td></tr>`).join('')}</table>` : '';
-  const people = s.orders.map(o => `<b>${esc(o.name)}</b> — ${esc(orderText(s.items, o.choices))}`);
+  const people = s.orders.map(o => `${o.num ? numText(o) + ' · ' : ''}<b>${esc(o.name)}</b> — ${esc(orderText(s.items, o.choices))}${o.project ? ` · <i>${esc(refText(o))}</i>` : ''}`);
   const list = items => `<ul>${items.map(x => `<li>${x}</li>`).join('')}</ul>`;
   const rich = `<h3>${esc(head)}</h3><p>${counts}</p>${table || '<p>Заказов нет.</p>'}` +
     (people.length ? `<details><summary>По сотрудникам · ${people.length}</summary>${list(people)}</details>` : '') +
@@ -203,14 +208,15 @@ function summaryMessage(s) {
   return { html: html.slice(0, 4000), rich };
 }
 
-// Файл для поставщика: «Заказы» — сотрудник и блюдо по каждой категории (как «Лист1» в таблице меню), «Итого» — порции
+// Файл для поставщика: «Заказы» — номер заказа, сотрудник, проект, задача и блюдо по каждой категории (как «Лист1» в таблице меню),
+// «Итого» — порции
 async function summaryXlsx(s) {
   const wb = new ExcelJS.Workbook();
   const bold = row => { row.font = { bold: true }; };
   const ws = wb.addWorksheet('Заказы');
-  bold(ws.addRow(['Сотрудник', ...s.items.map(i => i.category)]));
-  for (const o of s.orders) ws.addRow([o.name, ...s.items.map(i => o.choices[i.category] || '')]);
-  ws.columns.forEach((c, i) => { c.width = i ? 26 : 32; });
+  bold(ws.addRow(['№', 'Сотрудник', 'Проект', 'Задача', ...s.items.map(i => i.category)]));
+  for (const o of s.orders) ws.addRow([o.num || '', o.name, o.project || '', o.task || '', ...s.items.map(i => o.choices[i.category] || '')]);
+  ws.columns.forEach((c, i) => { c.width = i === 0 ? 6 : i === 1 ? 32 : 26; });
   ws.views = [{ state: 'frozen', ySplit: 1 }];
   const ts = wb.addWorksheet('Итого');
   bold(ts.addRow(['Категория', 'Блюдо', 'Порций']));
@@ -346,6 +352,13 @@ function createFood(ctx) {
   //   fk:<день>:<метка>:<выбор>         — сохранить; fs:<день> — не буду; fc:<день> — отменить заказ;
   //   fm:<день> — основное (старые сообщения)
   const menuTag = items => crypto.createHash('sha1').update(JSON.stringify(items)).digest('hex').slice(0, 6);
+  // проект в кнопке — хеш названия (~<6 hex> в конце); выбрать в боте можно из недавних проектов человека, новый — в приложении
+  //   fo:…[:-]~<проект> — «-» вместо категории раскрывает список проектов
+  const projHash = p => crypto.createHash('sha1').update(p).digest('hex').slice(0, 6);
+  const histProjects = hist => [...new Set(hist.map(h => h.project))];
+  const lastTask = (hist, p) => (hist.find(h => h.project === p) || {}).task || '';
+  const projLine = (p, t) => (p ? `Проект: <b>${esc(p)}</b>${t ? ` · задача: ${esc(t)}` : ''}` : 'Проект: <i>не выбран</i>');
+  const clip = (v, n = 40) => (v.length > n ? v.slice(0, n - 1) + '…' : v);
   const encodeSel = (items, choices) => items.map(i => {
     const v = choices && choices[i.category];
     return (v ? i.options.indexOf(v) + 1 : 0).toString(36);
@@ -369,7 +382,8 @@ function createFood(ctx) {
   }).join('\n');
 
   // view: form — выбор (expand — индекс раскрытой категории); done — заказ сохранён; info — приём ещё не открыт
-  function orderCard(day, { view, order = null, choices = null, expand = -1, head = '' }) {
+  // hist — что человек указывал раньше (orderHistory); project — выбранный в форме проект (null — из заказа или последний)
+  function orderCard(day, { view, order = null, choices = null, expand = -1, head = '', hist = [], project = null }) {
     const items = day.items || [];
     const date = day.date, tag = menuTag(items);
     const appRow = appUrl ? [{ text: 'Открыть приложение', app: appLink() }] : null;
@@ -389,13 +403,14 @@ function createFood(ctx) {
       const skip = order.skip;
       const h = head || (skip ? `🍽 Без ужина · ${label}` : date === today ? '✅ Ужин заказан' : `✅ Ужин заказан · ${label}`);
       const until = `Изменить можно до ${day.close}.`;
+      const num = !skip && order.num ? `Номер заказа: <b>${order.num}</b>` : '';
       return {
-        html: `<b>${esc(h)}</b>\n${skip ? 'Вы отметили, что не будете ужинать.' : pickLines(items, order.choices)}\n\n${esc(until)}`,
-        rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))}</p>` +
-          (skip ? '<p>Вы отметили, что не будете ужинать.</p>' : pickTable(items, order.choices)) + `<footer>${esc(until)}</footer>`,
+        html: `<b>${esc(h)}</b>\n${num ? num + '\n' : ''}${skip ? 'Вы отметили, что не будете ужинать.' : pickLines(items, order.choices) + '\n' + projLine(order.project, order.task)}\n\n${esc(until)}`,
+        rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))}${num ? ' · ' + num : ''}</p>` +
+          (skip ? '<p>Вы отметили, что не будете ужинать.</p>' : pickTable(items, order.choices) + `<p>${projLine(order.project, order.task)}</p>`) + `<footer>${esc(until)}</footer>`,
         keyboard: [
           skip ? [{ text: 'Всё-таки закажу', data: `fo:${date}`, style: 'primary' }]
-            : [{ text: '✏️ Изменить заказ', data: `fo:${date}:${tag}:${encodeSel(items, order.choices)}` },
+            : [{ text: '✏️ Изменить заказ', data: `fo:${date}:${tag}:${encodeSel(items, order.choices)}${order.project ? '~' + projHash(order.project) : ''}` },
               { text: '✖️ Отменить заказ', data: `fc:${date}`, style: 'danger' }],
           appRow,
         ],
@@ -405,10 +420,20 @@ function createFood(ctx) {
     const sel = encodeSel(items, choices);
     const editing = order && !order.skip;
     const h = head || (editing ? '✏️ Изменить заказ' : `🍽 Ужин · ${label}`);
-    const go = s => `fo:${date}:${tag}:${s}`;
+    const recent = histProjects(hist).slice(0, 6);
+    const proj = project != null ? project : (editing && order.project) || recent[0] || '';
+    const task = editing && order.project === proj ? order.task : lastTask(hist, proj);
+    const pp = proj ? '~' + projHash(proj) : '';
+    const go = (s, c = '') => `fo:${date}:${tag}:${s}${c ? ':' + c : ''}${pp}`;
     const until = `Заказ — до ${day.close}.`;
     let keyboard, footer;
-    if (expand >= 0 && items[expand]) {
+    if (expand === -2 && recent.length) {
+      keyboard = [
+        ...recent.map(p => [{ text: (p === proj ? '✓ ' : '') + clip(p), data: `fo:${date}:${tag}:${sel}~${projHash(p)}`, ...(p === proj && { style: 'success' }) }]),
+        [appUrl && { text: 'Другой — в приложении', app: appLink() }, { text: '← Назад', data: go(sel) }].filter(Boolean),
+      ];
+      footer = 'Выберите проект. Новый проект или задачу — в приложении';
+    } else if (expand >= 0 && items[expand]) {
       const it = items[expand], cur = choices[it.category];
       const set = k => sel.slice(0, expand) + k.toString(36) + sel.slice(expand + 1);
       keyboard = [
@@ -417,26 +442,32 @@ function createFood(ctx) {
       ];
       footer = `Выберите: ${it.category.toLowerCase()}`;
     } else {
-      const cats = items.map((i, n) => ({ text: i.category + ' ▾', data: `${go(sel)}:${n.toString(36)}` }));
+      const cats = items.map((i, n) => ({ text: i.category + ' ▾', data: go(sel, n.toString(36)) }));
       keyboard = [];
       for (let n = 0; n < cats.length; n += 2) keyboard.push(cats.slice(n, n + 2));
-      keyboard.push([{ text: editing ? 'Сохранить' : 'Заказать', data: `fk:${date}:${tag}:${sel}`, style: 'success' },
+      if (recent.length) keyboard.push([{ text: `📁 ${clip(proj || 'Проект', 30)} ▾`, data: go(sel, '-') }]);
+      // проекта ещё ни разу не указывали — заказ в приложении, там поле проекта
+      const orderBtn = proj ? { text: editing ? 'Сохранить' : 'Заказать', data: `fk:${date}:${tag}:${sel}${pp}`, style: 'success' }
+        : appUrl ? { text: 'Заказать в приложении', app: appLink(), style: 'success' }
+          : { text: 'Заказать', data: `fk:${date}:${tag}:${sel}`, style: 'success' };
+      keyboard.push([orderBtn,
         editing ? { text: '✖️ Отменить заказ', data: `fc:${date}`, style: 'danger' } : { text: 'Не буду', data: `fs:${date}` }]);
-      footer = 'Сразу выбрано основное меню. Заменить блюдо — кнопкой категории';
+      footer = proj ? 'Сразу выбрано основное меню. Заменить блюдо — кнопкой категории, проект — кнопкой 📁'
+        : 'Укажите проект — при первом заказе в приложении, дальше его можно выбрать здесь';
     }
     return {
-      html: `<b>${esc(h)}</b>\n${pickLines(items, choices)}\n\n${esc(until)}`,
-      rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))} · ${esc(until)}</p>${pickTable(items, choices)}<footer>${esc(footer)}</footer>`,
+      html: `<b>${esc(h)}</b>\n${pickLines(items, choices)}\n${projLine(proj, task)}\n\n${esc(until)}`,
+      rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))} · ${esc(until)}</p>${pickTable(items, choices)}<p>${projLine(proj, task)}</p><footer>${esc(footer)}</footer>`,
       keyboard,
     };
   }
   // Карточка дня для человека: приём идёт — форма или его заказ; ещё не открыт — меню; иначе null
-  function dayCard(day, order, head) {
+  function dayCard(day, order, head, hist = []) {
     if (!day.items) return null;
     if (day.state === 'soon') return orderCard(day, { view: 'info' });
     if (day.state !== 'open') return null;
     return order ? orderCard(day, { view: 'done', order })
-      : orderCard(day, { view: 'form', choices: mainChoices(day.items), head });
+      : orderCard(day, { view: 'form', choices: mainChoices(day.items), head, hist });
   }
 
   // Форма заказа тем, кто ещё ничего не ответил и не отключил уведомления: при открытии приёма и напоминание
@@ -446,7 +477,7 @@ function createFood(ctx) {
     let ok = 0;
     for (const u of await fdb.silentUsers(date, { notifyOnly: true })) {
       if (!(await ctx.canUse(u.id))) continue;
-      const m = orderCard(day, { view: 'form', choices: mainChoices(day.items), head });
+      const m = orderCard(day, { view: 'form', choices: mainChoices(day.items), head, hist: await fdb.orderHistory(u.id) });
       if (bot && await bot.notify(u.id, m.html, { rich: m.rich, keyboard: m.keyboard })) ok++;
     }
     return ok;
@@ -663,8 +694,9 @@ function createFood(ctx) {
       }
       // приём идёт (или сегодня откроется) — по карточке на каждый такой день ужина
       let shown = 0;
+      const hist = await fdb.orderHistory(u.id);
       for (const d of await orderDays()) {
-        const card = dayCard(d, await fdb.getOrder(d.date, u.id));
+        const card = dayCard(d, await fdb.getOrder(d.date, u.id), undefined, hist);
         if (!card) continue;
         await bot.notify(m.chat.id, card.html, { rich: card.rich, keyboard: [...card.keyboard, managerRow(u)] });
         shown++;
@@ -687,34 +719,45 @@ function createFood(ctx) {
       if (a.denied) return { toast: a.denied, alert: true };
       const u = a.user;
       if (!u.fullName) return { toast: 'Сначала укажите ФИО', ...nameCard() };
-      const m = data.match(/^f([omskc]):(\d{4}-\d{2}-\d{2})(?::([0-9a-f]{6}):([0-9a-z]{1,12})(?::([0-9a-z]))?)?$/);
+      const m = data.match(/^f([omskc]):(\d{4}-\d{2}-\d{2})(?::([0-9a-f]{6}):([0-9a-z]{1,12})(?::([0-9a-z-]))?)?(?:~([0-9a-f]{6}))?$/);
       if (!m) return null;
-      const [, act, date, tag, sel, cat] = m;
+      const [, act, date, tag, sel, cat, ph] = m;
       const day = await dayInfo(date);
       if (day.state !== 'open') return { toast: closedText(day), alert: true };
       await fdb.touchFoodUser(u.id);
       const order = await fdb.getOrder(day.date, u.id);
-      const reply = (card, toast) => ({ ...(toast && { toast }), html: card.html, rich: card.rich, keyboard: card.keyboard });
+      const reply = (c, toast) => ({ ...(toast && { toast }), html: c.html, rich: c.rich, keyboard: c.keyboard });
+      // проект из кнопки — по хешу среди тех, что человек уже указывал
+      const hist = await fdb.orderHistory(u.id);
+      const known = [...new Set([...(order && order.project ? [order.project] : []), ...histProjects(hist)])];
+      const project = ph ? known.find(p => projHash(p) === ph) || null : null;
+      const card = o => orderCard(day, { hist, project, ...o });
       // кнопка от прежнего меню — показываем форму заново
       let choices = tag ? (tag === menuTag(day.items) && decodeSel(day.items, sel)) : null;
       if (tag && !choices) {
         const fresh = order && !order.skip ? order.choices : mainChoices(day.items);
-        return reply(orderCard(day, { view: 'form', order, choices: fresh }), 'Меню обновилось — выберите ещё раз');
+        return reply(card({ view: 'form', order, choices: fresh }), 'Меню обновилось — выберите ещё раз');
       }
       if (act === 'o') {
         if (!choices) choices = order && !order.skip ? order.choices : mainChoices(day.items);
-        return reply(orderCard(day, { view: 'form', order, choices, expand: cat ? parseInt(cat, 36) : -1 }));
+        return reply(card({ view: 'form', order, choices, expand: cat === '-' ? -2 : cat ? parseInt(cat, 36) : -1 }));
       }
       if (act === 'c') {
         await fdb.dropOrder(day.date, u.id);
-        return reply(orderCard(day, { view: 'form', choices: mainChoices(day.items), head: '🍽 Заказ отменён' }),
+        return reply(card({ view: 'form', choices: mainChoices(day.items), head: '🍽 Заказ отменён' }),
           order ? 'Заказ отменён' : 'Заказа и не было');
       }
       if (act === 'k' && !(choices && Object.values(choices).some(Boolean))) return { toast: 'Выберите хотя бы одно блюдо', alert: true };
       const skip = act === 's';
-      await fdb.saveOrder(day.date, u.id, skip ? {} : act === 'm' ? mainChoices(day.items) : choices, skip);
+      let proj = '', task = '';
+      if (!skip) {
+        proj = act === 'm' ? (order && order.project) || histProjects(hist)[0] || '' : project || '';
+        if (!proj) return { toast: 'Укажите проект — в приложении', alert: true };
+        task = order && !order.skip && order.project === proj ? order.task : lastTask(hist, proj);
+      }
+      await fdb.saveOrder(day.date, u.id, skip ? {} : act === 'm' ? mainChoices(day.items) : choices, skip, proj, task);
       const saved = await fdb.getOrder(day.date, u.id);
-      return reply(orderCard(day, { view: 'done', order: saved }), skip ? 'Отметил: не будете ужинать' : order && !order.skip ? 'Заказ изменён' : 'Заказ принят');
+      return reply(card({ view: 'done', order: saved }), skip ? 'Отметил: не будете ужинать' : order && !order.skip ? 'Заказ изменён' : 'Заказ принят');
     },
   };
 
@@ -797,7 +840,7 @@ function createFood(ctx) {
       const responsibleName = (await respNames()).join(', ');
       return send(res, 200, {
         me: { id: u.id, name: u.name, fullName: !!u.fullName, admin: ctx.isAdmin(u.id), manager: isManager(u), notify: fu ? fu.notify : true },
-        cfg: { ...publicCfg(u), responsibleName }, now, today: day, order, days, orders, week,
+        cfg: { ...publicCfg(u), responsibleName }, now, today: day, order, days, orders, week, history: await fdb.orderHistory(u.id),
         bot: bot ? bot.username : '',
       });
     }
@@ -812,7 +855,9 @@ function createFood(ctx) {
       const skip = !!b.skip;
       const choices = skip ? {} : cleanChoices(day.items, b.choices);
       if (!choices) throw bad('Выберите хотя бы одно блюдо из меню');
-      await fdb.saveOrder(day.date, u.id, choices, skip);
+      const project = skip ? '' : cleanRef(b.project, PROJECT_MAX), task = skip ? '' : cleanRef(b.task, TASK_MAX);
+      if (!skip && !project) throw bad('Укажите проект');
+      await fdb.saveOrder(day.date, u.id, choices, skip, project, task);
       return send(res, 200, { order: await fdb.getOrder(day.date, u.id) });
     }
 

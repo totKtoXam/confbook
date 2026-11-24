@@ -36,6 +36,8 @@
     theme_light: '<path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>',
     theme_dark: '<path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/>',
     expand: '<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/>',
+    folder: '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>',
+    task: '<path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>',
     refresh: '<path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
   };
   const icon = (n, s = 20) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -105,6 +107,7 @@
   // ============ Состояние ============
   const S = {
     data: null, tab: 'order', sel: {},
+    pj: { project: '', task: '' }, // проект (обязателен) и задача (по желанию) заказа на экране
     editing: null, // дата ужина, заказ на который сейчас меняют («Изменить заказ»); сделанный заказ без этого — только просмотр
     ordersDate: null, orders: null,
     settings: null,
@@ -140,7 +143,16 @@
     const t = today();
     S.sel = t.items ? { ...(savedChoices() || mainSel(t.items)) } : {};
     if (t.items) for (const i of t.items) if (!(i.category in S.sel)) S.sel[i.category] = null;
+    // проект и задача — из заказа; нового заказа — последние, что человек указывал
+    const o = curOrder();
+    if (o && !o.skip && o.project) S.pj = { project: o.project, task: o.task || '' };
+    else { const p = histProjects()[0] || ''; S.pj = { project: p, task: lastTask(p) }; }
   }
+  // что человек указывал в прошлых заказах: пары «проект — задача», недавние первыми
+  const hist = () => (S.data && S.data.history) || [];
+  const histProjects = () => [...new Set(hist().map(h => h.project))];
+  const lastTask = p => (hist().find(h => h.project === p) || {}).task || '';
+  const pjChanged = o => !!o && !o.skip && (S.pj.project.trim() !== (o.project || '') || S.pj.task.trim() !== (o.task || ''));
 
   // ============ Тема ============
   // auto — как в Telegram (в браузере — как в системе); выбор хранится только в этом браузере
@@ -213,7 +225,9 @@
     const t = today(), o = curOrder(), now = S.data.now.date;
     const ordered = o && !o.skip;
     const fd = forDay(t.date), od = onDay(t.date);
-    const b = (cls, ic, title, sub = '') => `<div class="banner ${cls}">${icon(ic)}<div><div>${title}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div>`;
+    const b = (cls, ic, title, sub = '', end = '') => `<div class="banner ${cls}">${icon(ic)}<div class="grow"><div>${title}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${end}</div>`;
+    // номер заказа на этот день — крупно справа: по нему выдают ужин
+    const num = ordered && o.num ? `<div class="ord-num" title="Номер вашего заказа на этот день"><span>№</span><b>${o.num}</b></div>` : '';
     const left = `<span class="dl">${leftText(toMin(t.close) - nowMin())}</span>`;
     if (t.state === 'nomenu') return b('nomenu', 'info', `${cap(fd)} меню нет`, 'Ужин не заказывают. Меню появится здесь, когда его загрузят.');
     if (t.state === 'noorder') return b('nomenu', 'info', `${cap(od)} ужин не заказывают`, 'Меню — ниже.');
@@ -221,9 +235,9 @@
     if (t.state === 'soon') return b('soon', 'time', `Приём заказов ${fd} — с ${esc(t.open)} до ${esc(t.close)}`, 'Меню — ниже.');
     if (t.state === 'closed') {
       return b('closed', 'time', t.orderDate && t.orderDate !== now ? `Заказ ${fd} принимали ${onDay(t.orderDate)} до ${esc(t.close)}` : `Приём заказов закрыт в ${esc(t.close)}`,
-        ordered ? 'Ваш заказ — ниже.' : o && o.skip ? 'Вы отметили, что не будете ужинать.' : t.date === now ? 'Вы сегодня не заказывали.' : `Вы не заказывали ужин ${fd}.`);
+        ordered ? 'Ваш заказ — ниже.' : o && o.skip ? 'Вы отметили, что не будете ужинать.' : t.date === now ? 'Вы сегодня не заказывали.' : `Вы не заказывали ужин ${fd}.`, num);
     }
-    if (ordered) return b('ok', 'check', t.date === now ? 'Заказ принят' : `Ужин ${fd} заказан`, `Изменить можно до ${esc(t.close)} · осталось ${left}`);
+    if (ordered) return b('ok', 'check', t.date === now ? 'Заказ принят' : `Ужин ${fd} заказан`, `Изменить можно до ${esc(t.close)} · осталось ${left}`, num);
     if (o && o.skip) return b('closed', 'cancel', `Вы не будете ужинать ${od}`, `Передумаете — выберите блюда до ${esc(t.close)}`);
     return b('open', 'time', `Закажите ужин ${fd} до ${esc(t.close)} · осталось ${left}`, 'Основное меню уже отмечено — нажмите «Заказать» или замените блюдо.');
   }
@@ -283,8 +297,93 @@
         }
         html += '</section>';
       }
+      if (open) html += pjFields();
+      else if (saved) html += pjView(curOrder());
     }
     return `<div class="ord-grid"><div class="ord-main">${html}${orderBar()}</div><div class="ord-side">${weekCard()}</div></div>`;
+  }
+
+  // Проект и задача: поле с выпадающим списком — пустое поле показывает недавние, при вводе — поиск по тому, что
+  // человек уже вводил. Новое значение — просто ввести. Меняет только список, без перерисовки экрана (фокус не теряется)
+  function pjFields() {
+    const f = (field, label, hint, ic, ph, max) => `<div class="pj-f">
+      <label for="pj-${field}">${icon(ic, 16)}${label}${hint}</label>
+      <div class="pj-box"><input id="pj-${field}" class="field" data-pj="${field}" type="text" role="combobox" aria-expanded="false"
+        aria-controls="pjList-${field}" aria-autocomplete="list" autocomplete="off" maxlength="${max}" placeholder="${ph}" value="${esc(S.pj[field])}">
+      <ul class="sugg pj-list" id="pjList-${field}" role="listbox" hidden></ul></div></div>`;
+    return `<section class="card pj" id="pj">
+      ${f('project', 'Проект', '<span class="pj-req" aria-label="обязательно">*</span>', 'folder', 'Название проекта', 100)}
+      ${f('task', 'Задача', '<span class="hint">по желанию</span>', 'task', 'Номер или название задачи', 200)}</section>`;
+  }
+  function pjView(o) {
+    if (!o) return '';
+    return `<section class="card pj-view"><div>${icon('folder', 16)}<span class="muted">Проект</span>${o.project ? `<b>${esc(o.project)}</b>` : '<span class="muted">не указан</span>'}</div>
+      ${o.task ? `<div>${icon('task', 16)}<span class="muted">Задача</span><span>${esc(o.task)}</span></div>` : ''}</section>`;
+  }
+  // typed: пользователь печатал — список фильтруется; только открыли поле — все недавние, текущее значение отмечено
+  const pj = { field: null, active: -1, list: [], typed: false };
+  function pjOptions(field, q) {
+    const t = norm(q.trim());
+    let list;
+    if (field === 'project') list = histProjects().map(v => ({ v, sub: '' }));
+    else {
+      // задачи выбранного проекта первыми; задачи других проектов — с подписью проекта
+      const p = S.pj.project.trim(), seen = new Set();
+      list = [];
+      for (const h of [...hist().filter(x => x.project === p), ...hist().filter(x => x.project !== p)]) {
+        if (!h.task || seen.has(h.task)) continue;
+        seen.add(h.task);
+        list.push({ v: h.task, sub: h.project === p ? '' : h.project });
+      }
+      if (!t && list.some(x => !x.sub)) list = list.filter(x => !x.sub);
+    }
+    return t ? list.filter(x => norm(x.v).includes(t)).slice(0, 20) : list.slice(0, 8);
+  }
+  // совпадение с введённым — жирным (norm не меняет длину строки)
+  function pjMark(v, q) {
+    const t = norm(q.trim()), i = t ? norm(v).indexOf(t) : -1;
+    return i < 0 ? esc(v) : esc(v.slice(0, i)) + '<b>' + esc(v.slice(i, i + t.length)) + '</b>' + esc(v.slice(i + t.length));
+  }
+  function pjRender() {
+    for (const field of ['project', 'task']) {
+      const inp = document.getElementById('pj-' + field), ul = document.getElementById('pjList-' + field);
+      if (!inp || !ul) continue;
+      const q = pj.field === field && pj.typed ? inp.value : '';
+      const list = pj.field === field ? pjOptions(field, q) : [];
+      if (pj.field === field) { pj.list = list; pj.active = Math.min(pj.active, list.length - 1); }
+      inp.setAttribute('aria-expanded', String(list.length > 0));
+      ul.hidden = !list.length;
+      if (!list.length) { inp.removeAttribute('aria-activedescendant'); continue; }
+      ul.innerHTML = `<li class="pj-h" role="presentation">${q.trim() ? 'Вы уже вводили' : 'Недавние'}</li>` + list.map((x, i) => `
+        <li role="option" id="pjo-${field}-${i}" data-pj-pick="${i}" aria-selected="${i === pj.active}" class="${i === pj.active ? 'active' : ''}${!q && x.v === inp.value.trim() ? ' cur' : ''}">
+          <span class="pj-v">${pjMark(x.v, q)}</span>${x.sub ? `<span class="pj-sub">${esc(x.sub)}</span>` : ''}</li>`).join('');
+      if (pj.active >= 0) { inp.setAttribute('aria-activedescendant', `pjo-${field}-${pj.active}`); ul.querySelector('li.active')?.scrollIntoView({ block: 'nearest' }); }
+      else inp.removeAttribute('aria-activedescendant');
+    }
+  }
+  function pjClose() { if (pj.field) { pj.field = null; pj.active = -1; pjRender(); } }
+  function pjPick(field, v) {
+    S.pj[field] = v;
+    const inp = document.getElementById('pj-' + field);
+    if (inp) { inp.value = v; inp.classList.remove('invalid'); }
+    if (field === 'project') {
+      // задача от другого проекта к этому не подходит — подставляем последнюю задачу выбранного проекта
+      const own = new Set(hist().filter(h => h.project === v).map(h => h.task));
+      if (!S.pj.task || (!own.has(S.pj.task) && hist().some(h => h.task === S.pj.task))) {
+        S.pj.task = lastTask(v);
+        const ti = document.getElementById('pj-task');
+        if (ti) ti.value = S.pj.task;
+      }
+    }
+    haptic();
+    pjClose();
+    barSync();
+    if (field === 'project') document.getElementById('pj-task')?.focus();
+  }
+  // нижняя панель заказа без перерисовки экрана — после ввода проекта или задачи
+  function barSync() {
+    const bar = root.querySelector('.fb-order .fb-bar');
+    if (bar) bar.outerHTML = orderBar();
   }
 
   // дальше в меню: следующие дни, каждый раскрывается
@@ -301,7 +400,7 @@
     const t = today(), o = curOrder();
     if (!t.items || t.state !== 'open') return '';
     const saved = savedChoices();
-    const changed = !saved || !same(saved, S.sel);
+    const changed = !saved || !same(saved, S.sel) || pjChanged(o);
     const any = Object.values(S.sel).some(Boolean);
     const bar = inner => `<div class="fb-bar"><div class="fb-bar-in">${inner}</div></div>`;
     // заказ сделан — просмотр: отменить или «Изменить заказ»; в режиме правки — «Отмена» и «Сохранить изменения»
@@ -324,10 +423,14 @@
       const r = await api('PUT', 'api/order', { date, ...body });
       S.editing = null;
       S.data.orders[date] = r.order;
+      if (r.order && !r.order.skip && r.order.project) {
+        const { project, task } = r.order;
+        S.data.history = [{ project, task }, ...hist().filter(h => !(h.project === project && h.task === task))];
+      }
       if (date === S.data.today.date) S.data.order = r.order;
       S.expanded.clear();
       haptic('success');
-      snack(body.skip ? 'Отметил: не будете ужинать' : 'Заказ принят');
+      snack(body.skip ? 'Отметил: не будете ужинать' : r.order && r.order.num ? `Заказ принят · № ${r.order.num}` : 'Заказ принят');
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
@@ -362,8 +465,9 @@
       t.dishes.map(d => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td></tr>`).join('')).join('')}</table>` : '<div class="empty">Заказов пока нет.</div>';
     html += '</section></div><div class="ords-col">';
     if (s.orders.length) {
-      html += `<section class="card"><h2>По сотрудникам · ${s.orders.length}</h2>` + s.orders.map(o => `<div class="person"><b>${esc(o.name)}</b>
-        <span>${personLine(s.items, o.choices)}</span></div>`).join('') + '</section>';
+      html += `<section class="card"><h2>По сотрудникам · ${s.orders.length}</h2>` + s.orders.map(o => `<div class="person"><b>${o.num ? `<span class="pnum">№ ${o.num}</span>` : ''}${esc(o.name)}</b>
+        <span>${personLine(s.items, o.choices)}</span>
+        <span class="pl-ref">${icon('folder', 14)}${o.project ? esc(o.project) + (o.task ? ` <span class="muted">· ${esc(o.task)}</span>` : '') : '<span class="muted">проект не указан</span>'}</span></div>`).join('') + '</section>';
     }
     if (s.skipped.length) html += `<section class="card"><h2>Не будут ужинать · ${s.skipped.length}</h2><div class="wk-line">${esc(s.skipped.map(o => o.name).join(', '))}</div></section>`;
     if (s.silent.length) {
@@ -906,6 +1010,52 @@
     if (rp.open && !ev.target.closest('#rp')) { rp.open = false; rpRender(); }
   });
 
+  root.addEventListener('focusin', ev => {
+    const f = ev.target.dataset && ev.target.dataset.pj;
+    if (f) { pj.field = f; pj.active = -1; pj.typed = false; pjRender(); }
+  });
+  root.addEventListener('focusout', ev => {
+    if (ev.target.dataset && ev.target.dataset.pj && !(ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest('#pj'))) pjClose();
+  });
+  root.addEventListener('input', ev => {
+    const f = ev.target.dataset && ev.target.dataset.pj;
+    if (!f) return;
+    S.pj[f] = ev.target.value;
+    ev.target.classList.remove('invalid');
+    pj.field = f; pj.active = -1; pj.typed = true;
+    pjRender();
+    barSync();
+  });
+  root.addEventListener('keydown', ev => {
+    const f = ev.target.dataset && ev.target.dataset.pj;
+    if (!f) return;
+    const k = ev.key;
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      ev.preventDefault();
+      if (pj.field !== f) { pj.field = f; pj.active = -1; pj.typed = false; pjRender(); return; }
+      const n = pj.list.length;
+      if (!n) return;
+      pj.active = k === 'ArrowDown' ? (pj.active + 1) % n : (pj.active <= 0 ? n - 1 : pj.active - 1);
+      pjRender();
+    } else if (k === 'Enter') {
+      ev.preventDefault();
+      if (pj.field === f && pj.list[pj.active]) pjPick(f, pj.list[pj.active].v);
+      else pjClose();
+    } else if (k === 'Escape') {
+      if (pj.field) { ev.preventDefault(); pjClose(); }
+    }
+  });
+  // нажатие в списке не забирает фокус у поля
+  root.addEventListener('mousedown', ev => { if (ev.target.closest('.pj-list')) ev.preventDefault(); });
+  root.addEventListener('click', ev => {
+    const li = ev.target.closest('[data-pj-pick]');
+    if (li && pj.field) pjPick(pj.field, pj.list[Number(li.dataset.pjPick)].v);
+    // список закрыли (Escape, выбор), поле в фокусе — нажатие по полю открывает его снова
+    const f = ev.target.dataset && ev.target.dataset.pj;
+    if (f && pj.field !== f) { pj.field = f; pj.active = -1; pj.typed = false; pjRender(); }
+  });
+  document.addEventListener('pointerdown', ev => { if (pj.field && !ev.target.closest('#pj')) pjClose(); });
+
   // ============ Отрисовка ============
   // ============ ФИО ============
   // Обязательно и общее с Переговоркой: пока его нет, приложение дальше не пускает. Проверка — как на сервере.
@@ -1009,7 +1159,16 @@
       case 'theme': haptic(); nextTheme(); break;
       case 'reload': await busy(b, async () => { await load(); if (S.tab === 'orders') await loadOrders(); if (S.tab === 'menu') await loadMenuWeek(); render(); }); break;
       case 'notify': await busy(b, async () => { const r = await api('PUT', 'api/me', { notify: !S.data.me.notify }); S.data.me.notify = r.notify; snack(r.notify ? 'Буду напоминать о заказе' : 'Напоминания о заказе выключены'); render(); }); break;
-      case 'order': await saveOrder(b, { choices: S.sel }); break;
+      case 'order': {
+        if (!S.pj.project.trim()) {
+          const inp = document.getElementById('pj-project');
+          if (inp) { inp.classList.add('invalid'); inp.focus(); inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+          snack('Укажите проект', true); haptic('error');
+          break;
+        }
+        await saveOrder(b, { choices: S.sel, project: S.pj.project, task: S.pj.task });
+        break;
+      }
       case 'skip': await saveOrder(b, { skip: true }); break;
       case 'unorder': await busy(b, async () => {
         const date = today().date;

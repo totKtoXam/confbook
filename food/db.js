@@ -19,6 +19,23 @@ create table if not exists food_orders (
   updated_at timestamptz not null default now(),
   primary key (day, user_id)
 );
+-- проект (обязателен для заказа) и задача (по желанию), на которые записан ужин
+alter table food_orders add column if not exists project text not null default '';
+alter table food_orders add column if not exists task text not null default '';
+-- номер заказа в своём дне: 1, 2, 3… — выдаётся при первом заказе и не меняется при правке; у «не буду» номера нет
+alter table food_orders add column if not exists num int;
+-- последний выданный номер по дням: номер отменённого заказа второй раз не выдаётся
+create table if not exists food_order_nums (
+  day  date primary key,
+  last int not null
+);
+-- заказы, сделанные до появления номеров, нумеруются по времени заказа
+with m as (select day, coalesce(max(num), 0) as mx from food_orders group by day),
+x as (select o.day, o.user_id, m.mx + row_number() over (partition by o.day order by o.updated_at, o.user_id) as n
+  from food_orders o join m on m.day = o.day where not o.skip and o.num is null)
+update food_orders o set num = x.n from x where o.day = x.day and o.user_id = x.user_id;
+insert into food_order_nums (day, last) select day, max(num) from food_orders where num is not null group by day
+  on conflict (day) do update set last = greatest(food_order_nums.last, excluded.last);
 -- меню, присланное файлом в бот: ждёт проверки в приложении
 create table if not exists food_drafts (
   user_id    bigint primary key references users(id) on delete cascade,
@@ -72,26 +89,52 @@ async function saveMenus(days, by) {
 }
 
 async function getOrder(day, userId) {
-  const r = await pool.query(`select choices, skip, extract(epoch from updated_at) * 1000 as at
+  const r = await pool.query(`select choices, skip, project, task, num, extract(epoch from updated_at) * 1000 as at
     from food_orders where day = $1 and user_id = $2`, [day, userId]);
   const x = r.rows[0];
-  return x ? { choices: x.choices, skip: x.skip, updatedAt: Math.round(x.at) } : null;
+  return x ? { choices: x.choices, skip: x.skip, project: x.project, task: x.task, num: x.num, updatedAt: Math.round(x.at) } : null;
 }
 
-async function saveOrder(day, userId, choices, skip) {
-  await pool.query(`insert into food_orders (day, user_id, choices, skip) values ($1, $2, $3, $4)
-    on conflict (day, user_id) do update set choices = excluded.choices, skip = excluded.skip, updated_at = now()`,
-  [day, userId, JSON.stringify(choices), skip]);
+// Номер заказа: у заказа он остаётся прежним, новый — следующий по счётчику дня; «не буду» — без номера
+async function saveOrder(day, userId, choices, skip, project = '', task = '') {
+  const c = await pool.connect();
+  try {
+    await c.query('begin');
+    const cur = await c.query('select num from food_orders where day = $1 and user_id = $2 for update', [day, userId]);
+    let num = cur.rows[0] ? cur.rows[0].num : null;
+    if (skip) num = null;
+    else if (num == null) {
+      num = (await c.query(`insert into food_order_nums (day, last) values ($1, 1)
+        on conflict (day) do update set last = food_order_nums.last + 1 returning last`, [day])).rows[0].last;
+    }
+    await c.query(`insert into food_orders (day, user_id, choices, skip, project, task, num) values ($1, $2, $3, $4, $5, $6, $7)
+      on conflict (day, user_id) do update set choices = excluded.choices, skip = excluded.skip,
+        project = excluded.project, task = excluded.task, num = excluded.num, updated_at = now()`,
+    [day, userId, JSON.stringify(choices), skip, skip ? '' : project, skip ? '' : task, num]);
+    await c.query('commit');
+    return num;
+  } catch (e) {
+    await c.query('rollback').catch(() => {});
+    throw e;
+  } finally { c.release(); }
+}
+
+// Что человек уже указывал в заказах: пары «проект — задача», сначала недавние (подсказки при заказе)
+async function orderHistory(userId, limit = 300) {
+  const r = await pool.query(`select project, task from food_orders
+    where user_id = $1 and not skip and project <> ''
+    group by project, task order by max(updated_at) desc limit $2`, [userId, limit]);
+  return r.rows.map(x => ({ project: x.project, task: x.task }));
 }
 
 const dropOrder = (day, userId) => pool.query('delete from food_orders where day = $1 and user_id = $2', [day, userId]);
 
 // Заказы дня с именами — по алфавиту
 async function listOrders(day) {
-  const r = await pool.query(`select o.user_id, ${NAME} as name, o.choices, o.skip, extract(epoch from o.updated_at) * 1000 as at
+  const r = await pool.query(`select o.user_id, ${NAME} as name, o.choices, o.skip, o.project, o.task, o.num, extract(epoch from o.updated_at) * 1000 as at
     from food_orders o join users u on u.id = o.user_id
     where o.day = $1 and u.status <> 'blocked' order by lower(${NAME})`, [day]);
-  return r.rows.map(x => ({ userId: Number(x.user_id), name: x.name, choices: x.choices, skip: x.skip, updatedAt: Math.round(x.at) }));
+  return r.rows.map(x => ({ userId: Number(x.user_id), name: x.name, choices: x.choices, skip: x.skip, project: x.project, task: x.task, num: x.num, updatedAt: Math.round(x.at) }));
 }
 
 // Сколько заказов (без «не буду») по дням: { 'YYYY-MM-DD': n } — только дни, где они есть
@@ -151,6 +194,6 @@ async function getDraft(userId) {
 const dropDraft = userId => pool.query('delete from food_drafts where user_id = $1', [userId]);
 
 module.exports = {
-  migrate, getMenu, listMenus, saveMenus, getOrder, saveOrder, dropOrder, listOrders, countOrders, silentUsers, notifyUsers,
+  migrate, getMenu, listMenus, saveMenus, getOrder, saveOrder, orderHistory, dropOrder, listOrders, countOrders, silentUsers, notifyUsers,
   touchFoodUser, getFoodUser, setFoodNotify, listPeople, setDraft, getDraft, dropDraft, ymd,
 };
