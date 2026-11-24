@@ -396,3 +396,64 @@ details.wk-day .dm { padding: 0 0 4px; }
   .fb-order .cat.exp .opt .mark { width: 18px; height: 18px; }
   .fb-order .cat.exp .opt .tag { margin-left: 4px; }
 }
+
+/* команда в заказе: выбор из справочника, запоминается в профиле */
+.pj-lbl { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text2); margin-bottom: 8px; }
+.pj-lbl .ic { color: var(--text3); }
+.pj-lbl .pj-req { color: var(--err); margin-left: 2px; }
+.pj-lbl .hint { font-weight: 400; color: var(--text3); }
+.tm-radios { display: flex; flex-wrap: wrap; gap: 8px; border-radius: 12px; }
+.tm-radios.invalid { outline: 2px solid var(--err); outline-offset: 4px; }
+.tm-radio { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 14px 8px 10px; border-radius: 20px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 15px; text-align: left; }
+.tm-radio:hover { background: var(--field-hover); }
+.tm-radio .dot { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--text3); display: grid; place-items: center; }
+.tm-radio.on { border-color: var(--food); background: var(--food-cont); color: var(--on-food-cont); font-weight: 600; }
+.tm-radio.on .dot { border-color: var(--food); }
+.tm-radio.on .dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--food); }
+.tm-radio:focus-visible { outline: 2px solid var(--food); outline-offset: 2px; }
+@media (min-width: 1024px) { .pj .pj-tf { grid-column: 1 / -1; } }
+.f-chip.f-sel.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
+.f-chip.f-sel > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* настройки: справочник команд */
+.tm-list { display: grid; gap: 6px; }
+.tm-row, .tm-add { display: flex; align-items: center; gap: 8px; }
+.tm-row .field, .tm-add .field { flex: 1; min-width: 0; height: 40px; }
+.tm-row .field:focus, .tm-add .field:focus { outline: none; border-color: var(--food); box-shadow: 0 0 0 1px var(--food); }
+.tm-n { flex: none; font-size: 12px; color: var(--text3); white-space: nowrap; }
+.tm-add { margin-top: 10px; }
+.icon-btn.tonal { background: var(--food-cont); color: var(--on-food-cont); }
+
+/* заказы: итоги по командам, команда у сотрудника, действия администратора */
+.tm-sum { padding: 8px 0; border-top: 1px solid var(--line-soft); }
+.tm-sum-h { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.tm-sum-h .n { font-weight: 800; }
+.tm-sum-d { font-size: 12.5px; color: var(--text3); margin-top: 2px; }
+.person.has-acts { display: flex; align-items: flex-start; gap: 8px; }
+.person .p-main { flex: 1; min-width: 0; }
+.person .p-main > b { display: block; }
+.person .p-acts { flex: none; display: flex; gap: 2px; margin: -4px -6px 0 0; }
+.person .p-acts .ic { color: var(--text3); }
+.person .pteam { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 10px; background: var(--food-cont); color: var(--on-food-cont); font-size: 11.5px; font-weight: 600; vertical-align: 1px; }
+.sum-note.stale { align-items: center; background: color-mix(in srgb, var(--err) 12%, var(--surface)); }
+.sum-note.stale .ic { color: var(--err); margin-top: 0; }
+.sum-note.stale > span { flex: 1; }
+.btn-tonal.sm { height: 32px; padding: 0 10px; font-size: 13px; flex: none; }
+
+/* окно правки заказа администратором */
+.fb-menu { z-index: 150; }
+.fb-aord { width: min(520px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; display: grid; gap: 12px; }
+.fb-aord h2 + .sub { margin: -8px 0 0; }
+.fb-aord .field { width: 100%; height: 44px; font-size: 16px; }
+.fb-aord .field:focus { outline: none; border-color: var(--food); box-shadow: 0 0 0 1px var(--food); }
+.fb-aord .field.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
+.fb-aord .f-chip.f-sel { width: 100%; height: 44px; }
+.fb-aord .name-actions { margin-top: 0; }
+.ao-cats { display: grid; gap: 10px; }
+.ao-lbl { font-size: 13px; font-weight: 600; color: var(--text2); margin-bottom: 6px; }
+.ao-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ao-opt { padding: 7px 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 14px; }
+.ao-opt small { color: var(--text3); font-size: 11px; }
+.ao-opt.on { background: var(--food-cont); color: var(--on-food-cont); border-color: var(--food); font-weight: 600; }
+.ao-opt.none { color: var(--text2); }
+.ao-note { margin: 0; }

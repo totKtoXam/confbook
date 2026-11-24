@@ -38,6 +38,8 @@
     expand: '<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/>',
     folder: '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>',
     task: '<path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>',
+    group: '<path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>',
+    person_add: '<path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>',
     refresh: '<path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
   };
   const icon = (n, s = 20) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -312,13 +314,46 @@
         aria-controls="pjList-${field}" aria-autocomplete="list" autocomplete="off" maxlength="${max}" placeholder="${ph}" value="${esc(S.pj[field])}">
       <ul class="sugg pj-list" id="pjList-${field}" role="listbox" hidden></ul></div></div>`;
     return `<section class="card pj" id="pj">
+      ${teamField()}
       ${f('project', 'Проект', '<span class="pj-req" aria-label="обязательно">*</span>', 'folder', 'Название проекта', 100)}
       ${f('task', 'Задача', '<span class="hint">по желанию</span>', 'task', 'Номер или название задачи', 200)}</section>`;
   }
+  // команда — в профиле: выбирают один раз, дальше она подставляется в каждый заказ; поле есть, только если команды заведены
+  const teams = () => (S.data && S.data.teams) || [];
+  const myTeam = () => teams().find(t => t.id === S.data.me.teamId) || null;
+  // команды — радиокнопками-плашками; attr — атрибут с id команды для обработчика нажатий
+  const teamRadios = (list, cur, attr, id = '') => `<div class="tm-radios"${id ? ` id="${id}"` : ''} role="radiogroup" aria-label="Команда">${list.map(t =>
+    `<button type="button" class="tm-radio${t.id === cur ? ' on' : ''}" role="radio" aria-checked="${t.id === cur}" ${attr}="${t.id}"><span class="dot" aria-hidden="true"></span>${esc(t.name)}</button>`).join('')}</div>`;
+  function teamField() {
+    if (!teams().length) return '';
+    const t = myTeam();
+    return `<div class="pj-f pj-tf"><div class="pj-lbl">${icon('group', 16)}Команда<span class="pj-req" aria-label="обязательно">*</span>
+      <span class="hint">запомнится для следующих заказов</span></div>${teamRadios(teams(), t ? t.id : null, 'data-team-pick', 'pj-team')}</div>`;
+  }
   function pjView(o) {
     if (!o) return '';
-    return `<section class="card pj-view"><div>${icon('folder', 16)}<span class="muted">Проект</span>${o.project ? `<b>${esc(o.project)}</b>` : '<span class="muted">не указан</span>'}</div>
+    return `<section class="card pj-view">${o.team ? `<div>${icon('group', 16)}<span class="muted">Команда</span><b>${esc(o.team)}</b></div>` : ''}
+      <div>${icon('folder', 16)}<span class="muted">Проект</span>${o.project ? `<b>${esc(o.project)}</b>` : '<span class="muted">не указан</span>'}</div>
       ${o.task ? `<div>${icon('task', 16)}<span class="muted">Задача</span><span>${esc(o.task)}</span></div>` : ''}</section>`;
+  }
+  // отметить выбранную команду в группе без перерисовки экрана (введённый проект и фокус не теряются)
+  function markRadios(group, id) {
+    group.classList.remove('invalid');
+    for (const b of group.querySelectorAll('.tm-radio')) {
+      const on = Number(b.getAttribute('data-team-pick') || b.getAttribute('data-aot')) === id;
+      b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
+    }
+  }
+  async function pickTeam(id) {
+    const prev = S.data.me.teamId, t = teams().find(x => x.id === id);
+    if (!t || prev === id) return;
+    S.data.me.teamId = id;
+    const g = document.getElementById('pj-team');
+    if (g) markRadios(g, id);
+    haptic();
+    try { const r = await api('PUT', 'api/me', { team: id }); S.data.me.teamId = r.teamId; } catch (e) {
+      S.data.me.teamId = prev; snack(e.message, true); if (g) markRadios(g, prev);
+    }
   }
   // typed: пользователь печатал — список фильтруется; только открыли поле — все недавние, текущее значение отмечено
   const pj = { field: null, active: -1, list: [], typed: false };
@@ -459,22 +494,127 @@
     html += `<section class="card"><h2>Итого <span class="spacer"></span>
       ${btnIcon('download-summary', 'download', 'Скачать сводку — файл xlsx')}
       ${btnIcon('send-summary', 'send', 'Прислать сводку с файлом xlsx мне в бот')}</h2>
-      <div class="sum-note">${icon(a.sent ? 'check' : 'time', 16)}<span>${note}</span></div>`;
+      <div class="sum-note">${icon(a.sent ? 'check' : 'time', 16)}<span>${note}</span></div>
+      ${a.stale ? `<div class="sum-note stale">${icon('info', 16)}<span>Заказы менялись после сводки — отправьте её заново ${who}</span>
+        <button class="btn-tonal sm" type="button" data-act="resend-summary" title="Отправить сводку с файлом заново">${icon('send', 18)}<span>Заново</span></button></div>` : ''}`;
     const rows = s.totals.filter(t => t.dishes.length);
     html += rows.length ? `<table class="tot">${rows.map(t => `<tr><th colspan="2">${esc(t.category)}</th></tr>` +
       t.dishes.map(d => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td></tr>`).join('')).join('')}</table>` : '<div class="empty">Заказов пока нет.</div>';
-    html += '</section></div><div class="ords-col">';
-    if (s.orders.length) {
-      html += `<section class="card"><h2>По сотрудникам · ${s.orders.length}</h2>` + s.orders.map(o => `<div class="person"><b>${o.num ? `<span class="pnum">№ ${o.num}</span>` : ''}${esc(o.name)}</b>
-        <span>${personLine(s.items, o.choices)}</span>
-        <span class="pl-ref">${icon('folder', 14)}${o.project ? esc(o.project) + (o.task ? ` <span class="muted">· ${esc(o.task)}</span>` : '') : '<span class="muted">проект не указан</span>'}</span></div>`).join('') + '</section>';
+    html += '</section>';
+    // итоги по командам — у каждой число заказов и блюда
+    if ((s.teams || []).length) {
+      html += `<section class="card"><h2>${icon('group', 16)} По командам · ${s.teams.filter(t => !t.none).length}</h2>` + s.teams.map(t => `<div class="tm-sum">
+        <div class="tm-sum-h"><b class="${t.none ? 'muted' : ''}">${esc(t.team)}</b><span class="n">${t.count}</span></div>
+        <div class="tm-sum-d">${esc(t.totals.flatMap(c => c.dishes.map(d => `${d.name} ${d.count}`)).join(' · '))}</div></div>`).join('') + '</section>';
     }
-    if (s.skipped.length) html += `<section class="card"><h2>Не будут ужинать · ${s.skipped.length}</h2><div class="wk-line">${esc(s.skipped.map(o => o.name).join(', '))}</div></section>`;
+    html += '</div><div class="ords-col">';
+    // администратор меняет и отменяет заказы, заказывает за сотрудника — в любой день с меню, и после закрытия приёма
+    const adm = !!s.canEdit;
+    const acts = (id, name, has) => (adm ? `<span class="p-acts">${has
+      ? btnIcon('aord-edit:' + id, 'edit', `Изменить заказ: ${name}`, 'sm') + btnIcon('aord-del:' + id, 'delete', `Отменить заказ: ${name}`, 'sm')
+      : btnIcon('aord-new:' + id, 'person_add', `Заказать за сотрудника: ${name}`, 'sm')}</span>` : '');
+    if (s.orders.length) {
+      html += `<section class="card"><h2>По сотрудникам · ${s.orders.length}</h2>` + s.orders.map(o => `<div class="person${adm ? ' has-acts' : ''}"><div class="p-main"><b>${o.num ? `<span class="pnum">№ ${o.num}</span>` : ''}${esc(o.name)}${o.team ? `<span class="pteam">${esc(o.team)}</span>` : ''}</b>
+        <span>${personLine(s.items, o.choices)}</span>
+        <span class="pl-ref">${icon('folder', 14)}${o.project ? esc(o.project) + (o.task ? ` <span class="muted">· ${esc(o.task)}</span>` : '') : '<span class="muted">проект не указан</span>'}</span></div>${acts(o.userId, o.name, true)}</div>`).join('') + '</section>';
+    }
+    const plain = list => (adm ? list.map(p => `<div class="person has-acts"><div class="p-main"><b>${esc(p.name)}</b></div>${acts(p.id, p.name, false)}</div>`).join('')
+      : `<div class="wk-line">${esc(list.map(p => p.name).join(', '))}</div>`);
+    if (s.skipped.length) html += `<section class="card"><h2>Не будут ужинать · ${s.skipped.length}</h2>${plain(s.skipped.map(o => ({ id: o.userId, name: o.name })))}</section>`;
     if (s.silent.length) {
-      html += `<section class="card"><h2>Не ответили · ${s.silent.length}</h2><div class="wk-line">${esc(s.silent.map(u => u.name).join(', '))}</div>
+      html += `<section class="card"><h2>Не ответили · ${s.silent.length}</h2>${plain(s.silent)}
         <div class="small muted" style="margin-top:6px">Те, кто хоть раз открывал Foodbook.</div></section>`;
     }
     return html + '</div></div>';
+  }
+
+  // ============ Правка заказа администратором ============
+  // Окно: блюда по категориям (плашками), проект, задача и команда. Сохранить — заказ сотрудника меняется, ему приходит сообщение
+  function personById(id) {
+    const s = S.orders;
+    const o = s.orders.find(x => x.userId === id) || s.skipped.find(x => x.userId === id);
+    if (o) return { id, name: o.name, order: o.skip ? null : o, teamId: o.teamId };
+    const u = s.silent.find(x => x.id === id);
+    return u ? { id, name: u.name, order: null, teamId: u.teamId } : null;
+  }
+  function openAdminOrder(id) {
+    const s = S.orders, p = personById(id);
+    if (!s || !p) return;
+    const o = p.order, tl = s.teamList || [];
+    const st = {
+      ch: o ? { ...o.choices } : Object.fromEntries(s.items.map(i => [i.category, i.options[0]])),
+      // команда заказа — по названию; удалённая команда остаётся как была (значение '' — сервер её не трогает)
+      team: o ? ((tl.find(t => t.name === o.team) || {}).id || '') : (p.teamId && tl.some(t => t.id === p.teamId) ? p.teamId : ''),
+    };
+    // команды заказа уже нет в справочнике — показываем её название; не выбрали другую — остаётся она
+    const gone = o && o.team && !tl.some(t => t.name === o.team) ? o.team : '';
+    const wrap = document.createElement('div');
+    wrap.className = 'layer has-scrim center';
+    const cats = () => s.items.map((it, ci) => `<div class="ao-cat"><div class="ao-lbl">${esc(it.category)}</div><div class="ao-opts">${
+      it.options.map((op, k) => `<button type="button" class="ao-opt${st.ch[it.category] === op ? ' on' : ''}" data-ao="${ci}:${k}" aria-pressed="${st.ch[it.category] === op}">${esc(op)}${k === 0 && it.options.length > 1 ? ' <small>основное</small>' : ''}</button>`).join('')
+    }<button type="button" class="ao-opt none${st.ch[it.category] ? '' : ' on'}" data-ao="${ci}:-1" aria-pressed="${!st.ch[it.category]}">Не нужно</button></div></div>`).join('');
+    wrap.innerHTML = `<div class="name-card fb-aord" role="dialog" aria-modal="true" aria-labelledby="aoT">
+      <h2 id="aoT">${o ? 'Изменить заказ' : 'Заказать за сотрудника'}</h2>
+      <p class="sub">${esc(p.name)} · ${esc(dayLong(S.ordersDate))}${o && o.num ? ` · № ${o.num}` : ''}</p>
+      <div class="ao-cats">${cats()}</div>
+      ${tl.length ? `<div class="pj-f"><div class="pj-lbl">${icon('group', 16)}Команда<span class="pj-req" aria-label="обязательно">*</span>
+        ${gone ? `<span class="hint">сейчас: ${esc(gone)} (команды уже нет)</span>` : ''}</div>${teamRadios(tl, st.team, 'data-aot', 'aoTeam')}</div>` : ''}
+      <div class="pj-f"><label for="aoProj">${icon('folder', 16)}Проект<span class="pj-req" aria-label="обязательно">*</span></label>
+        <input class="field" id="aoProj" type="text" maxlength="100" placeholder="Название проекта" value="${esc(o ? o.project : '')}"></div>
+      <div class="pj-f"><label for="aoTask">${icon('task', 16)}Задача<span class="hint">по желанию</span></label>
+        <input class="field" id="aoTask" type="text" maxlength="200" placeholder="Номер или название задачи" value="${esc(o ? o.task : '')}"></div>
+      <p class="small muted ao-note">Сотруднику придёт сообщение об изменении.${s.auto && s.auto.sent ? ' Сводка уже ушла — после сохранения её можно отправить заново.' : ''}</p>
+      <div class="name-actions"><button type="button" class="btn-text" data-ao-x>Отмена</button>
+        <button type="button" class="btn-filled" data-ao-ok>${o ? 'Сохранить' : 'Заказать'}</button></div></div>`;
+    const prev = document.activeElement;
+    const close = () => { closeMenu(); document.removeEventListener('keydown', onKey, true); wrap.remove(); if (prev && prev.isConnected && prev.focus) prev.focus(); };
+    const onKey = e => { if (e.key === 'Escape' && !menuEl) { e.preventDefault(); e.stopPropagation(); close(); } };
+    wrap.addEventListener('click', async e => {
+      const opt = e.target.closest('[data-ao]');
+      if (opt) {
+        const [ci, k] = opt.dataset.ao.split(':').map(Number), it = s.items[ci];
+        st.ch[it.category] = k < 0 ? null : it.options[k];
+        wrap.querySelector('.ao-cats').innerHTML = cats();
+        haptic();
+        return;
+      }
+      const tr = e.target.closest('[data-aot]');
+      if (tr) { st.team = Number(tr.dataset.aot); markRadios(wrap.querySelector('#aoTeam'), st.team); haptic(); return; }
+      if (e.target.closest('[data-ao-x]') || e.target === wrap) { close(); return; }
+      const ok = e.target.closest('[data-ao-ok]');
+      if (!ok) return;
+      const project = wrap.querySelector('#aoProj').value.trim(), task = wrap.querySelector('#aoTask').value.trim();
+      if (!Object.values(st.ch).some(Boolean)) { snack('Выберите хотя бы одно блюдо', true); return; }
+      if (tl.length && !st.team && !gone) { wrap.querySelector('#aoTeam').classList.add('invalid'); snack('Выберите команду', true); return; }
+      if (!project) { const pi = wrap.querySelector('#aoProj'); pi.classList.add('invalid'); pi.focus(); snack('Укажите проект', true); return; }
+      await busy(ok, async () => {
+        const r = await api('PUT', 'api/admin/order', { date: S.ordersDate, userId: p.id, choices: st.ch, project, task, team: st.team || null });
+        close();
+        haptic('success');
+        snack((o ? 'Заказ изменён' : 'Заказ сделан') + (r.order && r.order.num ? ` · № ${r.order.num}` : '') + (r.summarySent ? '. Сводка уже ушла — отправьте её заново' : ''));
+        await afterAdminChange(p.id);
+      });
+    });
+    wrap.addEventListener('input', e => e.target.classList.remove('invalid'));
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(wrap);
+    (wrap.querySelector('.ao-opt.on') || wrap.querySelector('#aoProj')).focus();
+  }
+  async function afterAdminChange(id) {
+    await loadOrders();
+    if (id === S.data.me.id) await load();
+    render();
+  }
+  async function adminCancel(btn, id) {
+    const p = personById(id);
+    if (!p) return;
+    if (!(await confirmBox({ title: 'Отменить заказ?', text: `${p.name} · ${dayLong(S.ordersDate)}. Сотруднику придёт сообщение. Номер заказа больше не выдаётся.`, ok: 'Отменить заказ', danger: true }))) return;
+    await busy(btn, async () => {
+      const r = await api('DELETE', `api/admin/order?date=${S.ordersDate}&userId=${id}`);
+      haptic('success');
+      snack('Заказ отменён' + (r.summarySent ? '. Сводка уже ушла — отправьте её заново' : ''));
+      await afterAdminChange(id);
+    });
   }
 
   // заказ одной строкой: всё основное — «Основное меню», иначе замены выделены, пропущенное — «без …»
@@ -912,8 +1052,60 @@
         <div class="small muted" style="margin-top:8px">Загружают меню, получают сводку и меняют эти настройки. Назначает администратор.</div>`
         : `<div class="row">${esc(names.length ? names.join(', ') : 'Не назначены — сводку получают администраторы')}</div>`}
       </section>
+      ${teamsCard()}
       </div><button class="btn-filled set-save" type="button" data-act="save-settings">${icon('check')}Сохранить</button>`;
   }
+  // ============ Команды ============
+  // Справочник без участников: сотрудник сам выбирает команду в заказе. Изменения сохраняются сразу, без «Сохранить»
+  function teamsCard() {
+    const list = S.settings.teams || [];
+    return `<section class="card tm-card"><h2>${icon('group', 16)} Команды</h2>
+      ${list.length ? `<div class="tm-list">${list.map(t => `<div class="tm-row">
+        <input class="field" type="text" data-team-name="${t.id}" value="${esc(t.name)}" maxlength="60" aria-label="Название команды ${esc(t.name)}" title="Изменить название — и Enter">
+        <span class="tm-n" title="Выбрали эту команду">${t.members} ${plural(t.members, 'сотрудник', 'сотрудника', 'сотрудников')}</span>
+        ${btnIcon('team-del:' + t.id, 'delete', `Удалить команду «${t.name}»`)}</div>`).join('')}</div>`
+        : '<div class="small muted">Команд нет — сотрудники заказывают без команды. Добавите первую — выбирать её станет обязательно.</div>'}
+      <div class="tm-add"><input class="field" id="teamNew" type="text" maxlength="60" placeholder="Новая команда" aria-label="Название новой команды">
+        ${btnIcon('team-add', 'add', 'Добавить команду', 'tonal')}</div>
+      <div class="small muted" style="margin-top:8px">Сотрудник выбирает команду при заказе один раз — она запоминается. Сохраняется сразу.</div>
+    </section>`;
+  }
+  async function teamsApply(btn, fn, msg) {
+    await busy(btn, async () => {
+      const r = await fn();
+      S.settings.teams = r.teams;
+      S.data.teams = r.teams.map(t => ({ id: t.id, name: t.name }));
+      if (S.data.me.teamId && !S.data.teams.some(t => t.id === S.data.me.teamId)) S.data.me.teamId = null;
+      haptic('success');
+      snack(msg);
+      render();
+    });
+  }
+  async function teamAdd(btn) {
+    const inp = document.getElementById('teamNew');
+    const name = inp ? inp.value.trim().replace(/\s+/g, ' ') : '';
+    if (!name) { if (inp) inp.focus(); snack('Введите название команды', true); return; }
+    await teamsApply(btn, () => api('POST', 'api/teams', { name }), `Команда «${name}» добавлена`);
+    document.getElementById('teamNew')?.focus();
+  }
+  async function teamRename(inp) {
+    const id = Number(inp.dataset.teamName), t = (S.settings.teams || []).find(x => x.id === id);
+    const name = inp.value.trim().replace(/\s+/g, ' ');
+    if (!t || name === t.name) { if (t) inp.value = t.name; return; }
+    if (!name) { inp.value = t.name; snack('Название не может быть пустым', true); return; }
+    await teamsApply(null, () => api('PUT', 'api/teams/' + id, { name }), `Команда переименована: «${name}»`);
+    // ошибка (например, такое название уже есть) — вернуть прежнее
+    const again = root.querySelector(`[data-team-name="${id}"]`);
+    if (again && again.value !== ((S.settings.teams || []).find(x => x.id === id) || t).name) again.value = t.name;
+  }
+  async function teamDel(btn, id) {
+    const t = (S.settings.teams || []).find(x => x.id === id);
+    if (!t) return;
+    const who = t.members ? `${t.members} ${plural(t.members, 'сотрудник', 'сотрудника', 'сотрудников')} выберут команду заново при следующем заказе. ` : '';
+    if (!(await confirmBox({ title: `Удалить команду «${t.name}»?`, text: `${who}В сделанных заказах название останется.`, ok: 'Удалить', danger: true }))) return;
+    await teamsApply(btn, () => api('DELETE', 'api/teams/' + id), `Команда «${t.name}» удалена`);
+  }
+
   async function saveSettings(btn) {
     const d = S.sd;
     const body = {
@@ -979,7 +1171,14 @@
   // варианты в таблице редактора: Enter в «+ вариант» — добавить и остаться в поле; уход из поля — тоже добавить
   root.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' && ev.target.dataset.edAdd) { ev.preventDefault(); addAlts(ev.target, true); }
+    // команды: Enter в новой — добавить, в названии — сохранить (через change), Esc — вернуть прежнее
+    if (ev.key === 'Enter' && ev.target.id === 'teamNew') { ev.preventDefault(); teamAdd(root.querySelector('[data-act="team-add"]')); }
+    if (ev.target.dataset.teamName) {
+      if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); }
+      if (ev.key === 'Escape') { const t = (S.settings.teams || []).find(x => x.id === Number(ev.target.dataset.teamName)); if (t) ev.target.value = t.name; ev.target.blur(); }
+    }
   });
+  root.addEventListener('change', ev => { if (ev.target.dataset.teamName) teamRename(ev.target); });
   root.addEventListener('change', ev => { if (ev.target.dataset.edAdd) addAlts(ev.target, false); });
   root.addEventListener('keydown', ev => {
     if (ev.target.id !== 'rpQ') return;
@@ -1146,6 +1345,8 @@
       render();
       return;
     }
+    const tp = ev.target.closest('[data-team-pick]');
+    if (tp) { pickTeam(Number(tp.dataset.teamPick)); return; }
     const mb = ev.target.closest('[data-menu]');
     if (mb && !mb.disabled) { pickFromMenu(mb); return; }
     const tabBtn = ev.target.closest('[data-tab]');
@@ -1160,6 +1361,12 @@
       case 'reload': await busy(b, async () => { await load(); if (S.tab === 'orders') await loadOrders(); if (S.tab === 'menu') await loadMenuWeek(); render(); }); break;
       case 'notify': await busy(b, async () => { const r = await api('PUT', 'api/me', { notify: !S.data.me.notify }); S.data.me.notify = r.notify; snack(r.notify ? 'Буду напоминать о заказе' : 'Напоминания о заказе выключены'); render(); }); break;
       case 'order': {
+        if (teams().length && !myTeam()) {
+          const tb = document.getElementById('pj-team');
+          if (tb) { tb.classList.add('invalid'); tb.scrollIntoView({ block: 'center', behavior: 'smooth' }); tb.querySelector('.tm-radio')?.focus({ preventScroll: true }); }
+          snack('Выберите команду', true); haptic('error');
+          break;
+        }
         if (!S.pj.project.trim()) {
           const inp = document.getElementById('pj-project');
           if (inp) { inp.classList.add('invalid'); inp.focus(); inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
@@ -1228,6 +1435,15 @@
       case 'ed-delopt': { const it = ed.days[n[0]].items[n[1]]; it.options.splice(n[2], 1); if (!it.options.length) ed.days[n[0]].items.splice(n[1], 1); render(); break; }
       case 'ed-publish': await publish(b); break;
       case 'save-settings': await saveSettings(b); break;
+      case 'team-add': await teamAdd(b); break;
+      case 'team-del': await teamDel(b, n[0]); break;
+      case 'aord-edit': case 'aord-new': openAdminOrder(n[0]); break;
+      case 'aord-del': await adminCancel(b, n[0]); break;
+      case 'resend-summary': await busy(b, async () => {
+        const r = await api('POST', 'api/summary', { date: S.ordersDate, resend: true });
+        snack(r.sent < r.of ? `Сводка отправлена заново: ${r.sent} из ${r.of}` : 'Сводка отправлена заново');
+        await loadOrders(); render();
+      }); break;
       case 'sch-add': S.sd.list.push(newSchedule(S.sd.list.length + 1)); haptic(); render(); focusLast('.sch-name'); break;
       case 'sch-del': {
         const x = S.sd.list[n[0]];

@@ -168,6 +168,7 @@ const cleanRef = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').tri
 const PROJECT_MAX = 100, TASK_MAX = 200;
 const refText = o => (o.project ? o.project + (o.task ? ' / ' + o.task : '') : '');
 const numText = o => (o.num ? `№ ${o.num}` : '');
+const TEAM_MAX = 60, NO_TEAM = 'Без команды';
 
 // ============ Сводка ============
 function tally(items, orders) {
@@ -183,7 +184,16 @@ async function summaryData(date) {
   const all = await fdb.listOrders(date);
   const orders = all.filter(o => !o.skip), skipped = all.filter(o => o.skip);
   const silent = await fdb.silentUsers(date);
-  return { date, items: items || [], orders, skipped, silent, totals: tally(items || [], orders) };
+  return { date, items: items || [], orders, skipped, silent, totals: tally(items || [], orders), teams: byTeam(items || [], orders) };
+}
+
+// Итоги по командам — команда из заказа (на момент заказа); без команды — в конце. Пусто, если команд в заказах нет
+function byTeam(items, orders) {
+  if (!orders.some(o => o.team)) return [];
+  const m = new Map();
+  for (const o of orders) { const k = o.team || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(o); }
+  return [...m].sort(([a], [b]) => (!a) - (!b) || a.localeCompare(b, 'ru'))
+    .map(([team, list]) => ({ team: team || NO_TEAM, none: !team, count: list.length, totals: tally(items, list) }));
 }
 
 function summaryMessage(s) {
@@ -193,30 +203,33 @@ function summaryMessage(s) {
   const totalRows = s.totals.filter(t => t.dishes.length);
   const table = totalRows.length ? `<table bordered compact>${totalRows.map(t =>
     `<tr><th>${esc(t.category)}</th><td>${t.dishes.map(d => `${esc(d.name)} — <b>${d.count}</b>`).join('<br/>')}</td></tr>`).join('')}</table>` : '';
-  const people = s.orders.map(o => `${o.num ? numText(o) + ' · ' : ''}<b>${esc(o.name)}</b> — ${esc(orderText(s.items, o.choices))}${o.project ? ` · <i>${esc(refText(o))}</i>` : ''}`);
+  const people = s.orders.map(o => `${o.num ? numText(o) + ' · ' : ''}<b>${esc(o.name)}</b>${o.team ? ` (${esc(o.team)})` : ''} — ${esc(orderText(s.items, o.choices))}${o.project ? ` · <i>${esc(refText(o))}</i>` : ''}`);
+  const teams = (s.teams || []).map(t => `${t.none ? `<i>${esc(t.team)}</i>` : `<b>${esc(t.team)}</b>`} — ${t.count}`);
   const list = items => `<ul>${items.map(x => `<li>${x}</li>`).join('')}</ul>`;
   const rich = `<h3>${esc(head)}</h3><p>${counts}</p>${table || '<p>Заказов нет.</p>'}` +
+    (teams.length ? `<details><summary>По командам · ${teams.length}</summary>${list(teams)}</details>` : '') +
     (people.length ? `<details><summary>По сотрудникам · ${people.length}</summary>${list(people)}</details>` : '') +
     (s.skipped.length ? `<details><summary>Не будут ужинать · ${s.skipped.length}</summary>${list(s.skipped.map(o => esc(o.name)))}</details>` : '') +
     (s.silent.length ? `<details><summary>Не ответили · ${s.silent.length}</summary>${list(s.silent.map(u => esc(u.name)))}</details>` : '') +
     (s.orders.length ? '<footer>Файл для поставщика — следующим сообщением</footer>' : '');
   const html = `<b>${esc(head)}</b>\n${counts}\n\n` +
     (totalRows.length ? totalRows.map(t => `<b>${esc(t.category)}</b>\n${t.dishes.map(d => `${esc(d.name)} — ${d.count}`).join('\n')}`).join('\n\n') : 'Заказов нет.') +
+    (teams.length ? `\n\n<b>По командам</b>\n${teams.join('\n')}` : '') +
     (people.length ? `\n\n<b>По сотрудникам</b>\n${people.join('\n')}` : '') +
     (s.skipped.length ? `\n\n<b>Не будут ужинать:</b> ${s.skipped.map(o => esc(o.name)).join(', ')}` : '') +
     (s.silent.length ? `\n\n<b>Не ответили:</b> ${s.silent.map(u => esc(u.name)).join(', ')}` : '');
   return { html: html.slice(0, 4000), rich };
 }
 
-// Файл для поставщика: «Заказы» — номер заказа, сотрудник, проект, задача и блюдо по каждой категории (как «Лист1» в таблице меню),
-// «Итого» — порции
+// Файл для поставщика: «Заказы» — номер заказа, сотрудник, команда, проект, задача и блюдо по каждой категории
+// (как «Лист1» в таблице меню), «Итого» — порции, «По командам» — заказы и порции каждой команды
 async function summaryXlsx(s) {
   const wb = new ExcelJS.Workbook();
   const bold = row => { row.font = { bold: true }; };
   const ws = wb.addWorksheet('Заказы');
-  bold(ws.addRow(['№', 'Сотрудник', 'Проект', 'Задача', ...s.items.map(i => i.category)]));
-  for (const o of s.orders) ws.addRow([o.num || '', o.name, o.project || '', o.task || '', ...s.items.map(i => o.choices[i.category] || '')]);
-  ws.columns.forEach((c, i) => { c.width = i === 0 ? 6 : i === 1 ? 32 : 26; });
+  bold(ws.addRow(['№', 'Сотрудник', 'Команда', 'Проект', 'Задача', ...s.items.map(i => i.category)]));
+  for (const o of s.orders) ws.addRow([o.num || '', o.name, o.team || '', o.project || '', o.task || '', ...s.items.map(i => o.choices[i.category] || '')]);
+  ws.columns.forEach((c, i) => { c.width = i === 0 ? 6 : i === 1 ? 32 : i === 2 ? 20 : 26; });
   ws.views = [{ state: 'frozen', ySplit: 1 }];
   const ts = wb.addWorksheet('Итого');
   bold(ts.addRow(['Категория', 'Блюдо', 'Порций']));
@@ -224,6 +237,16 @@ async function summaryXlsx(s) {
   ts.addRow([]);
   bold(ts.addRow(['Всего заказов', '', s.orders.length]));
   ts.columns = [{ width: 18 }, { width: 40 }, { width: 10 }];
+  if (s.teams && s.teams.length) {
+    const tt = wb.addWorksheet('По командам');
+    bold(tt.addRow(['Команда', 'Категория', 'Блюдо', 'Порций']));
+    for (const t of s.teams) {
+      bold(tt.addRow([t.team, 'Заказов', '', t.count]));
+      for (const c of t.totals) for (const d of c.dishes) tt.addRow(['', c.category, d.name, d.count]);
+    }
+    tt.columns = [{ width: 24 }, { width: 18 }, { width: 40 }, { width: 10 }];
+    tt.views = [{ state: 'frozen', ySplit: 1 }];
+  }
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -330,6 +353,28 @@ function createFood(ctx) {
     }
   }
 
+  // дни, заказы на которые администратор менял после автоматической сводки: её стоит отправить заново (до перезапуска)
+  const staleSummary = new Set();
+  // сотруднику — что администратор сделал с его заказом
+  async function tellChanged(uid, date, items, before, after) {
+    const when = forDay(date, localNow().date);
+    let html, rich;
+    if (!after) {
+      html = `✖️ <b>Администратор отменил ваш заказ ${esc(when)}</b>`;
+      rich = `<h3>✖️ Заказ отменён</h3><p>Администратор отменил ваш заказ ${esc(when)}.</p>`;
+    } else if (after.skip) {
+      html = `🍽 <b>Администратор отметил: ${esc(when)} вы не ужинаете</b>`;
+      rich = `<h3>🍽 Без ужина</h3><p>Администратор отметил, что ${esc(when)} вы не ужинаете.</p>`;
+    } else {
+      const h = before && !before.skip ? `✏️ Администратор изменил ваш заказ ${when}` : `✅ Администратор заказал вам ужин ${when}`;
+      const tl = teamLine(after.team);
+      const num = after.num ? `Номер заказа: <b>${after.num}</b>` : '';
+      html = `<b>${esc(h)}</b>\n${num ? num + '\n' : ''}${pickLines(items, after.choices)}\n${projLine(after.project, after.task)}${tl ? '\n' + tl : ''}`;
+      rich = `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))}${num ? ' · ' + num : ''}</p>${pickTable(items, after.choices)}<p>${projLine(after.project, after.task)}</p>${tl ? `<p>${tl}</p>` : ''}`;
+    }
+    return deliver(uid, html, { rich, keyboard: [[appUrl && { text: 'Открыть приложение', app: appLink() }]] });
+  }
+
   async function sendSummary(date, to) {
     const s = await summaryData(date);
     const msg = summaryMessage(s);
@@ -358,6 +403,14 @@ function createFood(ctx) {
   const histProjects = hist => [...new Set(hist.map(h => h.project))];
   const lastTask = (hist, p) => (hist.find(h => h.project === p) || {}).task || '';
   const projLine = (p, t) => (p ? `Проект: <b>${esc(p)}</b>${t ? ` · задача: ${esc(t)}` : ''}` : 'Проект: <i>не выбран</i>');
+  const teamLine = (name, need) => (name ? `Команда: <b>${esc(name)}</b>` : need ? 'Команда: <i>не выбрана</i>' : '');
+  // команда человека: name — из профиля, need — команды заведены, а он её ещё не выбрал (выбирают в приложении)
+  async function teamFor(uid, count = null) {
+    const n = count == null ? (await fdb.listTeams()).length : count;
+    const fu = await fdb.getFoodUser(uid);
+    const name = (fu && fu.team) || '';
+    return { name, need: n > 0 && !name };
+  }
   const clip = (v, n = 40) => (v.length > n ? v.slice(0, n - 1) + '…' : v);
   const encodeSel = (items, choices) => items.map(i => {
     const v = choices && choices[i.category];
@@ -383,7 +436,8 @@ function createFood(ctx) {
 
   // view: form — выбор (expand — индекс раскрытой категории); done — заказ сохранён; info — приём ещё не открыт
   // hist — что человек указывал раньше (orderHistory); project — выбранный в форме проект (null — из заказа или последний)
-  function orderCard(day, { view, order = null, choices = null, expand = -1, head = '', hist = [], project = null }) {
+  // team — команда из профиля ({ name, need }, teamFor): не выбрана — заказ из бота только в приложении
+  function orderCard(day, { view, order = null, choices = null, expand = -1, head = '', hist = [], project = null, team = null }) {
     const items = day.items || [];
     const date = day.date, tag = menuTag(items);
     const appRow = appUrl ? [{ text: 'Открыть приложение', app: appLink() }] : null;
@@ -404,10 +458,11 @@ function createFood(ctx) {
       const h = head || (skip ? `🍽 Без ужина · ${label}` : date === today ? '✅ Ужин заказан' : `✅ Ужин заказан · ${label}`);
       const until = `Изменить можно до ${day.close}.`;
       const num = !skip && order.num ? `Номер заказа: <b>${order.num}</b>` : '';
+      const tl = teamLine(order.team);
       return {
-        html: `<b>${esc(h)}</b>\n${num ? num + '\n' : ''}${skip ? 'Вы отметили, что не будете ужинать.' : pickLines(items, order.choices) + '\n' + projLine(order.project, order.task)}\n\n${esc(until)}`,
+        html: `<b>${esc(h)}</b>\n${num ? num + '\n' : ''}${skip ? 'Вы отметили, что не будете ужинать.' : pickLines(items, order.choices) + '\n' + projLine(order.project, order.task) + (tl ? '\n' + tl : '')}\n\n${esc(until)}`,
         rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))}${num ? ' · ' + num : ''}</p>` +
-          (skip ? '<p>Вы отметили, что не будете ужинать.</p>' : pickTable(items, order.choices) + `<p>${projLine(order.project, order.task)}</p>`) + `<footer>${esc(until)}</footer>`,
+          (skip ? '<p>Вы отметили, что не будете ужинать.</p>' : pickTable(items, order.choices) + `<p>${projLine(order.project, order.task)}</p>` + (tl ? `<p>${tl}</p>` : '')) + `<footer>${esc(until)}</footer>`,
         keyboard: [
           skip ? [{ text: 'Всё-таки закажу', data: `fo:${date}`, style: 'primary' }]
             : [{ text: '✏️ Изменить заказ', data: `fo:${date}:${tag}:${encodeSel(items, order.choices)}${order.project ? '~' + projHash(order.project) : ''}` },
@@ -446,28 +501,31 @@ function createFood(ctx) {
       keyboard = [];
       for (let n = 0; n < cats.length; n += 2) keyboard.push(cats.slice(n, n + 2));
       if (recent.length) keyboard.push([{ text: `📁 ${clip(proj || 'Проект', 30)} ▾`, data: go(sel, '-') }]);
-      // проекта ещё ни разу не указывали — заказ в приложении, там поле проекта
-      const orderBtn = proj ? { text: editing ? 'Сохранить' : 'Заказать', data: `fk:${date}:${tag}:${sel}${pp}`, style: 'success' }
+      // проекта ещё ни разу не указывали или не выбрана команда — заказ в приложении, там эти поля
+      const needTeam = !!(team && team.need);
+      const orderBtn = proj && !needTeam ? { text: editing ? 'Сохранить' : 'Заказать', data: `fk:${date}:${tag}:${sel}${pp}`, style: 'success' }
         : appUrl ? { text: 'Заказать в приложении', app: appLink(), style: 'success' }
-          : { text: 'Заказать', data: `fk:${date}:${tag}:${sel}`, style: 'success' };
+          : { text: 'Заказать', data: `fk:${date}:${tag}:${sel}${pp}`, style: 'success' };
       keyboard.push([orderBtn,
         editing ? { text: '✖️ Отменить заказ', data: `fc:${date}`, style: 'danger' } : { text: 'Не буду', data: `fs:${date}` }]);
-      footer = proj ? 'Сразу выбрано основное меню. Заменить блюдо — кнопкой категории, проект — кнопкой 📁'
-        : 'Укажите проект — при первом заказе в приложении, дальше его можно выбрать здесь';
+      footer = needTeam ? 'Выберите команду в приложении — один раз, дальше заказывать можно и здесь'
+        : proj ? 'Сразу выбрано основное меню. Заменить блюдо — кнопкой категории, проект — кнопкой 📁'
+          : 'Укажите проект — при первом заказе в приложении, дальше его можно выбрать здесь';
     }
+    const tl = team ? teamLine(team.name, team.need) : '';
     return {
-      html: `<b>${esc(h)}</b>\n${pickLines(items, choices)}\n${projLine(proj, task)}\n\n${esc(until)}`,
-      rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))} · ${esc(until)}</p>${pickTable(items, choices)}<p>${projLine(proj, task)}</p><footer>${esc(footer)}</footer>`,
+      html: `<b>${esc(h)}</b>\n${pickLines(items, choices)}\n${projLine(proj, task)}${tl ? '\n' + tl : ''}\n\n${esc(until)}`,
+      rich: `<h3>${esc(h)}</h3><p>${esc(fmtDay(date))} · ${esc(until)}</p>${pickTable(items, choices)}<p>${projLine(proj, task)}</p>${tl ? `<p>${tl}</p>` : ''}<footer>${esc(footer)}</footer>`,
       keyboard,
     };
   }
   // Карточка дня для человека: приём идёт — форма или его заказ; ещё не открыт — меню; иначе null
-  function dayCard(day, order, head, hist = []) {
+  function dayCard(day, order, head, hist = [], team = null) {
     if (!day.items) return null;
     if (day.state === 'soon') return orderCard(day, { view: 'info' });
     if (day.state !== 'open') return null;
     return order ? orderCard(day, { view: 'done', order })
-      : orderCard(day, { view: 'form', choices: mainChoices(day.items), head, hist });
+      : orderCard(day, { view: 'form', choices: mainChoices(day.items), head, hist, team });
   }
 
   // Форма заказа тем, кто ещё ничего не ответил и не отключил уведомления: при открытии приёма и напоминание
@@ -475,9 +533,10 @@ function createFood(ctx) {
     const day = await dayInfo(date);
     if (!day.items) return 0;
     let ok = 0;
+    const teams = (await fdb.listTeams()).length;
     for (const u of await fdb.silentUsers(date, { notifyOnly: true })) {
       if (!(await ctx.canUse(u.id))) continue;
-      const m = orderCard(day, { view: 'form', choices: mainChoices(day.items), head, hist: await fdb.orderHistory(u.id) });
+      const m = orderCard(day, { view: 'form', choices: mainChoices(day.items), head, hist: await fdb.orderHistory(u.id), team: await teamFor(u.id, teams) });
       if (bot && await bot.notify(u.id, m.html, { rich: m.rich, keyboard: m.keyboard })) ok++;
     }
     return ok;
@@ -694,9 +753,9 @@ function createFood(ctx) {
       }
       // приём идёт (или сегодня откроется) — по карточке на каждый такой день ужина
       let shown = 0;
-      const hist = await fdb.orderHistory(u.id);
+      const hist = await fdb.orderHistory(u.id), team = await teamFor(u.id);
       for (const d of await orderDays()) {
-        const card = dayCard(d, await fdb.getOrder(d.date, u.id), undefined, hist);
+        const card = dayCard(d, await fdb.getOrder(d.date, u.id), undefined, hist, team);
         if (!card) continue;
         await bot.notify(m.chat.id, card.html, { rich: card.rich, keyboard: [...card.keyboard, managerRow(u)] });
         shown++;
@@ -731,7 +790,8 @@ function createFood(ctx) {
       const hist = await fdb.orderHistory(u.id);
       const known = [...new Set([...(order && order.project ? [order.project] : []), ...histProjects(hist)])];
       const project = ph ? known.find(p => projHash(p) === ph) || null : null;
-      const card = o => orderCard(day, { hist, project, ...o });
+      const team = await teamFor(u.id);
+      const card = o => orderCard(day, { hist, project, team, ...o });
       // кнопка от прежнего меню — показываем форму заново
       let choices = tag ? (tag === menuTag(day.items) && decodeSel(day.items, sel)) : null;
       if (tag && !choices) {
@@ -753,9 +813,10 @@ function createFood(ctx) {
       if (!skip) {
         proj = act === 'm' ? (order && order.project) || histProjects(hist)[0] || '' : project || '';
         if (!proj) return { toast: 'Укажите проект — в приложении', alert: true };
+        if (team.need) return { toast: 'Выберите команду — в приложении', alert: true };
         task = order && !order.skip && order.project === proj ? order.task : lastTask(hist, proj);
       }
-      await fdb.saveOrder(day.date, u.id, skip ? {} : act === 'm' ? mainChoices(day.items) : choices, skip, proj, task);
+      await fdb.saveOrder(day.date, u.id, skip ? {} : act === 'm' ? mainChoices(day.items) : choices, skip, proj, task, team.name);
       const saved = await fdb.getOrder(day.date, u.id);
       return reply(card({ view: 'done', order: saved }), skip ? 'Отметил: не будете ужинать' : order && !order.skip ? 'Заказ изменён' : 'Заказ принят');
     },
@@ -839,8 +900,10 @@ function createFood(ctx) {
       const fu = await fdb.getFoodUser(u.id);
       const responsibleName = (await respNames()).join(', ');
       return send(res, 200, {
-        me: { id: u.id, name: u.name, fullName: !!u.fullName, admin: ctx.isAdmin(u.id), manager: isManager(u), notify: fu ? fu.notify : true },
+        me: { id: u.id, name: u.name, fullName: !!u.fullName, admin: ctx.isAdmin(u.id), manager: isManager(u), notify: fu ? fu.notify : true,
+          teamId: fu ? fu.teamId : null },
         cfg: { ...publicCfg(u), responsibleName }, now, today: day, order, days, orders, week, history: await fdb.orderHistory(u.id),
+        teams: (await fdb.listTeams()).map(t => ({ id: t.id, name: t.name })),
         bot: bot ? bot.username : '',
       });
     }
@@ -857,7 +920,9 @@ function createFood(ctx) {
       if (!choices) throw bad('Выберите хотя бы одно блюдо из меню');
       const project = skip ? '' : cleanRef(b.project, PROJECT_MAX), task = skip ? '' : cleanRef(b.task, TASK_MAX);
       if (!skip && !project) throw bad('Укажите проект');
-      await fdb.saveOrder(day.date, u.id, choices, skip, project, task);
+      const team = skip ? { name: '' } : await teamFor(u.id);
+      if (team.need) throw bad('Выберите команду');
+      await fdb.saveOrder(day.date, u.id, choices, skip, project, task, team.name);
       return send(res, 200, { order: await fdb.getOrder(day.date, u.id) });
     }
 
@@ -872,8 +937,16 @@ function createFood(ctx) {
 
     if (p === '/me' && method === 'PUT') {
       const b = await readBody(req, 4096);
-      await fdb.setFoodNotify(u.id, !!b.notify);
-      return send(res, 200, { notify: !!b.notify });
+      if (b.notify !== undefined) await fdb.setFoodNotify(u.id, !!b.notify);
+      // команда — из справочника; убрать нельзя, пока команды заведены
+      if (b.team !== undefined) {
+        const id = Number(b.team) || null;
+        if (id) { if (!(await fdb.getTeam(id))) throw bad('Такой команды уже нет — обновите страницу'); }
+        else if ((await fdb.listTeams()).length) throw bad('Выберите команду');
+        await fdb.setUserTeam(u.id, id);
+      }
+      const fu = await fdb.getFoodUser(u.id);
+      return send(res, 200, { notify: fu ? fu.notify : true, teamId: fu ? fu.teamId : null });
     }
 
     // дальше — ответственный и администраторы
@@ -886,8 +959,73 @@ function createFood(ctx) {
       // сводка уходит сама в момент закрытия приёма — кому и ушла ли уже (отметка — только за последний день)
       const names = await respNames();
       const day = await dayInfo(date);
-      const auto = { at: day.close, on: day.orderDate, to: names.join(', '), toCount: names.length, sent: wasSent('food_sent_summary', date) };
-      return send(res, 200, { ...s, day, auto });
+      const auto = { at: day.close, on: day.orderDate, to: names.join(', '), toCount: names.length, sent: wasSent('food_sent_summary', date),
+        stale: staleSummary.has(date) };
+      return send(res, 200, { ...s, day, auto, teamList: (await fdb.listTeams()).map(t => ({ id: t.id, name: t.name })), canEdit: ctx.isAdmin(u.id) });
+    }
+
+    // ============ Команды: справочник без списка участников ============
+    if (p === '/teams' && method === 'GET') return send(res, 200, { teams: await fdb.listTeams() });
+    const tm = p.match(/^\/teams(?:\/(\d+))?$/);
+    if (tm && (method === 'POST' || method === 'PUT')) {
+      const b = await readBody(req, 4096);
+      const id = tm[1] ? Number(tm[1]) : 0;
+      if ((method === 'PUT') !== !!id) throw bad('Некорректный запрос');
+      const name = cleanRef(b.name, TEAM_MAX + 1);
+      if (!name) throw bad('Введите название команды');
+      if (name.length > TEAM_MAX) throw bad(`Название — не длиннее ${TEAM_MAX} символов`);
+      if (await fdb.teamExists(name, id)) throw bad('Такая команда уже есть');
+      if (id) { if (!(await fdb.renameTeam(id, name))) throw bad('Такой команды уже нет'); }
+      else {
+        if ((await fdb.listTeams()).length >= 200) throw bad('Команд — не больше 200');
+        await fdb.addTeam(name);
+      }
+      return send(res, 200, { teams: await fdb.listTeams() });
+    }
+    if (tm && tm[1] && method === 'DELETE') {
+      if (!(await fdb.deleteTeam(Number(tm[1])))) throw bad('Такой команды уже нет');
+      return send(res, 200, { teams: await fdb.listTeams() });
+    }
+
+    // ============ Правка заказов администратором: в любой день с меню, и после закрытия приёма ============
+    if (p === '/admin/order' && (method === 'PUT' || method === 'DELETE')) {
+      if (!ctx.isAdmin(u.id)) return send(res, 403, { error: 'Заказы сотрудников меняет администратор' });
+      const b = method === 'PUT' ? await readBody(req) : { date: url.searchParams.get('date'), userId: url.searchParams.get('userId') };
+      if (!validDate(b.date)) throw bad('Нет даты');
+      const uid = Number(b.userId);
+      const who = Number.isInteger(uid) && uid > 0 ? await core.getUser(uid) : null;
+      if (!who || who.status === 'blocked') throw bad('Нет такого сотрудника');
+      const items = await fdb.getMenu(b.date);
+      if (!items) throw bad(`Меню на ${fmtDay(b.date)} нет`);
+      const before = await fdb.getOrder(b.date, uid);
+      let after = null;
+      if (method === 'DELETE') {
+        if (!before) throw bad('Заказа и не было');
+        await fdb.dropOrder(b.date, uid);
+      } else {
+        const skip = !!b.skip;
+        const choices = skip ? {} : cleanChoices(items, b.choices);
+        if (!choices) throw bad('Выберите хотя бы одно блюдо из меню');
+        const project = skip ? '' : cleanRef(b.project, PROJECT_MAX), task = skip ? '' : cleanRef(b.task, TASK_MAX);
+        if (!skip && !project) throw bad('Укажите проект');
+        // команда: выбранная из справочника; не передана — прежняя из заказа или из профиля сотрудника
+        let team = '';
+        if (!skip) {
+          if (b.team !== undefined && b.team !== null && b.team !== '') {
+            const t = await fdb.getTeam(Number(b.team));
+            if (!t) throw bad('Такой команды уже нет — обновите страницу');
+            team = t.name;
+          } else team = (before && before.team) || (await teamFor(uid)).name;
+          if (!team && (await fdb.listTeams()).length) throw bad('Выберите команду');
+        }
+        await fdb.touchFoodUser(uid);
+        await fdb.saveOrder(b.date, uid, choices, skip, project, task, team);
+        after = await fdb.getOrder(b.date, uid);
+      }
+      const sentAlready = wasSent('food_sent_summary', b.date);
+      if (sentAlready) staleSummary.add(b.date);
+      if (uid !== u.id) await tellChanged(uid, b.date, items, before, after).catch(e => console.error('Foodbook: о правке заказа —', e.message));
+      return send(res, 200, { order: after, summarySent: sentAlready });
     }
 
     // скачать сводку: подписанная ссылка на 10 минут — её открывает и Telegram (downloadFile), у которого нет cookie
@@ -901,10 +1039,13 @@ function createFood(ctx) {
     if (p === '/summary' && method === 'POST') {
       const b = await readBody(req, 4096);
       const date = validDate(b.date) ? b.date : localNow().date;
-      const ok = await sendSummary(date, [u.id]);
-      if (!ok) throw bad(bot ? 'Не получилось отправить: откройте бота Foodbook и нажмите «Запустить»'
-        : 'Бот Foodbook не подключён — сводку можно скачать файлом');
-      return send(res, 200, { ok: true });
+      // resend — заново тем, кому сводка уходит сама (после правки заказов)
+      const to = b.resend ? recipients() : [u.id];
+      const ok = await sendSummary(date, to);
+      if (!ok) throw bad(!bot ? 'Бот Foodbook не подключён — сводку можно скачать файлом'
+        : b.resend ? 'Не получилось отправить: ответственные не запускали бота Foodbook' : 'Не получилось отправить: откройте бота Foodbook и нажмите «Запустить»');
+      if (b.resend) staleSummary.delete(date);
+      return send(res, 200, { ok: true, sent: ok, of: to.length });
     }
 
     if (p === '/menu' && method === 'GET') {
@@ -968,7 +1109,7 @@ function createFood(ctx) {
     }
 
     if (p === '/settings' && method === 'GET') {
-      return send(res, 200, { cfg: publicCfg(u), people: await fdb.listPeople(), canAssign: ctx.isAdmin(u.id) });
+      return send(res, 200, { cfg: publicCfg(u), people: await fdb.listPeople(), canAssign: ctx.isAdmin(u.id), teams: await fdb.listTeams() });
     }
 
     if (p === '/settings' && method === 'PUT') {
