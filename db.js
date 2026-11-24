@@ -618,9 +618,12 @@ async function saveBookingTx(c, b, userId, { counters = true } = {}) {
       select $1, x.id, x.pos from unnest($2::int[]) with ordinality as x(id, pos)
       on conflict (booking_id, team_id) do update set pos = excluded.pos`, [b.id, teamIds]);
   }
+  // убираем не попавших в список; если форма прислала, кого показывала (seen), — только из них: того, кого добавили
+  // после её открытия (вступил в команду) или кого не было в открытой встрече серии, сохранение не уберёт
   await c.query(
-    'update booking_participants set removed_at = now() where booking_id = $1 and removed_at is null and not (person_id = any($2::int[]))',
-    [b.id, ids]);
+    `update booking_participants set removed_at = now() where booking_id = $1 and removed_at is null and not (person_id = any($2::int[]))
+       and ($3::int[] is null or person_id = any($3::int[]))`,
+    [b.id, ids, Array.isArray(b.seen) ? b.seen : null]);
   await c.query(`update booking_participants bp set by_team = ${IN_BOOKING_TEAMS('bp.booking_id', 'bp.person_id')}
     where bp.booking_id = $1 and bp.removed_at is null`, [b.id]);
 
@@ -1708,6 +1711,12 @@ async function getMeet(bookingId) {
     from bookings where id = $1`, [bookingId])).rows[0];
   return r?.meet_space ? { space: r.meet_space, uri: r.meet_uri, ended: r.ended, open: r.meet_space_open } : null;
 }
+// Встреча серии в этот день (первая по времени) или null
+async function seriesOnDay(seriesId, ymd) {
+  const r = await pool.query(`select id from bookings where series_id = $1 and day = $2 and deleted_at is null
+    order by start_min limit 1`, [seriesId, ymd]);
+  return r.rows[0] ? getBooking(r.rows[0].id) : null;
+}
 // встреча Google теперь с таким доступом
 async function setMeetOpen(bookingId, open) {
   await pool.query('update bookings set meet_space_open = $2 where id = $1', [bookingId, open]);
@@ -1800,6 +1809,6 @@ module.exports = {
   listTeams, getTeam, addTeam, updateTeam, deleteTeam, setTeamChat, syncTeams, addTeamMemberTg, removeTeamMemberTg, teamChats, addTeamMembers, joinTeam, removeTeamMember, setTeamManager, setTeamExcluded, listFavoriteTeams, setTeamFavorite,
   takeDueTeamReminders, teamMembership, listAsUser, setAsUser, applyTeamChange, tgOfPeople,
   setGoogleEmail, googleEmails, getMeet, setMeet, reopenMeet, meetMembers, addMeetMember, logMeetJoin, listMeetJoins, takeDueMeetEnds,
-  setMeetOpen, takeDueMeetNudges, meetNudgeJoined,
+  setMeetOpen, takeDueMeetNudges, meetNudgeJoined, seriesOnDay,
   SESSION_DAYS, ROOM_TZ,
 };

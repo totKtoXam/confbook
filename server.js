@@ -138,6 +138,8 @@ function parseEvent(id, b) {
     meet: typeof b.meet === 'boolean' ? b.meet : undefined,
     // открытый созвон (по ссылке без стука) и напоминание подключиться — так же: не прислали — без изменений
     meetOpen: typeof b.meetOpen === 'boolean' ? b.meetOpen : undefined,
+    // кого форма показывала при открытии: убрать можно только их (не прислали — старое приложение: всех, кого нет в списке)
+    seen: Array.isArray(b.seen) ? b.seen.filter(Number.isInteger).slice(0, 500) : undefined,
     meetNudge: typeof b.meetNudge === 'boolean' ? b.meetNudge : undefined,
   }];
 }
@@ -2751,7 +2753,7 @@ async function handleApi(req, res, url) {
   // тогда в Meet нужно попросить впустить. Нет адреса — 409 { needEmail }. GET — кто подключался (тем, кто меняет бронь)
   if (action === 'meet') {
     if (!user) return send(res, 400, { error: 'Вход через Telegram выключен' });
-    const ev = await db.getBooking(id);
+    let ev = await db.getBooking(id);
     if (!ev || ev.deleted) return send(res, 410, { error: 'Бронь уже отменена' });
     if (!visible(user.id, ev)) return send(res, 404, { error: 'Бронь не найдена' });
     if (req.method === 'GET') {
@@ -2764,9 +2766,21 @@ async function handleApi(req, res, url) {
     const cfg = googleCfg();
     if (!cfg) return send(res, 503, { error: 'Google Meet не подключён — попросите администратора подключить его в настройках' });
     const now = localNow();
+    const inWindow = e => e.date === now.date && e.start - MEET_BEFORE <= now.min && now.min < e.end;
+    // нажали на встрече серии в другой день (календарь открыт не на сегодня) — подключаем к той встрече этой серии,
+    // что идёт сейчас: созвон у каждой встречи серии свой
+    if (!inWindow(ev) && ev.series) {
+      const live = await db.seriesOnDay(ev.series.id, now.date);
+      if (live && !live.deleted && live.meet && canSee(user.id, live) && inWindow(live)) ev = live;
+    }
     if (ev.date < now.date || (ev.date === now.date && ev.end <= now.min)) return send(res, 400, { error: 'Встреча уже закончилась' });
     if (ev.date > now.date || ev.start - MEET_BEFORE > now.min) {
-      return send(res, 400, { error: `Подключиться можно за ${MEET_BEFORE} минут до начала — с ${fmtMin(Math.max(0, ev.start - MEET_BEFORE))}`, early: true });
+      const from = fmtMin(Math.max(0, ev.start - MEET_BEFORE));
+      return send(res, 400, {
+        error: ev.date === now.date ? `Подключиться можно за ${MEET_BEFORE} минут до начала — с ${from}`
+          : `Это встреча ${fmtDate(ev.date)} — подключиться можно в этот день с ${from}`,
+        early: true,
+      });
     }
     const body = (await readBody(req)) || {};
     let email = '';

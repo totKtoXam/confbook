@@ -3511,7 +3511,9 @@
   // во встречу, и Meet пускает без ожидания. Открываем по нажатию: из Telegram — во внешнем браузере или приложении Meet
   function openExternal(url) {
     if (inTg && tg.openLink) { try { tg.openLink(url); return; } catch { /* старый клиент */ } }
-    if (!window.open(url, '_blank', 'noopener')) location.href = url;
+    // без 'noopener' в параметрах: с ним window.open всегда возвращает null — и ссылка открывалась ещё и здесь
+    const w = window.open(url, '_blank');
+    if (w) { try { w.opener = null; } catch { /* чужое окно */ } } else location.href = url;
   }
   async function joinMeet(ev, extra) {
     let r;
@@ -3971,6 +3973,9 @@
       descriptionHtml: src.descriptionHtml || '',
       links: [...(src.links || [])],
       participants: (src.participants || (isNew && self ? [self] : [])).map(p => ({ ...p })),
+      // кто был в брони, когда форму открыли: сервер уберёт только тех из них, кого здесь удалили, — а добавленных
+      // тем временем (вступили в команду) или не попавших в эту встречу серии не тронет
+      seen: isNew ? undefined : (src.participants || []).map(p => p.id).filter(Number.isInteger),
       author: src.author ? { ...src.author } : (isNew && self ? self : null),
       teams: (src.teams || (src.teamId ? [{ id: src.teamId, name: src.team }] : [])).map(t => ({ id: t.id, name: t.name })),
       color: src.color || DEFAULT_COLOR,
@@ -4548,7 +4553,7 @@
       const ev = {
         id: f.id || uid(),
         title: f.title, date: f.date, start: f.start, end: f.end,
-        description: f.description, descriptionHtml: f.descriptionHtml, links, participants: f.participants, color: f.color,
+        description: f.description, descriptionHtml: f.descriptionHtml, links, participants: f.participants, seen: f.seen, color: f.color,
         author: f.author, teams: f.teams, teamIds: f.teams.map(t => t.id), team: f.teams.map(t => t.name).join(', '),
         teamId: f.teams[0]?.id ?? null, room: f.room, meet: f.meet, meetOpen: f.meetOpen, meetNudge: f.meetNudge,
         createdAt: src.createdAt || Date.now(), updatedAt: Date.now(),
