@@ -1307,13 +1307,97 @@
     else if (tab === 'menu') body = menuView() + editorBar();
     else body = settingsView();
     root.innerHTML = `<div class="fb-shell${manager() ? '' : ' solo'}">${header()}<main class="fb-main fb-${tab}">${body}</main></div>`;
+    if (slideIn) { const d = slideIn; slideIn = 0; animateIn(d); }
   }
+
+  // ============ Переход между вкладками: свайп и плавная анимация ============
+  const motionOk = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const narrow = () => matchMedia('(max-width: 1023.98px)').matches;
+  const tabIds = () => TABS.map(x => x[0]);
+  let slideIn = 0; // после смены вкладки: 1 — новая страница въезжает справа, -1 — слева
+  // что двигать: содержимое страницы без нижней панели с кнопками (она fixed и внутри transform съехала бы)
+  function slideParts() {
+    const main = root.querySelector('.fb-main'), out = [];
+    const walk = el => {
+      for (const c of el.children) {
+        if (c.classList.contains('fb-bar')) continue;
+        if (c.querySelector('.fb-bar')) walk(c); else out.push(c);
+      }
+    };
+    if (main) walk(main);
+    return out;
+  }
+  function animateIn(dir) {
+    if (!motionOk()) return;
+    for (const el of slideParts()) {
+      el.animate([{ transform: `translateX(${dir * 56}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+        { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  }
+  // можно ли этот элемент (или его родителя) прокрутить по горизонтали в сторону жеста — тогда это не свайп вкладки
+  function scrollsX(el, dx) {
+    for (; el && el !== root; el = el.parentElement) {
+      if (el.scrollWidth <= el.clientWidth + 1) continue;
+      const ox = getComputedStyle(el).overflowX;
+      if (ox !== 'auto' && ox !== 'scroll') continue;
+      if (dx < 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 0) return true;
+    }
+    return false;
+  }
+  // свайп — на телефоне и планшете, где есть вкладки; страница едет за пальцем, у крайних вкладок — упирается
+  let sw = null;
+  root.addEventListener('touchstart', ev => {
+    sw = null;
+    if (ev.touches.length !== 1 || !S.data || !S.data.me.fullName || !manager() || !narrow()) return;
+    const t = ev.touches[0];
+    if (t.clientX < 24) return; // край экрана — системный жест «назад»
+    if (ev.target.closest('input, textarea, select, [contenteditable], .fb-tabs, .fb-bar')) return;
+    sw = { x: t.clientX, y: t.clientY, at: Date.now(), el: ev.target, lock: '', dx: 0, parts: [] };
+  }, { passive: true });
+  root.addEventListener('touchmove', ev => {
+    if (!sw) return;
+    const t = ev.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    if (!sw.lock) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.3 || scrollsX(sw.el, dx)) { sw = null; return; }
+      sw.lock = 'x';
+      sw.parts = motionOk() ? slideParts() : [];
+      closeMenu();
+    }
+    const ids = tabIds(), i = ids.indexOf(S.tab);
+    const edge = (dx > 0 && i <= 0) || (dx < 0 && i >= ids.length - 1);
+    const shift = dx * (edge ? 0.15 : 0.5);
+    sw.dx = dx;
+    for (const el of sw.parts) {
+      el.style.transform = `translateX(${shift}px)`;
+      el.style.opacity = String(1 - Math.min(Math.abs(shift) / 320, 0.35));
+    }
+  }, { passive: true });
+  function swipeEnd(cancel) {
+    const s = sw; sw = null;
+    if (!s || !s.lock) return;
+    const ids = tabIds(), i = ids.indexOf(S.tab);
+    const fast = Math.abs(s.dx) / Math.max(Date.now() - s.at, 1) > 0.5;
+    const j = !cancel && (Math.abs(s.dx) > 80 || (fast && Math.abs(s.dx) > 40)) ? i + (s.dx < 0 ? 1 : -1) : i;
+    if (j !== i && j >= 0 && j < ids.length) { haptic(); switchTab(ids[j]); return; }
+    // не дотянул — страница плавно возвращается на место
+    for (const el of s.parts) {
+      const from = el.style.transform, op = el.style.opacity;
+      el.style.transform = ''; el.style.opacity = '';
+      if (from) el.animate([{ transform: from, opacity: op }, { transform: 'none', opacity: 1 }], { duration: 200, easing: 'ease-out' });
+    }
+  }
+  root.addEventListener('touchend', () => swipeEnd(false));
+  root.addEventListener('touchcancel', () => swipeEnd(true));
   function message(title, text, link) {
     root.innerHTML = `<div class="fb-center"><div>${logo(56, 'margin:0 auto 12px')}
       <h2 style="margin:0 0 6px">${esc(title)}</h2><p style="max-width:340px;margin:0 auto 14px">${esc(text)}</p>${link || ''}</div></div>`;
   }
 
   async function switchTab(t) {
+    const ids = tabIds();
+    slideIn = Math.sign(ids.indexOf(t) - ids.indexOf(S.tab));
+    if (slideIn) window.scrollTo(0, 0); // новая страница — с начала
     S.tab = t;
     S.ordersDate = S.ordersDate || S.data.now.date;
     S.menuWeek = S.menuWeek || mondayOf(S.data.now.date);

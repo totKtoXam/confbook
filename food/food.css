@@ -19,7 +19,20 @@ body { overflow: auto; background: var(--bg); }
 .fb-tab { flex: 1; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--text2); font-weight: 600; font-size: 13px; }
 .fb-tab:hover { background: var(--hover); }
 .fb-tab.on { background: var(--food-cont); color: var(--on-food-cont); }
-@media (max-width: 420px) { .fb-tab span { display: none; } }
+/* телефон и планшет: вкладки — нижнее меню (значок и подпись); кнопка заказа и всплывашки — над ним */
+@media (max-width: 1023.98px) {
+  .fb-tabs { position: fixed; left: 0; right: 0; top: auto; bottom: 0; z-index: 7; justify-content: center; gap: 4px; padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(8px); border-top: 1px solid var(--line-soft); }
+  .fb-tab { flex: 1; max-width: 168px; height: 52px; flex-direction: column; gap: 3px; border-radius: 12px; font-size: 11px; font-weight: 600; letter-spacing: .01em; }
+  .fb-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fb-tab.on { background: none; color: var(--food); }
+  .fb-tab.on svg { background: var(--food-cont); color: var(--on-food-cont); border-radius: 999px; padding: 3px 16px; box-sizing: content-box; }
+  body:has(.fb-tabs) .fb { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  body:has(.fb-tabs):has(.fb-bar) .fb { padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
+  body:has(.fb-tabs) .fb-bar { bottom: calc(61px + env(safe-area-inset-bottom)); padding-bottom: 10px; }
+  body:has(.fb-tabs) .snackbar { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  body:has(.fb-tabs):has(.fb-bar) .snackbar { bottom: calc(144px + env(safe-area-inset-bottom)); }
+}
 
 /* карточки */
 .card { background: var(--surface); border: 1px solid var(--line-soft); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
@@ -416,7 +429,7 @@ details.wk-day .dm { padding: 0 0 4px; }
 .f-chip.f-sel > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* настройки: справочник команд */
-.tm-list { display: grid; gap: 6px; }
+.tm-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .tm-row, .tm-add { display: flex; align-items: center; gap: 8px; }
 .tm-row .field, .tm-add .field { flex: 1; min-width: 0; height: 40px; }
 .tm-row .field:focus, .tm-add .field:focus { outline: none; border-color: var(--food); box-shadow: 0 0 0 1px var(--food); }
