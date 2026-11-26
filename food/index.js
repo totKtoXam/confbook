@@ -952,6 +952,20 @@ function createFood(ctx) {
       return send(res, 200, { notify: fu ? fu.notify : true, teamId: fu ? fu.teamId : null });
     }
 
+    // «Мои заказы» — по дням, новые сверху; блюда — в порядке категорий меню того дня
+    if (p === '/my-orders' && method === 'GET') {
+      const before = url.searchParams.get('before');
+      if (before && !validDate(before)) throw bad('Некорректная дата');
+      const { rows, more } = await fdb.myOrders(u.id, before || null, 30);
+      const orders = rows.map(o => {
+        const cats = o.items ? o.items.map(i => i.category).filter(c => o.choices[c]) : [];
+        for (const c of Object.keys(o.choices)) if (o.choices[c] && !cats.includes(c)) cats.push(c);
+        return { date: o.date, skip: o.skip, num: o.num, project: o.project, task: o.task, team: o.team,
+          dishes: o.skip ? [] : cats.map(c => ({ category: c, name: o.choices[c] })) };
+      });
+      return send(res, 200, { orders, more });
+    }
+
     // дальше — ответственный и администраторы
     if (!isManager(u)) return send(res, 403, { error: 'Это могут ответственный за ужин и администраторы' });
 

@@ -136,6 +136,16 @@ async function orderHistory(userId, limit = 300) {
   return r.rows.map(x => ({ project: x.project, task: x.task }));
 }
 
+// «Мои заказы»: заказы сотрудника по дням (новые сверху) вместе с меню дня; before — для подгрузки более ранних
+async function myOrders(userId, before = null, limit = 30) {
+  const r = await pool.query(`select to_char(o.day, 'YYYY-MM-DD') as day, o.choices, o.skip, o.project, o.task, o.team, o.num, m.items
+    from food_orders o left join food_menus m on m.day = o.day
+    where o.user_id = $1 and ($2::date is null or o.day < $2) order by o.day desc limit $3`, [userId, before, limit + 1]);
+  const rows = r.rows.slice(0, limit).map(x => ({ date: x.day, choices: x.choices || {}, skip: x.skip, project: x.project, task: x.task,
+    team: x.team, num: x.num, items: x.items || null }));
+  return { rows, more: r.rows.length > limit };
+}
+
 const dropOrder = (day, userId) => pool.query('delete from food_orders where day = $1 and user_id = $2', [day, userId]);
 
 // Заказы дня с именами — по алфавиту
@@ -238,7 +248,7 @@ async function getDraft(userId) {
 const dropDraft = userId => pool.query('delete from food_drafts where user_id = $1', [userId]);
 
 module.exports = {
-  migrate, getMenu, listMenus, saveMenus, getOrder, saveOrder, orderHistory, dropOrder, listOrders, countOrders, silentUsers, notifyUsers,
+  migrate, getMenu, listMenus, saveMenus, getOrder, saveOrder, orderHistory, myOrders, dropOrder, listOrders, countOrders, silentUsers, notifyUsers,
   touchFoodUser, getFoodUser, setFoodNotify, setUserTeam, listTeams, getTeam, teamExists, addTeam, renameTeam, deleteTeam,
   listPeople, setDraft, getDraft, dropDraft, ymd,
 };

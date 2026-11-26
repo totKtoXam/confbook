@@ -36,6 +36,7 @@
     theme_light: '<path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>',
     theme_dark: '<path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/>',
     expand: '<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/>',
+    history: '<path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/>',
     folder: '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>',
     task: '<path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>',
     group: '<path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>',
@@ -112,6 +113,7 @@
     pj: { project: '', task: '' }, // проект (обязателен) и задача (по желанию) заказа на экране
     editing: null, // дата ужина, заказ на который сейчас меняют («Изменить заказ»); сделанный заказ без этого — только просмотр
     ordersDate: null, orders: null,
+    mine: null, // «Мои заказы»: { orders, more }
     settings: null,
     menuWeek: null, menuDays: null, // опубликованное меню выбранной недели
     editor: null, // { monday, days: [{ offset, label, items, on }], source }
@@ -182,18 +184,19 @@
   }
 
   // ============ Шапка и вкладки ============
-  const TABS = [['order', 'restaurant', 'Ужин'], ['orders', 'receipt', 'Заказы'], ['menu', 'menu_book', 'Меню'], ['settings', 'tune', 'Настройки']];
+  const TABS = [['order', 'restaurant', 'Ужин'], ['mine', 'history', 'Мои заказы'], ['orders', 'receipt', 'Заказы'], ['menu', 'menu_book', 'Меню'], ['settings', 'tune', 'Настройки']];
+  const tabList = () => (manager() ? TABS : TABS.slice(0, 2));
   function header() {
     const d = S.data;
     const notifyTitle = d.me.notify ? 'Напоминать о заказе — включено' : 'Напоминать о заказе — выключено';
-    // на телефоне — шапка и вкладки сверху; на компьютере (≥ 1024 px) у ответственного — боковая панель (.fb-side)
+    // на телефоне — шапка сверху, вкладки — нижним меню; на компьютере (≥ 1024 px) — боковая панель (.fb-side)
     return `<aside class="fb-side"><header class="fb-top">
       ${logo(36)}
       <div class="fb-title" title="${esc(d.me.name)}"><b>Foodbook</b><span>${esc(dayLong(d.now.date))}</span></div>
       <div class="fb-acts">${btnIcon('theme', THEMES[themePref][1], THEMES[themePref][2] + ' — нажмите, чтобы сменить')}
       ${btnIcon('notify', d.me.notify ? 'bell' : 'bell_off', notifyTitle, d.me.notify ? 'on' : '')}
       ${btnIcon('reload', 'refresh', 'Обновить')}</div>
-    </header>` + (manager() ? `<nav class="fb-tabs">${TABS.map(([id, ic, label]) =>
+    </header>` + (tabList().length > 1 ? `<nav class="fb-tabs">${tabList().map(([id, ic, label]) =>
       `<button class="fb-tab ${S.tab === id ? 'on' : ''}" type="button" data-tab="${id}" title="${label}">${icon(ic, 18)}<span>${label}</span></button>`).join('')}</nav>
       <div class="fb-me" title="Вы вошли как ${esc(d.me.name)}">${esc(d.me.name)}</div>` : '') + '</aside>';
   }
@@ -322,8 +325,8 @@
   const teams = () => (S.data && S.data.teams) || [];
   const myTeam = () => teams().find(t => t.id === S.data.me.teamId) || null;
   // команды — радиокнопками-плашками; attr — атрибут с id команды для обработчика нажатий
-  const teamRadios = (list, cur, attr, id = '') => `<div class="tm-radios"${id ? ` id="${id}"` : ''} role="radiogroup" aria-label="Команда">${list.map(t =>
-    `<button type="button" class="tm-radio${t.id === cur ? ' on' : ''}" role="radio" aria-checked="${t.id === cur}" ${attr}="${t.id}"><span class="dot" aria-hidden="true"></span>${esc(t.name)}</button>`).join('')}</div>`;
+  const teamRadios = (list, cur, attr, id = '') => `<div class="ft-radios"${id ? ` id="${id}"` : ''} role="radiogroup" aria-label="Команда">${list.map(t =>
+    `<button type="button" class="ft-radio${t.id === cur ? ' on' : ''}" role="radio" aria-checked="${t.id === cur}" ${attr}="${t.id}"><span class="dot" aria-hidden="true"></span>${esc(t.name)}</button>`).join('')}</div>`;
   function teamField() {
     if (!teams().length) return '';
     const t = myTeam();
@@ -339,7 +342,7 @@
   // отметить выбранную команду в группе без перерисовки экрана (введённый проект и фокус не теряются)
   function markRadios(group, id) {
     group.classList.remove('invalid');
-    for (const b of group.querySelectorAll('.tm-radio')) {
+    for (const b of group.querySelectorAll('.ft-radio')) {
       const on = Number(b.getAttribute('data-team-pick') || b.getAttribute('data-aot')) === id;
       b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
     }
@@ -472,6 +475,46 @@
   }
 
   // ============ Заказы (ответственный) ============
+  // ============ Мои заказы: по дням, новые сверху, по месяцам; более ранние — подгрузкой ============
+  async function loadMine(more) {
+    const list = more && S.mine ? S.mine.orders : [];
+    const before = list.length ? list[list.length - 1].date : '';
+    const r = await api('GET', 'api/my-orders' + (before ? '?before=' + before : ''));
+    S.mine = { orders: [...list, ...r.orders], more: r.more };
+  }
+  function mineView() {
+    const m = S.mine;
+    if (!m) return '<div class="fb-center"><span class="spinner"></span></div>';
+    if (!m.orders.length) return `<div class="card empty">${icon('history')} Заказов пока нет — закажите ужин на вкладке «Ужин».</div>`;
+    const now = S.data.now.date, year = now.slice(0, 4), month = now.slice(0, 7);
+    // заказ на день, когда приём ещё открыт, — можно открыть и поменять
+    const open = new Set(orderTabs().filter(d => d.state === 'open').map(d => d.date));
+    const thisMonth = m.orders.filter(o => !o.skip && o.date.startsWith(month)).length;
+    let html = `<div class="stat"><div><b>${thisMonth}</b><span>${plural(thisMonth, 'ужин', 'ужина', 'ужинов')} в ${fmt(now, { month: 'long' }).replace(/ь$/, 'е').replace(/й$/, 'е').replace(/т$/, 'те')}</span></div></div>`;
+    let cur = '';
+    for (const o of m.orders) {
+      const mo = o.date.slice(0, 7);
+      if (mo !== cur) {
+        if (cur) html += '</section>';
+        cur = mo;
+        const name = cap(fmt(o.date, { month: 'long' })) + (o.date.slice(0, 4) !== year ? ' ' + o.date.slice(0, 4) : '');
+        html += `<section class="card my-month"><h2>${esc(name)}</h2>`;
+      }
+      const rel = relDay(o.date);
+      const head = `<div class="my-h"><b>${esc(dayShort(o.date))}</b>${rel ? `<span class="my-rel">${rel}</span>` : ''}<span class="grow"></span>` +
+        (o.num && !o.skip ? `<span class="my-num" title="Номер заказа — по нему выдают ужин">№ ${o.num}</span>` : '') +
+        (open.has(o.date) ? btnIcon('mine-open:' + o.date, 'edit', 'Открыть заказ — можно поменять', 'sm') : '') + '</div>';
+      const body = o.skip ? '<div class="my-skip">Без ужина</div>'
+        : `<div class="my-dishes">${o.dishes.map(d => `<span title="${esc(d.category)}">${esc(d.name)}</span>`).join('')}</div>` +
+          (o.project || o.team ? `<div class="my-ref">${o.project ? `<span class="my-pj">${icon('folder', 14)}${esc(o.project + (o.task ? ' / ' + o.task : ''))}</span>` : ''}` +
+            `${o.team ? `<span class="my-team" title="Команда">${esc(o.team)}</span>` : ''}</div>` : '');
+      html += `<div class="my-row${o.date >= now ? ' ahead' : ''}">${head}${body}</div>`;
+    }
+    html += '</section>';
+    if (m.more) html += `<button class="btn-tonal my-more" type="button" data-act="mine-more">${icon('history', 18)}Показать раньше</button>`;
+    return html;
+  }
+
   async function loadOrders() {
     S.orders = await api('GET', 'api/orders?date=' + S.ordersDate);
   }
@@ -503,9 +546,9 @@
     html += '</section>';
     // итоги по командам — у каждой число заказов и блюда
     if ((s.teams || []).length) {
-      html += `<section class="card"><h2>${icon('group', 16)} По командам · ${s.teams.filter(t => !t.none).length}</h2>` + s.teams.map(t => `<div class="tm-sum">
-        <div class="tm-sum-h"><b class="${t.none ? 'muted' : ''}">${esc(t.team)}</b><span class="n">${t.count}</span></div>
-        <div class="tm-sum-d">${esc(t.totals.flatMap(c => c.dishes.map(d => `${d.name} ${d.count}`)).join(' · '))}</div></div>`).join('') + '</section>';
+      html += `<section class="card"><h2>${icon('group', 16)} По командам · ${s.teams.filter(t => !t.none).length}</h2>` + s.teams.map(t => `<div class="ft-sum">
+        <div class="ft-sum-h"><b class="${t.none ? 'muted' : ''}">${esc(t.team)}</b><span class="n">${t.count}</span></div>
+        <div class="ft-sum-d">${esc(t.totals.flatMap(c => c.dishes.map(d => `${d.name} ${d.count}`)).join(' · '))}</div></div>`).join('') + '</section>';
     }
     html += '</div><div class="ords-col">';
     // администратор меняет и отменяет заказы, заказывает за сотрудника — в любой день с меню, и после закрытия приёма
@@ -1059,13 +1102,13 @@
   // Справочник без участников: сотрудник сам выбирает команду в заказе. Изменения сохраняются сразу, без «Сохранить»
   function teamsCard() {
     const list = S.settings.teams || [];
-    return `<section class="card tm-card"><h2>${icon('group', 16)} Команды</h2>
-      ${list.length ? `<div class="tm-list">${list.map(t => `<div class="tm-row">
+    return `<section class="card ft-card"><h2>${icon('group', 16)} Команды</h2>
+      ${list.length ? `<div class="ft-list">${list.map(t => `<div class="ft-row">
         <input class="field" type="text" data-team-name="${t.id}" value="${esc(t.name)}" maxlength="60" aria-label="Название команды ${esc(t.name)}" title="Изменить название — и Enter">
-        <span class="tm-n" title="Выбрали эту команду">${t.members} ${plural(t.members, 'сотрудник', 'сотрудника', 'сотрудников')}</span>
+        <span class="ft-n" title="Выбрали эту команду">${t.members} ${plural(t.members, 'сотрудник', 'сотрудника', 'сотрудников')}</span>
         ${btnIcon('team-del:' + t.id, 'delete', `Удалить команду «${t.name}»`)}</div>`).join('')}</div>`
         : '<div class="small muted">Команд нет — сотрудники заказывают без команды. Добавите первую — выбирать её станет обязательно.</div>'}
-      <div class="tm-add"><input class="field" id="teamNew" type="text" maxlength="60" placeholder="Новая команда" aria-label="Название новой команды">
+      <div class="ft-add"><input class="field" id="teamNew" type="text" maxlength="60" placeholder="Новая команда" aria-label="Название новой команды">
         ${btnIcon('team-add', 'add', 'Добавить команду', 'tonal')}</div>
       <div class="small muted" style="margin-top:8px">Сотрудник выбирает команду при заказе один раз — она запоминается. Сохраняется сразу.</div>
     </section>`;
@@ -1300,20 +1343,21 @@
     if (!S.data) return;
     closeMenu();
     if (!S.data.me.fullName) { root.innerHTML = nameView(); return; }
-    const tab = manager() ? S.tab : 'order';
+    const tab = tabList().some(t => t[0] === S.tab) ? S.tab : 'order';
     let body = '';
     if (tab === 'order') body = orderView();
+    else if (tab === 'mine') body = mineView();
     else if (tab === 'orders') body = ordersView();
     else if (tab === 'menu') body = menuView() + editorBar();
     else body = settingsView();
-    root.innerHTML = `<div class="fb-shell${manager() ? '' : ' solo'}">${header()}<main class="fb-main fb-${tab}">${body}</main></div>`;
+    root.innerHTML = `<div class="fb-shell${tabList().length > 1 ? '' : ' solo'}">${header()}<main class="fb-main fb-${tab}">${body}</main></div>`;
     if (slideIn) { const d = slideIn; slideIn = 0; animateIn(d); }
   }
 
   // ============ Переход между вкладками: свайп и плавная анимация ============
   const motionOk = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const narrow = () => matchMedia('(max-width: 1023.98px)').matches;
-  const tabIds = () => TABS.map(x => x[0]);
+  const tabIds = () => tabList().map(x => x[0]);
   let slideIn = 0; // после смены вкладки: 1 — новая страница въезжает справа, -1 — слева
   // что двигать: содержимое страницы без нижней панели с кнопками (она fixed и внутри transform съехала бы)
   function slideParts() {
@@ -1348,7 +1392,7 @@
   let sw = null;
   root.addEventListener('touchstart', ev => {
     sw = null;
-    if (ev.touches.length !== 1 || !S.data || !S.data.me.fullName || !manager() || !narrow()) return;
+    if (ev.touches.length !== 1 || !S.data || !S.data.me.fullName || tabList().length < 2 || !narrow()) return;
     const t = ev.touches[0];
     if (t.clientX < 24) return; // край экрана — системный жест «назад»
     if (ev.target.closest('input, textarea, select, [contenteditable], .fb-tabs, .fb-bar')) return;
@@ -1402,8 +1446,10 @@
     S.ordersDate = S.ordersDate || S.data.now.date;
     S.menuWeek = S.menuWeek || mondayOf(S.data.now.date);
     if (t === 'orders') S.orders = null;
+    if (t === 'mine') S.mine = null;
     render();
     try {
+      if (t === 'mine') await loadMine();
       if (t === 'orders') await loadOrders();
       if (t === 'menu' && !S.menuDays) await loadMenuWeek();
       if (t === 'settings') { S.settings = await api('GET', 'api/settings'); S.respSel = null; S.sd = null; }
@@ -1442,12 +1488,12 @@
     const ed = S.editor;
     switch (act) {
       case 'theme': haptic(); nextTheme(); break;
-      case 'reload': await busy(b, async () => { await load(); if (S.tab === 'orders') await loadOrders(); if (S.tab === 'menu') await loadMenuWeek(); render(); }); break;
+      case 'reload': await busy(b, async () => { await load(); if (S.tab === 'orders') await loadOrders(); if (S.tab === 'menu') await loadMenuWeek(); if (S.tab === 'mine') await loadMine(); render(); }); break;
       case 'notify': await busy(b, async () => { const r = await api('PUT', 'api/me', { notify: !S.data.me.notify }); S.data.me.notify = r.notify; snack(r.notify ? 'Буду напоминать о заказе' : 'Напоминания о заказе выключены'); render(); }); break;
       case 'order': {
         if (teams().length && !myTeam()) {
           const tb = document.getElementById('pj-team');
-          if (tb) { tb.classList.add('invalid'); tb.scrollIntoView({ block: 'center', behavior: 'smooth' }); tb.querySelector('.tm-radio')?.focus({ preventScroll: true }); }
+          if (tb) { tb.classList.add('invalid'); tb.scrollIntoView({ block: 'center', behavior: 'smooth' }); tb.querySelector('.ft-radio')?.focus({ preventScroll: true }); }
           snack('Выберите команду', true); haptic('error');
           break;
         }
@@ -1469,6 +1515,8 @@
       }); break;
       case 'edit-order': S.editing = today().date; resetSel(); S.expanded.clear(); haptic(); render(); break;
       case 'edit-cancel': S.editing = null; resetSel(); S.expanded.clear(); haptic(); render(); break;
+      case 'mine-more': await busy(b, async () => { await loadMine(true); render(); }); break;
+      case 'mine-open': S.cur = a.join(':'); S.editing = null; resetSel(); S.expanded.clear(); haptic(); switchTab('order'); break;
       case 'oday': if (a[0] !== S.cur) { S.cur = a[0]; S.editing = null; resetSel(); S.expanded.clear(); haptic(); render(); } break;
       case 'day-prev': case 'day-next':
         S.ordersDate = addDays(S.ordersDate, act === 'day-prev' ? -1 : 1); S.orders = null; render();
@@ -1656,7 +1704,7 @@
       return;
     }
     const want = params.get('tab');
-    if (manager() && want && TABS.some(t => t[0] === want)) {
+    if (want && tabList().some(t => t[0] === want)) {
       S.tab = want;
       if (want === 'menu' && params.get('draft')) {
         try { const r = await api('GET', 'api/menu/draft'); if (r.draft) openEditor(r.draft.days, r.draft.source); } catch (e) { snack(e.message, true); }
@@ -1667,7 +1715,7 @@
     document.addEventListener('visibilitychange', async () => {
       if (document.hidden || S.editor) return;
       // в настройках не перерисовываем — несохранённые изменения и открытый список не сбрасываются
-      try { await load(); if (S.tab !== 'settings') render(); } catch { /* офлайн */ }
+      try { await load(); if (S.tab === 'mine') await loadMine(); if (S.tab !== 'settings') render(); } catch { /* офлайн */ }
     });
     // отсчёт до закрытия приёма; время вышло или приём открылся — свежее состояние с сервера
     setInterval(async () => {
