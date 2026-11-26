@@ -145,6 +145,9 @@ const DEFAULTS = {
   food_schedules: '', // JSON — расписания приёма
 };
 const SENT_KEEP = 30;
+// «Ужин привезли»: текст уведомления — до READY_MAX символов; недавних текстов — READY_KEEP; отметок по дням — SENT_KEEP
+const READY_MAX = 500, READY_KEEP = 8;
+const READY_DEFAULT = 'Ужин привезли — можно забирать 🍽';
 const SENT = ['food_sent_summary', 'food_sent_nudge', 'food_sent_menu', 'food_sent_open'];
 const OPEN_GRACE = 30; // минут после открытия приёма, в которые ещё сообщаем об открытии (сервер перезапустили позже — нет)
 
@@ -263,6 +266,10 @@ function createFood(ctx) {
   //   isAdmin(id), allAdmins(), mainBot() — бот Переговорки (запасной путь, если человек не запускал бота Foodbook)
   const { token, appUrl } = ctx;
   let cfg = { ...DEFAULTS }, sent = {}, bot = null, ticking = false, timer = null, schedules = [];
+  // «Ужин привезли»: недавние тексты (новые первыми) и по дням — когда, кто, кому ушло: { date: { at, by, n, of, text } }
+  let readyTexts = [], readyLog = {};
+  // недавние + текст по умолчанию в конце — чтобы его всегда можно было выбрать
+  const readyList = () => (readyTexts.includes(READY_DEFAULT) ? readyTexts : [...readyTexts, READY_DEFAULT]);
 
   // ответственных может быть несколько: food_responsible — id через запятую (раньше был один id — читается так же)
   const respIds = () => String(cfg.food_responsible || '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0);
@@ -276,6 +283,8 @@ function createFood(ctx) {
     for (const k of Object.keys(DEFAULTS)) if (s[k] != null) cfg[k] = s[k];
     for (const k of SENT) sent[k] = s[k] || '';
     readSchedules();
+    try { readyTexts = s.food_ready_texts ? JSON.parse(s.food_ready_texts).filter(t => typeof t === 'string').slice(0, READY_KEEP) : []; } catch { readyTexts = []; }
+    try { readyLog = s.food_ready_log ? JSON.parse(s.food_ready_log) || {} : {}; } catch { readyLog = {}; }
   }
   function readSchedules() {
     schedules = [];
@@ -978,7 +987,8 @@ function createFood(ctx) {
       const day = await dayInfo(date);
       const auto = { at: day.close, on: day.orderDate, to: names.join(', '), toCount: names.length, sent: wasSent('food_sent_summary', date),
         stale: staleSummary.has(date) };
-      return send(res, 200, { ...s, day, auto, teamList: (await fdb.listTeams()).map(t => ({ id: t.id, name: t.name })), canEdit: ctx.isAdmin(u.id) });
+      const ready = { last: readyLog[date] || null, texts: readyList(), bot: !!bot };
+      return send(res, 200, { ...s, day, auto, ready, teamList: (await fdb.listTeams()).map(t => ({ id: t.id, name: t.name })), canEdit: ctx.isAdmin(u.id) });
     }
 
     // ============ Команды: справочник без списка участников ============
@@ -1051,6 +1061,38 @@ function createFood(ctx) {
       const date = validDate(b.date) ? b.date : localNow().date;
       const exp = Date.now() + 10 * 60 * 1000;
       return send(res, 200, { url: `api/file?d=${date}&u=${u.id}&e=${exp}&s=${fileSig(u.id, date, exp)}`, name: fileName(date) });
+    }
+
+    // ============ «Ужин привезли»: уведомление всем, кто заказал на этот день, с его номером и блюдами ============
+    if (p === '/ready' && method === 'POST') {
+      const b = await readBody(req, 8192);
+      if (!validDate(b.date)) throw bad('Нет даты');
+      const text = String(b.text || '').replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (!text) throw bad('Введите текст уведомления');
+      if (text.length > READY_MAX) throw bad(`Текст — не длиннее ${READY_MAX} символов`);
+      if (!bot) throw bad('Бот Foodbook не подключён — уведомление не отправить');
+      const items = (await fdb.getMenu(b.date)) || [];
+      const orders = (await fdb.listOrders(b.date)).filter(o => !o.skip);
+      if (!orders.length) throw bad('На этот день никто не заказал');
+      // как у других сообщений Foodbook: заголовок, ниже номер заказа и блюда. Короткий текст в одну строку — сам заголовок,
+      // длинный — под заголовком «Ужин привезли»
+      const short = !text.includes('\n') && text.length <= 80;
+      const head = short ? `🔔 ${esc(text)}` : '🔔 Ужин привезли';
+      const body = short ? '' : esc(text);
+      let n = 0;
+      for (const o of orders) {
+        const num = o.num ? `Номер заказа: <b>${o.num}</b>` : '';
+        const dishes = esc(orderText(items, o.choices));
+        const html = `<b>${head}</b>${body ? '\n' + body : ''}\n\n${[num, dishes].filter(Boolean).join('\n')}`;
+        const rich = `<h3>${head}</h3>${body ? `<p>${body.replace(/\n/g, '<br/>')}</p>` : ''}${num ? `<p>${num}</p>` : ''}${dishes ? `<p>${dishes}</p>` : ''}`;
+        if (await deliver(o.userId, html, { rich }).catch(() => false)) n++;
+      }
+      const now = localNow();
+      readyLog[b.date] = { at: `${String(Math.floor(now.min / 60)).padStart(2, '0')}:${String(now.min % 60).padStart(2, '0')}`, on: now.date, by: u.name, n, of: orders.length, text };
+      readyLog = Object.fromEntries(Object.entries(readyLog).sort(([a], [c]) => (a < c ? -1 : 1)).slice(-SENT_KEEP));
+      readyTexts = [text, ...readyTexts.filter(t => t !== text)].slice(0, READY_KEEP);
+      await core.setSettings({ food_ready_texts: JSON.stringify(readyTexts), food_ready_log: JSON.stringify(readyLog) }, u.id);
+      return send(res, 200, { sent: n, of: orders.length, ready: { last: readyLog[b.date], texts: readyList(), bot: true } });
     }
 
     if (p === '/summary' && method === 'POST') {
@@ -1235,7 +1277,7 @@ function createFood(ctx) {
     },
     stop() { if (timer) clearInterval(timer); clearTimeout(settleTimer); if (bot) bot.stop(); },
     // для проверок
-    _test: { tick, sendSummary, summaryData, summaryMessage, summaryXlsx, cfg: () => cfg, localNow, flushMenuChanges, orderCard, dayInfo, onAction: handlers.onAction,
+    _test: { readyState: () => ({ readyTexts, readyLog }), tick, sendSummary, summaryData, summaryMessage, summaryXlsx, cfg: () => cfg, localNow, flushMenuChanges, orderCard, dayInfo, onAction: handlers.onAction,
       setSchedules: list => { schedules = list ? cleanSchedules(list, addDays(localNow().date, -400)) : []; cfg.food_schedules = list ? JSON.stringify(schedules) : ''; },
       schedules: allSchedules, orderDays },
   };

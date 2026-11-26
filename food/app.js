@@ -544,6 +544,7 @@
     html += rows.length ? `<table class="tot">${rows.map(t => `<tr><th colspan="2">${esc(t.category)}</th></tr>` +
       t.dishes.map(d => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td></tr>`).join('')).join('')}</table>` : '<div class="empty">Заказов пока нет.</div>';
     html += '</section>';
+    html += readyCard(s);
     // итоги по командам — у каждой число заказов и блюда
     if ((s.teams || []).length) {
       html += `<section class="card"><h2>${icon('group', 16)} По командам · ${s.teams.filter(t => !t.none).length}</h2>` + s.teams.map(t => `<div class="ft-sum">
@@ -569,6 +570,73 @@
         <div class="small muted" style="margin-top:6px">Те, кто хоть раз открывал Foodbook.</div></section>`;
     }
     return html + '</div></div>';
+  }
+
+  // ============ «Ужин привезли»: уведомление всем, кто заказал, — свой текст или один из недавних ============
+  function readyCard(s) {
+    const r = s.ready || {}, n = s.orders.length;
+    if (!n) return '';
+    const last = r.last;
+    const note = !r.bot ? `${icon('info', 16)}<span>Бот Foodbook не подключён — уведомление не отправить</span>`
+      : last ? `${icon('check', 16)}<span>Уведомление ушло${last.on && last.on !== S.data.now.date ? ' ' + esc(dayShort(last.on)) : ''} в ${esc(last.at)} · ${last.n} из ${last.of}${last.by ? ` · ${esc(last.by)}` : ''}<q>${esc(last.text)}</q></span>`
+        : `${icon('time', 16)}<span>Когда ужин привезут — сообщите ${n} ${plural(n, 'заказавшему', 'заказавшим', 'заказавшим')}: каждому придёт уведомление с его номером и блюдами</span>`;
+    return `<section class="card rdy"><h2>${icon('bell', 16)} Ужин привезли<span class="spacer"></span>
+      ${r.bot ? btnIcon('ready-open', 'bell', last ? 'Отправить уведомление ещё раз' : 'Сообщить заказавшим, что ужин привезли', 'rdy-btn') : ''}</h2>
+      <div class="sum-note${last ? ' rdy-done' : ''}">${note}</div></section>`;
+  }
+  function openReady() {
+    const s = S.orders;
+    if (!s || !s.orders.length) return;
+    const r = s.ready || {}, texts = r.texts || [], n = s.orders.length, MAX = 500;
+    const wrap = document.createElement('div');
+    wrap.className = 'layer has-scrim center';
+    wrap.innerHTML = `<div class="name-card fb-aord fb-rdy" role="dialog" aria-modal="true" aria-labelledby="rdT">
+      <h2 id="rdT">Ужин привезли</h2>
+      <p class="sub">${esc(dayLong(S.ordersDate))} · ${n} ${plural(n, 'заказавшему', 'заказавшим', 'заказавшим')}${r.last ? ` · уже отправляли в ${esc(r.last.at)}` : ''}</p>
+      <div class="pj-f"><label class="pj-lbl" for="rdText">${icon('bell', 16)}Текст уведомления<span class="hint rd-cnt"></span></label>
+        <textarea class="field rd-text" id="rdText" rows="3" maxlength="${MAX}" placeholder="Например: Ужин привезли — можно забирать">${esc(texts[0] || '')}</textarea></div>
+      ${texts.length ? `<div class="pj-f"><div class="pj-lbl">${icon('history', 16)}Недавние<span class="hint">нажмите, чтобы подставить</span></div>
+        <div class="ao-opts rd-chips">${texts.map((t, i) => `<button type="button" class="ao-opt rd-chip" data-rd="${i}" title="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>` : ''}
+      <p class="small muted ao-note">К тексту каждому добавятся его номер заказа и блюда.</p>
+      <div class="name-actions"><button type="button" class="btn-text" data-rd-x>Отмена</button>
+        <button type="button" class="btn-filled" data-rd-ok>${icon('send', 18)}Отправить</button></div></div>`;
+    const ta = wrap.querySelector('#rdText');
+    const sync = () => {
+      const v = ta.value.trim();
+      wrap.querySelectorAll('[data-rd]').forEach(b => { const on = texts[+b.dataset.rd] === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+      wrap.querySelector('.rd-cnt').textContent = ta.value.length > MAX - 100 ? `${ta.value.length} / ${MAX}` : '';
+    };
+    const prev = document.activeElement;
+    const close = () => { document.removeEventListener('keydown', onKey, true); wrap.remove(); if (prev && prev.isConnected && prev.focus) prev.focus(); };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); wrap.querySelector('[data-rd-ok]').click(); }
+    };
+    const send = async ok => {
+      const text = ta.value.trim();
+      if (!text) { ta.classList.add('invalid'); ta.focus(); snack('Введите текст уведомления', true); return; }
+      await busy(ok, async () => {
+        const res = await api('POST', 'api/ready', { date: S.ordersDate, text });
+        close();
+        haptic('success');
+        snack(res.sent < res.of ? `Уведомление отправлено ${res.sent} из ${res.of} — остальным не дошло (бот не запущен)` : `Уведомление отправлено: ${res.of}`, res.sent < res.of);
+        if (S.orders === s) s.ready = res.ready;
+        render();
+      });
+    };
+    wrap.addEventListener('click', e => {
+      const chip = e.target.closest('[data-rd]');
+      if (chip) { ta.value = texts[+chip.dataset.rd]; ta.classList.remove('invalid'); sync(); ta.focus(); haptic(); return; }
+      if (e.target.closest('[data-rd-x]') || e.target === wrap) { close(); return; }
+      const ok = e.target.closest('[data-rd-ok]');
+      if (ok) send(ok);
+    });
+    ta.addEventListener('input', () => { ta.classList.remove('invalid'); sync(); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(wrap);
+    sync();
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
   }
 
   // ============ Правка заказа администратором ============
@@ -1528,6 +1596,7 @@
         if (inTg && tg.downloadFile && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0')) tg.downloadFile({ url: href, file_name: r.name });
         else { const l = document.createElement('a'); l.href = href; l.download = r.name; document.body.append(l); l.click(); l.remove(); }
       }); break;
+      case 'ready-open': openReady(); break;
       case 'send-summary': await busy(b, async () => { await api('POST', 'api/summary', { date: S.ordersDate }); snack('Сводка отправлена вам в бот'); }); break;
       case 'mweek-prev': case 'mweek-next':
         S.menuWeek = addDays(S.menuWeek, act === 'mweek-prev' ? -7 : 7); S.menuDays = null; render();

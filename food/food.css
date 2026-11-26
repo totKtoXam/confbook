@@ -489,3 +489,14 @@ details.wk-day .dm { padding: 0 0 4px; }
 .my-skip { margin-top: 2px; font-size: 13.5px; color: var(--text3); }
 .my-more { width: 100%; justify-content: center; margin-bottom: 12px; }
 .fb-mine .empty { display: flex; align-items: center; gap: 8px; }
+
+/* «Ужин привезли»: карточка на экране заказов и окно с текстом и недавними */
+.rdy h2 .ic:first-child { color: var(--food); }
+.rdy .rdy-btn { color: var(--on-food-cont); background: var(--food-cont); }
+.rdy .sum-note { margin: 0; }
+.rdy .sum-note q { display: block; margin-top: 4px; color: var(--text); white-space: pre-line; quotes: '«' '»'; }
+.rdy .sum-note.rdy-done .ic { color: var(--ok, var(--food)); }
+.fb-rdy .rd-text { height: auto; min-height: 88px; padding: 10px 12px; line-height: 1.4; resize: vertical; font: inherit; font-size: 16px; }
+.fb-rdy .rd-chips { max-height: 168px; overflow-y: auto; }
+.fb-rdy .rd-chip { max-width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-rdy .btn-filled .ic { margin-right: 6px; vertical-align: -3px; }
