@@ -1310,6 +1310,8 @@ async function doDelete(userId, admin) {
 const SWEEP_STEPS = [10, 15, 30, 60, 120, 360, 720, 1440]; // минуты, из чего выбирает администратор
 const sweepEvery = () => (SWEEP_STEPS.includes(Number(settings.group_sweep_every)) ? Number(settings.group_sweep_every) : 30);
 const LEFT_GROUP = 'вышел из рабочей группы';
+// «Бот не видит группу» чаще всего — сбой связи с Telegram на одной проверке: сообщаем, только когда неудач подряд столько
+const BLIND_NOTIFY_AFTER = 3;
 const sweepOn = () => settings.group_sweep === '1' && !!settings.group_chat_id && !!bot;
 const lastSweep = () => { try { return JSON.parse(settings.group_sweep_last || 'null'); } catch { return null; } };
 let sweeping = null;
@@ -1325,12 +1327,13 @@ function sweepGroup(force = false, by = null) {
 
 async function runSweep(manual, by) {
   const res = { at: Date.now(), checked: 0, blocked: [], unblocked: [], skipped: [], cancelled: 0, failed: 0, error: '',
-    people: { checked: 0, added: [], removed: [] } };
+    blind: 0, people: { checked: 0, added: [], removed: [] } };
   const results = [];
   const before = lastSweep();
   const st = await botGroupStatus();
   if (!['creator', 'administrator', 'member', 'restricted'].includes(st)) {
     res.error = 'Бот не видит группу — никого не проверил';
+    res.blind = (before?.blind || 0) + 1; // сколько проверок подряд бот не видит группу
   } else {
     const gone = [], marks = []; // marks — кому поменять отметку «участник группы» в справочнике
     let active = 0;
@@ -1382,8 +1385,10 @@ async function runSweep(manual, by) {
   await db.addGroupCheck({ ...res, kind: manual ? 'manual' : 'auto', by, results, ms: Date.now() - res.at })
     .catch(e => console.error('Журнал проверки группы:', e.message));
   if (res.blocked.length || res.unblocked.length) broadcast({ type: 'users' });
-  // администраторам — только если что-то поменялось или появилась новая ошибка
-  if (res.blocked.length || res.unblocked.length || (res.error && res.error !== before?.error)) {
+  // администраторам — только если что-то поменялось или появилась новая ошибка;
+  // «не видит группу» — один раз, на BLIND_NOTIFY_AFTER-й неудаче подряд
+  const newError = res.blind ? res.blind === BLIND_NOTIFY_AFTER : res.error && res.error !== before?.error;
+  if (res.blocked.length || res.unblocked.length || newError) {
     const html = ['🚪 <b>Проверка рабочей группы</b>',
       res.blocked.length && `Заблокированы — нет в группе: ${esc(res.blocked.join(', '))}` +
         (res.cancelled ? `\nОтменено их будущих броней: ${res.cancelled}` : ''),
@@ -1429,6 +1434,7 @@ setInterval(() => sweepGroup().catch(e => console.error('Проверка гру
 const BOT_SEES = ['creator', 'administrator', 'member', 'restricted'];
 const teamBusy = new Map(); // id команды -> идущая сверка
 const teamErrors = new Map(); // id команды -> последняя ошибка: одну и ту же владельцу не повторяем
+const teamBlind = new Map(); // id команды -> сколько сверок подряд бот не видит её группу
 
 function sweepTeam(t, manual = false, by = null) {
   if (!teamBusy.has(t.id)) teamBusy.set(t.id, runTeamSweep(t, manual, by).finally(() => teamBusy.delete(t.id)));
@@ -1440,7 +1446,9 @@ async function runTeamSweep(t, manual, by) {
   const results = [];
   if (!BOT_SEES.includes(await botGroupStatus(t.chatId))) {
     res.error = 'Бот не видит группу команды — никого не проверил';
+    teamBlind.set(t.id, (teamBlind.get(t.id) || 0) + 1);
   } else {
+    teamBlind.delete(t.id);
     const gone = [];
     for (const m of t.members) {
       if (!m.tg || m.tg === t.ownerId) continue;
@@ -1463,8 +1471,10 @@ async function runTeamSweep(t, manual, by) {
   res.people.checked = res.checked;
   await db.addGroupCheck({ ...res, kind: manual ? 'manual' : 'auto', by, results, ms: Date.now() - res.at })
     .catch(e => console.error('Журнал проверки группы:', e.message));
-  // владельцу — если кого-то убрали или появилась новая ошибка; сверку, которую он запустил сам, он видит в приложении
-  const newError = res.error && res.error !== teamErrors.get(t.id);
+  // владельцу — если кого-то убрали или появилась новая ошибка; сверку, которую он запустил сам, он видит в приложении;
+  // «не видит группу» — один раз, на BLIND_NOTIFY_AFTER-й неудаче подряд
+  const blind = teamBlind.get(t.id) || 0;
+  const newError = blind ? blind === BLIND_NOTIFY_AFTER : res.error && res.error !== teamErrors.get(t.id);
   teamErrors.set(t.id, res.error);
   if (t.ownerId && by !== t.ownerId && (res.people.removed.length || newError)) {
     bot.notify(t.ownerId, [`👥 <b>Состав команды «${esc(t.name)}» по её группе</b>`,
