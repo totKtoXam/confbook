@@ -728,10 +728,9 @@
     });
   }
 
-  // заказ одной строкой: всё основное — «Основное меню», иначе замены выделены, пропущенное — «без …»
+  // заказ одной строкой: все блюда по порядку меню, замены выделены, пропущенное — «без …»
   function personLine(items, ch) {
     const skipped = items.filter(i => !ch[i.category]).map(i => i.category.toLowerCase());
-    if (!skipped.length && items.every(i => ch[i.category] === i.options[0])) return '<span class="pl-main">Основное меню</span>';
     const parts = items.filter(i => ch[i.category]).map(i => (ch[i.category] === i.options[0] ? esc(ch[i.category]) : `<b class="pl-alt">${esc(ch[i.category])}</b>`));
     return parts.join(' · ') + (skipped.length ? ` <span class="muted">· без: ${esc(skipped.join(', '))}</span>` : '');
   }

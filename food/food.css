@@ -157,7 +157,6 @@ select.field { padding-right: 6px; }
 .load-row { display: flex; gap: 6px; align-items: center; }
 .empty { color: var(--text3); padding: 6px 0; }
 .err-text { color: var(--err); font-size: 13px; margin-top: 8px; }
-.person .pl-main { color: var(--text3); }
 .person .pl-alt { color: var(--food); font-weight: 700; }
 
 /* меню дня: категория подписью, основное блюдо строкой, замены плашками */
