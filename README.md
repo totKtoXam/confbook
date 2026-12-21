@@ -5,7 +5,7 @@
 
 ## Запуск
 
-Нужны Node.js 18+ и PostgreSQL (подойдёт тот же сервер, что у recruiting_ats, но отдельная база `confbook`).
+Нужны Node.js 18+ и PostgreSQL (отдельная база `confbook`).
 
 ```bash
 npm install
@@ -20,7 +20,7 @@ npm start
 | `DATABASE_URL` | строка подключения к PostgreSQL, обязательна |
 | `DATABASE_SSL` | `true`, если база требует SSL |
 | `BOT_TOKEN` | токен бота для входа; без него вход выключен и API открыт всем. Токен, сохранённый в админке, важнее |
-| `ADMIN_TG_IDS` | Telegram id главных администраторов через запятую, по умолчанию `757051459` |
+| `ADMIN_TG_IDS` | Telegram id главных администраторов через запятую (например, `<your_tg_id>`), по умолчанию пусто |
 | `BOT_WEBHOOK` | `off` — получать обновления опросом даже при https `PUBLIC_URL` (и снять чужой вебхук с бота) |
 | `ROOM_TZ` | часовой пояс зала для «встреча уже прошла», по умолчанию `Asia/Almaty` |
 | `PUBLIC_URL` | публичный https-адрес со слешем в конце; включает Mini App и кнопки «Открыть» в уведомлениях |
@@ -48,7 +48,6 @@ npm start
 `X-Telegram-Bot-Api-Secret-Token` отклоняются. Без https (локально) бот получает обновления long polling'ом.
 Если у бота уже стоит вебхук (боевой сервер), локальный сервер опрос не запускает и боевому не мешает —
 снять вебхук и опрашивать можно только явно, через `BOT_WEBHOOK=off`.
-У Переговорки свой бот, не тот, что у ATS.
 
 Внутри Telegram (Mini App) отдельный вход не нужен: сервер проверяет подпись `initData`.
 
@@ -233,7 +232,7 @@ npm start
 - в сообщениях бота у такой брони «Созвон: Google Meet» и кнопка «Подключиться · Google Meet» — она открывает
   Mini App (в группе — ссылкой `t.me/<бот>?startapp=m_<id>`), а Mini App уже выдаёт ссылку на встречу.
 
-**Подключение.** В Google Cloud (проект recruiting_ats) включить Google Meet REST API и завести OAuth client ID
+**Подключение.** В Google Cloud включить Google Meet REST API и завести OAuth client ID
 типа «Web application»: в «Authorized redirect URIs» — адрес из админки, строка «Возврат» (на портале
 `https://portal.devexpert.kz/confbook/google/callback`). В «Администрирование» → «Настройки» → «Google Meet» → «Клиент
 OAuth» вставить Client ID и секрет, нажать «Подключить Google» и войти аккаунтом, от имени которого создаются встречи.
@@ -746,14 +745,14 @@ nginx проксирует `/foodbook/` на `127.0.0.1:3050/food/` ([deploy/ngi
 
 ## Выкладка на portal.devexpert.kz
 
-Приложение живёт рядом с recruiting_ats по адресу https://portal.devexpert.kz/confbook/:
+Приложение развёрнуто по адресу https://portal.devexpert.kz/confbook/:
 
 - nginx срезает префикс `/confbook` и проксирует на `127.0.0.1:3050` — файл `/etc/nginx/snippets/portal-apps/confbook.conf`
   из [deploy/nginx-confbook.conf](deploy/nginx-confbook.conf);
 - сервис systemd `confbook` — [deploy/confbook.service](deploy/confbook.service), код в `/home/ubuntu/confbook`, настройки в `.env` там же
   (`HOST=127.0.0.1`, `PORT=3050`, `PUBLIC_URL=https://portal.devexpert.kz/confbook/`, `DATABASE_URL`, `BOT_TOKEN`;
   токен, сменённый в админке, хранится в базе и важнее `.env`);
-- база `confbook` и роль `confbook` в PostgreSQL 16 на самом сервере (рядом с базой ATS);
+- база `confbook` и роль `confbook` в PostgreSQL 16 на сервере;
 - репозиторий приватный: сервер забирает его по read-only deploy key (`~/.ssh/confbook_deploy`, хост `github-confbook` в `~/.ssh/config`);
 - обновление — `scripts/deploy-portal.sh` на сервере: подтягивает `origin/main`, ставит зависимости, перезапускает сервис
   и ждёт ответа `/healthz`.
